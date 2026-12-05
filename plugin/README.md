@@ -880,6 +880,91 @@ Cấu hình trong `cordis.patch.yml`:
     allowedModels: []
 ```
 
+## 13. MCP server — agent khác gọi vào DSH
+
+Plugin có thể phơi DSH thành một **MCP server** để Claude Code, Codex, Cursor, Gemini CLI, Cline…
+giao việc cho DSH. Mỗi task là một Session DSH thật, nên bạn **thấy và tiếp quản được trong GUI**.
+Server chỉ chạy trên loopback và **mặc định tắt**.
+
+### Bật
+
+Thêm vào hàng `personal-hub` trong `$DSH_HOME/profiles/desktop/cordis.patch.yml` rồi reload/khởi
+động lại DSH:
+
+```yaml
+- id: personal-hub
+  name: "@local/personal-hub"
+  config:
+    mcp:
+      enabled: true
+      port: 0                 # 0 = OS cấp; URL thật nằm trong endpoint.json
+      approval: never         # never | ask
+      maxConcurrent: 3
+```
+
+Khi chạy, feature ghi ba tệp trong `%USERPROFILE%\.dsh\personal-hub\mcp\`:
+
+| Tệp | Nội dung |
+|---|---|
+| `endpoint.json` | URL đầy đủ tới `/mcp`, transport (`web-server` khi mượn cổng GUI, `listener` khi mở cổng riêng), đường dẫn token |
+| `token` | Bearer token sinh ở lần mount đầu (0600) |
+| `status.json` | `state`, lỗi gần nhất, số task đang chạy |
+
+### 9 tool
+
+| Tool | Việc |
+|---|---|
+| `dsh_list_models` | Liệt kê provider/model từ `modelCatalog` của Host |
+| `dsh_get_model_info` | Context window, max output, reasoning effort, modality của một route |
+| `dsh_execute` | Giao việc và chờ (trần `timeout_ms`); quá trần trả `status:"running"` + `task_id`, **không** kill task |
+| `dsh_submit_task` | Giao việc bất đồng bộ, trả `task_id` ngay |
+| `dsh_get_status` | Trạng thái + tiến độ (một hoặc nhiều task) |
+| `dsh_get_result` | Câu trả lời cuối, kèm transcript phân trang `cursor` |
+| `dsh_wait_tasks` | Chờ có trần, trả `timed_out` thay vì treo |
+| `dsh_list_tasks` | Danh sách task, lọc theo status/cwd |
+| `dsh_cancel_task` | Huỷ task (idempotent) |
+
+Giao thức: JSON-RPC 2.0, phục vụ cả legacy `2025-11-25` (initialize) lẫn modern `2026-07-28`
+(stateless + `server/discover`); response `application/json`, chưa có SSE.
+
+### Nối client
+
+```jsonc
+// Claude Code — .mcp.json (HTTP)
+{ "mcpServers": { "dsh": {
+  "type": "http",
+  "url": "http://127.0.0.1:<cổng>/mcp",
+  "headers": { "Authorization": "Bearer <token>" }
+} } }
+```
+
+Codex CLI: `[mcp_servers.dsh]` với `url` + `bearer_token_env_var`; Cursor/VS Code: `mcpServers`
+với `url` + `headers`. Kiểm nhanh:
+
+```powershell
+$endpoint = Get-Content "$env:USERPROFILE\.dsh\personal-hub\mcp\endpoint.json" | ConvertFrom-Json
+$token = (Get-Content "$env:USERPROFILE\.dsh\personal-hub\mcp\token").Trim()
+Invoke-RestMethod -Uri $endpoint.url -Method Post -Headers @{ Authorization = "Bearer $token" } `
+  -ContentType 'application/json' -Body '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+### An toàn
+
+- Chỉ bind `127.0.0.1`; `host` khác loopback thì feature không mount.
+- Mọi request cần `Authorization: Bearer <token>`; `Origin` lạ bị từ chối 403.
+- Task **kế thừa quyền của profile**; caller có thể truyền `permission_preset` nếu muốn chặt hơn.
+- `approval: never` (mặc định) fail-closed, không treo chờ người; `approval: ask` dừng ở
+  `needs_input` và phải trả lời trong GUI.
+- Nghiên cứu/thiết kế đầy đủ: [`docs/nghien-cuu-dsh-mcp-server.md`](../docs/nghien-cuu-dsh-mcp-server.md).
+
+### Giới hạn bản này
+
+- Registry task **in-memory**: khởi động lại DSH thì `dsh_get_status` không còn task cũ (Session vẫn
+  nằm trong lịch sử GUI). Persist là việc tiếp theo.
+- Chưa có stdio shim: client chỉ biết stdio cần transport HTTP hoặc chờ bản sau.
+- Chưa có tool trả lời approval/question từ phía MCP; chưa có thẻ cấu hình riêng trong DSH UI.
+- Transcript lấy từ digest trong bộ nhớ, trang theo `cursor`; không đọc lại toàn bộ log sau restart.
+
 ## Giới hạn hiện tại
 
 - Chỉ nhận tin nhắn văn bản; ảnh/tệp chưa được chuyển vào DSH.
