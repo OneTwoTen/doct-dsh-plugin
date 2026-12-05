@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+/** How long a mount may take before the test gives up. */
+const READY_TIMEOUT_MS = 5000
+
+/** One line-oriented logger the fake context supplies. */
+const quietLogger = { info() {}, warn() {}, error() {}, debug() {} }
+
+/** A session controller good enough for the protocol surface. */
+function fakeSessionController() {
+  const sessions = new Map<string, { running: boolean; cursor: number }>()
+  let created = 0
+  return {
+    async modelCatalog() {
+      return {
+        default: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
+        routableProviders: ['deepseek-official'],
+        groups: [{
+          id: 'deepseek-official',
+          name: 'DeepSeek',
+          models: [{ id: 'deepseek-v4-flash', name: 'DeepSeek v4 Flash' }],
+        }],
+        failures: [],
+      }
+    },
+    async create() {
+      created += 1
+      return { sessionId: `session-${created}` }
+    },
+    async prompt(request: { sessionId: string }) {
+      sessions.set(request.sessionId, { running: true, cursor: 0 })
+      return { accepted: true }
+    },
+    async state(request: { sessionId: string }) {
+      const session = sessions.get(request.sessionId)
+      return {
+        cursor: session?.cursor ?? 0,
+        active: session?.running ?? false,
+        running: session?.running ?? false,
+        queue: null,
+        pendingInput: [],
+      }
+    },
+    async wait(request: { sessionId: string; afterSeq?: number }) {
+      const session = sessions.get(request.sessionId) ?? { running: false, cursor: 0 }
+      session.running = false
+      session.cursor = Math.max(session.cursor, request.afterSeq ?? 0) + 1
+      sessions.set(request.sessionId, session)
+      return {
+        reason: 'idle',
+        state: { cursor: session.cursor, active: false, running: false, queue: null, pendingInput: [] },
+        output: { records: [], truncated: false },
+      }
+    },
+    async cancel() {
+      return { accepted: true }
+    },
+    async selectModel() {
+      return {}
+    },
+    async rename() {
+      return {}
+    },
+  }
+}
+
+/** Poll until `probe` returns a value or the deadline passes. */
+async function waitFor<T>(probe: () => Promise<T | undefined>): Promise<T> {
+  const deadline = Date.now() + READY_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    const value = await probe()
+    if (value !== undefined) return value
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error('timed out waiting for the MCP server')
+}
+
+test('the built bundle serves MCP on a loopback listener and cleans up', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'personal-hub-mcp-'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  const disposers: Array<() => void> = []
+  const controller = fakeSessionController()
+
+  const ctx = {
+    get(name: string): unknown {
+      if (name === 'sessionController') return controller
+      return undefined
+    },
+    logger() {
+      return quietLogger
+    },
+    effect(fn: () => (() => void) | void) {
+      const dispose = fn()
+      if (typeof dispose === 'function') disposers.push(dispose)
+    },
+    on() {
+      return () => {}
+    },
+  }
+
+  try {
+    const { apply } = await import('../dist/index.js') as {
+      apply(value: unknown, config: unknown): void
+    }
+    apply(ctx, {
+      telegram: { enabled: false },
+      git: { enabled: false },
+      webRemote: { enabled: false },
+      autoArchive: { enabled: false },
+      mcp: { enabled: true, port: 0 },
+    })
+
+    const dataDir = join(home, 'personal-hub', 'mcp')
+    const endpointFile = join(dataDir, 'endpoint.json')
+    const endpoint = await waitFor(async () => {
+      try {
+        const raw = JSON.parse(await readFile(endpointFile, 'utf8')) as {
+          url?: string
+          transport?: string
+        }
+        return raw.url === undefined ? undefined : raw
+      } catch {
+        return undefined
+      }
+    })
+    const baseUrl = endpoint.url
+    assert.ok(baseUrl, 'the endpoint file names the listener')
+    assert.equal(endpoint.transport, 'listener')
+    assert.ok(baseUrl.endsWith('/mcp'), 'the endpoint url names the route')
+
+    const token = (await readFile(join(dataDir, 'token'), 'utf8')).trim()
+    assert.ok(token.length >= 32, 'a bearer token was generated')
+
+    const status = JSON.parse(await readFile(join(dataDir, 'status.json'), 'utf8')) as { state: string }
+    assert.equal(status.state, 'listening')
+
+    const initialized = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } }),
+    })
+    assert.equal(initialized.status, 200)
+    const body = await initialized.json() as { result: { protocolVersion: string; serverInfo: { name: string } } }
+    assert.equal(body.result.protocolVersion, '2025-11-25')
+    assert.equal(body.result.serverInfo.name, 'dsh')
+
+    const listed = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+    })
+    const tools = await listed.json() as { result: { tools: Array<{ name: string }> } }
+    assert.equal(tools.result.tools.length, 9)
+    assert.ok(tools.result.tools.some((tool) => tool.name === 'dsh_execute'))
+
+    const anonymous = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
+    })
+    assert.equal(anonymous.status, 401)
+  } finally {
+    for (const dispose of disposers.splice(0)) dispose()
+    // The listener closes asynchronously; give teardown a moment, then force the temp home away.
+    const dataDir = join(home, 'personal-hub', 'mcp')
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await rm(join(dataDir, 'endpoint.json'), { force: true })
+    process.env.DSH_HOME = previousHome
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
