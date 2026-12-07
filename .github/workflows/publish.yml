@@ -25,6 +25,10 @@ jobs:
     name: npm publish
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Token npm nằm trong environment `NPM_TOKEN` (Settings → Environments) dưới dạng secret
+    # cùng tên. Khai báo environment thì job mới đọc được secret đó; secret cấp repository
+    # cùng tên vẫn dùng được nếu bạn chuyển về đó.
+    environment: NPM_TOKEN
     defaults:
       run:
         working-directory: plugin

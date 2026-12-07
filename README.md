@@ -219,9 +219,10 @@ Bản cài trên mọi máy lấy từ npm, nên chỉ cần một tag — khôn
 3. Đẩy tag: `git tag v0.12.1 && git push origin v0.12.1`.
 
 [`publish.yml`](.github/workflows/publish.yml) kiểm tra tag khớp version, chạy `npm run check` rồi
-`npm publish`. Cần secret **`NPM_TOKEN`** (npm automation token có quyền publish scope
-`@onetwenten`) trong **Settings → Secrets and variables → Actions** của repo. Không có token thì
-workflow dừng ở bước publish và không đẩy gói nào.
+`npm publish`. Workflow dùng environment **`NPM_TOKEN`**; token npm (automation token có quyền publish
+scope `@onetwenten`) đặt làm secret cùng tên trong **Settings → Environments → NPM_TOKEN**, hoặc ở
+**Settings → Secrets and variables → Actions** của repo. Không có token thì workflow dừng ở bước publish
+và không đẩy gói nào.
 
 Đã cài từ npm rồi thì bản mới hiện trong **Plugins** dưới dạng **Có bản cập nhật**; bấm là DSH
 tự tải, cài và nạp lại plugin.

@@ -28,7 +28,7 @@ cần build:
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
   [CI publish](../.github/workflows/publish.yml) tự chạy `npm run check` rồi `npm publish`
-  (cần secret `NPM_TOKEN` của repo).
+  (token npm đặt trong environment/secret `NPM_TOKEN` của repo).
 - **Phát triển plugin** — cài bằng đường dẫn tới thư mục này để profile `link:` vào đây, rồi
   `npm run build` sau mỗi lần sửa (xem §10).
 
