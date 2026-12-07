@@ -34,7 +34,7 @@ export const MCP_ENDPOINTS = ['state', 'catalog', 'settingsSet'] as const
 type Endpoint = typeof MCP_ENDPOINTS[number]
 
 /** The package name the profile row carries. */
-const ROW_PACKAGE = '@local/personal-hub'
+const ROW_PACKAGE = '@onetwoten/doct-dsh-plugin'
 
 /** Longest provider or model id the card may save. */
 const MAX_ID = 200

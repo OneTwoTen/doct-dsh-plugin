@@ -1,6 +1,6 @@
 - insert:
     - id: personal-hub
-      name: '@local/personal-hub'
+      name: '@onetwoten/doct-dsh-plugin'
       config:
         telegram:
           enabled: true

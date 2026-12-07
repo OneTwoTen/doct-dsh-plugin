@@ -30,9 +30,9 @@ import { Markdown } from './git/markdown.tsx'
 import { mountVietnamese } from './vi-language-pack.ts'
 
 /** The `plugins.row.config` key: bundle package name and row id. */
-const ROW_KEY = '@local/personal-hub#personal-hub'
+const ROW_KEY = '@onetwoten/doct-dsh-plugin#personal-hub'
 /** This plugin's tab-type identity in the right Sidebar. */
-const GIT_ID = '@local/personal-hub/git'
+const GIT_ID = '@onetwoten/doct-dsh-plugin/git'
 /** The tab kind the guide and the header button open. */
 const GIT_KIND = 'personal-hub-git'
 

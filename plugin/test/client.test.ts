@@ -121,7 +121,7 @@ test('the client module registers the row card, the Git tab type, its body, and 
 
   const card = registrations.find((entry) => entry.options.name === 'plugins.row.config')
   assert.ok(card, 'registered into plugins.row.config')
-  assert.equal(card.options.key, '@local/personal-hub#personal-hub')
+  assert.equal(card.options.key, '@onetwoten/doct-dsh-plugin#personal-hub')
   const injected = (card.options.inject as () => Record<string, unknown>)()
   assert.equal(typeof injected.api, 'object')
   assert.equal(typeof (injected.api as { overview?: unknown }).overview, 'function')
@@ -134,7 +134,7 @@ test('the client module registers the row card, the Git tab type, its body, and 
   assert.equal(tabTypes.length, 1)
   const tab = tabTypes[0]
   assert.equal(tab.kind, 'personal-hub-git')
-  assert.equal(tab.id, '@local/personal-hub/git')
+  assert.equal(tab.id, '@onetwoten/doct-dsh-plugin/git')
   assert.equal(tab.priority, 'extension')
   assert.equal(tab.keepMounted, true)
   assert.equal((tab.title as () => string)(), 'gitTab')
@@ -144,7 +144,7 @@ test('the client module registers the row card, the Git tab type, its body, and 
 
   const body = registrations.find((entry) => entry.options.name === 'sidebar.right.pane.tab')
   assert.ok(body, 'registered the tab body')
-  assert.equal(body.options.key, '@local/personal-hub/git')
+  assert.equal(body.options.key, '@onetwoten/doct-dsh-plugin/git')
   const bodyProps = (body.options.inject as () => Record<string, unknown>)()
   assert.equal(typeof bodyProps.api, 'object')
   assert.equal(typeof bodyProps.newChat, 'function')

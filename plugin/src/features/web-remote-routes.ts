@@ -39,7 +39,7 @@ export const WEB_REMOTE_ENDPOINTS = ['state', 'settingsSet', 'pair', 'pairCancel
 type Endpoint = typeof WEB_REMOTE_ENDPOINTS[number]
 
 /** The package name the profile row carries. */
-const ROW_PACKAGE = '@local/personal-hub'
+const ROW_PACKAGE = '@onetwoten/doct-dsh-plugin'
 
 /** Longest device name the relay gets; a desktop hostname fits well inside. */
 const MAX_DEVICE_NAME = 80
