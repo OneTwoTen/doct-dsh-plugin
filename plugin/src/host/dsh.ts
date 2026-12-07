@@ -169,6 +169,12 @@ export interface LlmService {
   ): Promise<LlmCall>
   /** Live catalog advertised by one registered provider. */
   listModels?(provider: string): Promise<readonly { id?: unknown; provider?: unknown }[]>
+  /** Exact-route metadata an adapter owns, including context capacity. */
+  resolveModelInfo?(
+    provider: string,
+    model: string,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>>
 }
 
 /** The `workspaceRegistry` service. */
@@ -301,4 +307,28 @@ export interface ToolsService {
 /** The `fs` service slice the write guard needs. */
 export interface FileSystemService {
   processPath(target: unknown): string
+}
+
+/** One named HTTP route the harness web server serves. */
+export interface WebRouteLike {
+  kind: 'exact' | 'prefix'
+  path: string
+  /** Node request/response pair; the handler owns the response lifecycle. */
+  handler(request: unknown, response: unknown): void | Promise<void>
+}
+
+/** The `webServer` service: the harness's own `node:http` carrier. */
+export interface WebServerService {
+  getOrigin(): string
+  register(route: WebRouteLike): Disposer
+}
+
+/** The `approval` service slice a task Session's policy needs. */
+export interface ApprovalService {
+  setPolicy(agent: AgentLike, policy: 'ask' | 'never'): void
+}
+
+/** The `permissionPresets` service slice a task Session's preset needs. */
+export interface PermissionPresetsService {
+  set(session: SessionLike, name: string): Promise<unknown> | unknown
 }

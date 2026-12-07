@@ -1,4 +1,21 @@
 // src/lib/config.ts
+var MCP_DEFAULTS = Object.freeze({
+  enabled: false,
+  transport: "auto",
+  host: "127.0.0.1",
+  port: 0,
+  path: "/mcp",
+  dataDir: "",
+  defaultCwd: "",
+  maxConcurrent: 3,
+  maxTasks: 200,
+  taskTtlHours: 24,
+  approval: "never",
+  executeTimeoutMs: 12e4,
+  waitTimeoutMs: 3e4,
+  maxResultChars: 49152,
+  allowedOrigins: []
+});
 var OPENCODE_SUBAGENT_DEFAULTS = Object.freeze({
   enabled: true,
   provider: "dsh-opencode-go"
@@ -233,6 +250,11 @@ function asChoice(value, choices, fallback) {
   const text2 = typeof value === "string" ? value.trim().toLowerCase() : "";
   return choices.includes(text2) ? text2 : fallback;
 }
+function asRoutePath(value, fallback) {
+  const text2 = asString(value, fallback).trim() || fallback;
+  const withSlash = text2.startsWith("/") ? text2 : `/${text2}`;
+  return withSlash.length > 1 ? withSlash.replace(/\/+$/, "") : withSlash;
+}
 function normalizeConfig(raw) {
   const root = asRecord(raw);
   const telegram = asRecord(root.telegram);
@@ -248,6 +270,7 @@ function normalizeConfig(raw) {
   const webRemote = asRecord(root.webRemote);
   const autoArchive = asRecord(root.autoArchive);
   const opencodeSubagent = asRecord(root.opencodeSubagent);
+  const mcp = asRecord(root.mcp);
   const reconnectMinMs = asPositiveInteger(webRemote.reconnectMinMs, WEB_REMOTE_DEFAULTS.reconnectMinMs, { min: 250, max: 6e4 });
   const reconnectMaxMs = asPositiveInteger(webRemote.reconnectMaxMs, WEB_REMOTE_DEFAULTS.reconnectMaxMs, { min: reconnectMinMs, max: 3e5 });
   return {
@@ -380,6 +403,23 @@ function normalizeConfig(raw) {
     opencodeSubagent: {
       enabled: asBoolean(opencodeSubagent.enabled, OPENCODE_SUBAGENT_DEFAULTS.enabled),
       provider: asString(opencodeSubagent.provider, OPENCODE_SUBAGENT_DEFAULTS.provider).trim() || OPENCODE_SUBAGENT_DEFAULTS.provider
+    },
+    mcp: {
+      enabled: asBoolean(mcp.enabled, MCP_DEFAULTS.enabled),
+      transport: asChoice(mcp.transport, ["auto", "listener"], MCP_DEFAULTS.transport),
+      host: asString(mcp.host, MCP_DEFAULTS.host).trim() || MCP_DEFAULTS.host,
+      port: asWholeNumber(mcp.port, MCP_DEFAULTS.port, { min: 0, max: 65535 }),
+      path: asRoutePath(mcp.path, MCP_DEFAULTS.path),
+      dataDir: asString(mcp.dataDir, MCP_DEFAULTS.dataDir).trim(),
+      defaultCwd: asString(mcp.defaultCwd, MCP_DEFAULTS.defaultCwd).trim(),
+      maxConcurrent: asPositiveInteger(mcp.maxConcurrent, MCP_DEFAULTS.maxConcurrent, { min: 1, max: 16 }),
+      maxTasks: asPositiveInteger(mcp.maxTasks, MCP_DEFAULTS.maxTasks, { min: 10, max: 2e3 }),
+      taskTtlHours: asWholeNumber(mcp.taskTtlHours, MCP_DEFAULTS.taskTtlHours, { min: 1, max: 720 }),
+      approval: asChoice(mcp.approval, ["never", "ask"], MCP_DEFAULTS.approval),
+      executeTimeoutMs: asPositiveInteger(mcp.executeTimeoutMs, MCP_DEFAULTS.executeTimeoutMs, { min: 5e3, max: 6e5 }),
+      waitTimeoutMs: asPositiveInteger(mcp.waitTimeoutMs, MCP_DEFAULTS.waitTimeoutMs, { min: 1e3, max: 3e5 }),
+      maxResultChars: asPositiveInteger(mcp.maxResultChars, MCP_DEFAULTS.maxResultChars, { min: 2048, max: 1048576 }),
+      allowedOrigins: asStringList(mcp.allowedOrigins, MCP_DEFAULTS.allowedOrigins)
     }
   };
 }
@@ -3523,7 +3563,7 @@ var PULL_FIELDS = [
 var PULL_DETAIL_FIELDS = `${PULL_FIELDS},body,reviews,files`;
 var ISSUE_FIELDS = ["number", "title", "state", "url", "author", "createdAt", "updatedAt", "closedAt", "labels", "comments"].join(",");
 var ISSUE_DETAIL_FIELDS = `${ISSUE_FIELDS},body`;
-function createForge({ runner, config, logger, resolveToken, resolveGitLabToken, env = process.env }) {
+function createForge({ runner, config, logger, resolveToken: resolveToken2, resolveGitLabToken, env = process.env }) {
   const cache = /* @__PURE__ */ new Map();
   const inflight = /* @__PURE__ */ new Map();
   const probes = /* @__PURE__ */ new Map();
@@ -3635,9 +3675,9 @@ ${status.stderr}`;
         break;
       }
     }
-    if (value.length === 0 && typeof resolveToken === "function") {
+    if (value.length === 0 && typeof resolveToken2 === "function") {
       try {
-        const stored = await resolveToken();
+        const stored = await resolveToken2();
         if (typeof stored === "string") value = stored.trim();
       } catch {
       }
@@ -9382,266 +9422,633 @@ function textOfUserMessage(message3) {
   return content.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join(" ").trim();
 }
 
-// src/features/opencode-subagent.ts
-var POLICY_EVENT = "subagent/model-selection-policy";
-function allowedModelsFrom(models, provider) {
-  const seen = /* @__PURE__ */ new Set();
-  const routes = [];
-  for (const entry of models) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const id = entry.id;
-    if (typeof id !== "string" || id.length === 0 || seen.has(id)) continue;
-    seen.add(id);
-    routes.push({ provider, model: id });
+// src/features/mcp-server.ts
+import { randomBytes } from "node:crypto";
+import { mkdir as mkdir4, readFile as readFile5, rm as rm3, writeFile as writeFile4 } from "node:fs/promises";
+import { join as join8 } from "node:path";
+
+// src/lib/mcp/http.ts
+import { timingSafeEqual } from "node:crypto";
+import { createServer } from "node:http";
+
+// src/lib/mcp/protocol.ts
+var LEGACY_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
+var MODERN_PROTOCOL_VERSION = "2026-07-28";
+var SUPPORTED_PROTOCOL_VERSIONS = [
+  MODERN_PROTOCOL_VERSION,
+  ...LEGACY_PROTOCOL_VERSIONS
+];
+var META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion";
+var META_SERVER_INFO = "io.modelcontextprotocol/serverInfo";
+var PARSE_ERROR = -32700;
+var INVALID_REQUEST = -32600;
+var METHOD_NOT_FOUND = -32601;
+var INVALID_PARAMS = -32602;
+var INTERNAL_ERROR = -32603;
+var UNSUPPORTED_PROTOCOL_VERSION = -32022;
+var HEADER_MISMATCH = -32020;
+var McpProtocol = class {
+  #tools;
+  #serverInfo;
+  #instructions;
+  /** Abort controllers of running requests, keyed by String(id). */
+  #inFlight = /* @__PURE__ */ new Map();
+  #version;
+  constructor(options) {
+    this.#tools = options.tools;
+    this.#serverInfo = options.serverInfo;
+    this.#instructions = options.instructions;
   }
-  return routes;
-}
-function recordedPolicy(session) {
-  const events = session?.snapshotEvents?.() ?? [];
-  for (let index = events.length - 1; index >= 0; index--) {
-    const event = events[index];
-    if (event?.type !== POLICY_EVENT) continue;
-    const allowed = event.data?.allowedModels;
-    if (!Array.isArray(allowed)) return void 0;
-    const routes = [];
-    const seen = /* @__PURE__ */ new Set();
-    for (const raw of allowed) {
-      if (typeof raw !== "object" || raw === null) continue;
-      const provider = raw.provider;
-      const model = raw.model;
-      if (typeof provider !== "string" || provider.length === 0) continue;
-      if (typeof model !== "string" || model.length === 0) continue;
-      const key = `${provider}\0${model}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      routes.push({ provider, model });
+  /** The revision last negotiated, when a legacy peer initialized. */
+  get negotiatedVersion() {
+    return this.#version;
+  }
+  /** Names of the tools this server publishes, in their declared order. */
+  get toolNames() {
+    return this.#tools.map((tool) => tool.name);
+  }
+  /**
+   * Serve one inbound JSON-RPC message.
+   *
+   * @param payload the parsed body: a request or a notification.
+   * @returns the response to send, or `undefined` for a notification.
+   */
+  async handle(payload) {
+    const message3 = parseMessage(payload);
+    if (message3 === void 0) {
+      return errorResponse(null, INVALID_REQUEST, "Invalid Request");
     }
-    return routes.length > 0 ? routes : void 0;
+    if (!message3.isRequest) {
+      this.#handleNotification(message3);
+      return void 0;
+    }
+    if (message3.modernVersion !== void 0 && !SUPPORTED_PROTOCOL_VERSIONS.includes(message3.modernVersion)) {
+      return errorResponse(message3.id, UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version", {
+        supported: SUPPORTED_PROTOCOL_VERSIONS,
+        requested: message3.modernVersion
+      });
+    }
+    try {
+      const result = await this.#dispatch(message3);
+      if (result === void 0) {
+        return errorResponse(message3.id, METHOD_NOT_FOUND, `Method not found: ${message3.method}`);
+      }
+      return { jsonrpc: "2.0", id: message3.id, result: this.#decorate(result, message3.modernVersion !== void 0) };
+    } catch (error) {
+      if (error instanceof RpcError) {
+        return errorResponse(message3.id, error.code, error.message, error.data);
+      }
+      return errorResponse(message3.id, INTERNAL_ERROR, messageOf9(error));
+    }
+  }
+  /** Abort every request currently running; used by transport teardown. */
+  dispose() {
+    for (const controller of this.#inFlight.values()) {
+      try {
+        controller.abort();
+      } catch {
+      }
+    }
+    this.#inFlight.clear();
+  }
+  /** Route one request to its handler. */
+  async #dispatch(message3) {
+    switch (message3.method) {
+      case "initialize":
+        return this.#initialize(message3);
+      case "server/discover":
+        return this.#discover();
+      case "ping":
+        return {};
+      case "tools/list":
+        return { tools: this.#tools.map(schemaOf) };
+      case "tools/call":
+        return this.#callTool(message3);
+      default:
+        return void 0;
+    }
+  }
+  /** Legacy handshake: negotiate a version the peer can speak. */
+  #initialize(message3) {
+    const requested = typeof message3.params.protocolVersion === "string" ? message3.params.protocolVersion : "";
+    const version = SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : LEGACY_PROTOCOL_VERSIONS[0];
+    this.#version = version;
+    return {
+      protocolVersion: version,
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: this.#serverInfo,
+      ...this.#instructions === void 0 ? {} : { instructions: this.#instructions }
+    };
+  }
+  /** Modern discovery: what this server is and which revisions it serves. */
+  #discover() {
+    return {
+      supportedVersions: SUPPORTED_PROTOCOL_VERSIONS,
+      capabilities: { tools: { listChanged: false } },
+      serverInfo: this.#serverInfo,
+      ...this.#instructions === void 0 ? {} : { instructions: this.#instructions }
+    };
+  }
+  /** Execute one tool with cancellation and the in-band error convention. */
+  async #callTool(message3) {
+    const name2 = typeof message3.params.name === "string" ? message3.params.name : "";
+    const tool = this.#tools.find((candidate) => candidate.name === name2);
+    if (tool === void 0) {
+      throw new RpcError(INVALID_PARAMS, `Unknown tool: ${name2}`);
+    }
+    const rawArguments = message3.params.arguments;
+    const args = isRecord(rawArguments) ? rawArguments : {};
+    const controller = new AbortController();
+    const key = String(message3.id);
+    this.#inFlight.set(key, controller);
+    try {
+      return await tool.call(args, { signal: controller.signal, requestId: message3.id });
+    } catch (error) {
+      return {
+        content: [{ type: "text", text: messageOf9(error) }],
+        isError: true
+      };
+    } finally {
+      this.#inFlight.delete(key);
+    }
+  }
+  /** Side-effect-only messages: initialized and cancellation. */
+  #handleNotification(message3) {
+    if (message3.method === "notifications/cancelled") {
+      const id = message3.params.requestId;
+      const key = id === void 0 || id === null ? "" : String(id);
+      this.#inFlight.get(key)?.abort();
+      return;
+    }
+  }
+  /** Modern results carry their completion marker and the implementation block. */
+  #decorate(result, modern) {
+    if (!modern) return result;
+    if (!isRecord(result)) return { resultType: "complete", value: result };
+    const meta = isRecord(result._meta) ? result._meta : {};
+    return {
+      ...result,
+      resultType: "complete",
+      _meta: { ...meta, [META_SERVER_INFO]: this.#serverInfo }
+    };
+  }
+};
+var RpcError = class extends Error {
+  code;
+  data;
+  constructor(code, message3, data) {
+    super(message3);
+    this.code = code;
+    this.data = data;
+  }
+};
+function errorResponse(id, code, message3, data) {
+  return {
+    jsonrpc: "2.0",
+    id,
+    error: { code, message: message3, ...data === void 0 ? {} : { data } }
+  };
+}
+function schemaOf(tool) {
+  return {
+    name: tool.name,
+    description: tool.description,
+    inputSchema: tool.inputSchema
+  };
+}
+function parseMessage(payload) {
+  if (!isRecord(payload)) return void 0;
+  const method = payload.method;
+  if (typeof method !== "string" || method.length === 0) return void 0;
+  const id = typeof payload.id === "string" || typeof payload.id === "number" ? payload.id : null;
+  const isRequest = Object.prototype.hasOwnProperty.call(payload, "id");
+  const params = isRecord(payload.params) ? payload.params : {};
+  const meta = isRecord(payload._meta) ? payload._meta : void 0;
+  const modernVersion = typeof meta?.[META_PROTOCOL_VERSION] === "string" ? meta[META_PROTOCOL_VERSION] : void 0;
+  return { id, method, params, modernVersion, isRequest };
+}
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function messageOf9(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// src/lib/mcp/http.ts
+var MAX_BODY_BYTES = 4 * 1024 * 1024;
+function createMcpFetchHandler(options) {
+  return async (request) => {
+    const url = new URL(request.url);
+    if (url.pathname !== options.path) {
+      return new Response("Not Found", { status: 404 });
+    }
+    if (!originAllowed(request, options.allowedOrigins)) {
+      options.logger.warn("mcp: rejected a request from an untrusted Origin");
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (!tokenMatches(request, options.token)) {
+      return new Response("Unauthorized", {
+        status: 401,
+        headers: { "www-authenticate": "Bearer" }
+      });
+    }
+    if (request.method === "GET" || request.method === "HEAD") {
+      return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST" } });
+    }
+    if (request.method === "DELETE") {
+      return new Response(null, { status: 204 });
+    }
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: { allow: "POST, DELETE, OPTIONS" } });
+    }
+    if (request.method !== "POST") {
+      return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST" } });
+    }
+    const body = await readBody(request);
+    if (body === TOO_LARGE) {
+      return jsonResponse2(errorResponse(null, PARSE_ERROR, `Request body exceeds ${MAX_BODY_BYTES} bytes`), 413);
+    }
+    let payload;
+    try {
+      payload = body.trim().length === 0 ? void 0 : JSON.parse(body);
+    } catch {
+      return jsonResponse2(errorResponse(null, PARSE_ERROR, "Parse error"), 400);
+    }
+    if (payload === void 0) {
+      return jsonResponse2(errorResponse(null, PARSE_ERROR, "Empty request body"), 400);
+    }
+    const versionCheck = checkModernVersion(request, payload);
+    if (versionCheck !== void 0) {
+      return jsonResponse2(versionCheck, 400);
+    }
+    const response = await options.protocol.handle(payload);
+    if (response === void 0) {
+      return new Response(null, { status: 202 });
+    }
+    return jsonResponse2(response, 200);
+  };
+}
+async function requestFromNode(request, origin) {
+  const headers = new Headers();
+  for (const [name2, value] of Object.entries(request.headers)) {
+    if (value === void 0) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) headers.append(name2, item);
+    } else {
+      headers.set(name2, value);
+    }
+  }
+  const method = (request.method ?? "GET").toUpperCase();
+  const url = `${origin.replace(/\/+$/, "")}${request.url ?? "/"}`;
+  const hasBody = method !== "GET" && method !== "HEAD";
+  const body = hasBody ? await readNodeBody(request) : void 0;
+  return new Request(url, {
+    method,
+    headers,
+    ...body === TOO_LARGE ? {} : body === void 0 ? {} : { body }
+  });
+}
+async function serveNodeRequest(request, response, handler, origin, logger) {
+  try {
+    const inbound = await requestFromNode(request, origin);
+    const answer = await handler(inbound);
+    const headers = {};
+    answer.headers.forEach((value, name2) => {
+      headers[name2] = value;
+    });
+    response.writeHead(answer.status, headers);
+    const body = Buffer.from(await answer.arrayBuffer());
+    response.end(body);
+  } catch (error) {
+    logger.warn("mcp: request failed: %s", messageOf9(error));
+    if (!response.headersSent) {
+      response.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
+    }
+    response.end("Internal Server Error");
+  }
+}
+async function startMcpListener(options) {
+  const origin = `http://${options.host}:0`;
+  const server = createServer((request, response) => {
+    void serveNodeRequest(request, response, options.handler, origin, options.logger);
+  });
+  await new Promise((resolve8, reject) => {
+    server.once("error", reject);
+    server.listen(options.port, options.host, () => {
+      server.off("error", reject);
+      resolve8();
+    });
+  });
+  const address = server.address();
+  const port = address !== null && typeof address === "object" ? address.port : options.port;
+  return {
+    url: `http://${options.host}:${port}`,
+    async close() {
+      await new Promise((resolve8) => {
+        server.close(() => resolve8());
+        server.closeAllConnections();
+      });
+    }
+  };
+}
+function registerWebServerRoute(webServer, handler, path, logger) {
+  const origin = webServer.getOrigin();
+  return webServer.register({
+    kind: "exact",
+    path,
+    handler(request, response) {
+      void serveNodeRequest(
+        request,
+        response,
+        handler,
+        origin,
+        logger
+      );
+    }
+  });
+}
+function isLoopbackHost(host) {
+  const value = host.trim().toLowerCase();
+  if (value === "localhost" || value === "::1" || value === "[::1]") return true;
+  const ipv4 = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(value);
+  if (ipv4 === null) return false;
+  return Number(ipv4[1]) <= 255 && Number(ipv4[2]) <= 255 && Number(ipv4[3]) <= 255;
+}
+function tokenMatches(request, token) {
+  const header = request.headers.get("authorization");
+  if (header === null || token.length === 0) return false;
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  if (match === null) return false;
+  const provided = Buffer.from(match[1], "utf8");
+  const expected = Buffer.from(token, "utf8");
+  if (provided.length !== expected.length) return false;
+  return timingSafeEqual(provided, expected);
+}
+function originAllowed(request, allowed) {
+  const origin = request.headers.get("origin");
+  if (origin === null || origin.length === 0) return true;
+  return allowed.some((candidate) => candidate === origin);
+}
+var TOO_LARGE = /* @__PURE__ */ Symbol("too-large");
+async function readBody(request) {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return TOO_LARGE;
+  if (request.body === null) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value === void 0) continue;
+    total += value.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel();
+      return TOO_LARGE;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString("utf8");
+}
+async function readNodeBody(request) {
+  const declared = Number(request.headers["content-length"] ?? "0");
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return TOO_LARGE;
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buffer.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      request.destroy();
+      return TOO_LARGE;
+    }
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+function checkModernVersion(request, payload) {
+  if (!isRecord(payload)) return void 0;
+  const meta = isRecord(payload._meta) ? payload._meta : void 0;
+  const version = typeof meta?.[META_PROTOCOL_VERSION] === "string" ? meta[META_PROTOCOL_VERSION] : void 0;
+  if (version === void 0) return void 0;
+  const id = typeof payload.id === "string" || typeof payload.id === "number" ? payload.id : null;
+  if (!SUPPORTED_PROTOCOL_VERSIONS.includes(version)) {
+    return errorResponse(id, UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version", {
+      supported: SUPPORTED_PROTOCOL_VERSIONS,
+      requested: version
+    });
+  }
+  const header = request.headers.get("mcp-protocol-version");
+  if (header !== null && header !== version) {
+    return errorResponse(id, HEADER_MISMATCH, "MCP-Protocol-Version header does not match the request body");
   }
   return void 0;
 }
-function mountOpencodeSubagent(ctx, config, deps) {
-  const { logger } = deps;
+function jsonResponse2(body, status) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store"
+    }
+  });
+}
+
+// src/lib/mcp/driver.ts
+function createDshDriver(ctx, options) {
+  const controller = ctx.get("sessionController");
+  if (controller === void 0) return void 0;
+  if (typeof controller.create !== "function" || typeof controller.prompt !== "function") return void 0;
+  const sessionControl = controller;
   const llm = ctx.get("llm");
   const sessions = ctx.get("sessions");
-  if (llm?.listModels === void 0) {
-    logger.warn("personal-hub: llm.listModels unavailable; subagent models keep their existing policy");
-    return () => {
-    };
-  }
-  let disposed = false;
-  let lastKnown = [];
-  const listModels = llm.listModels;
-  const readLive = async () => {
-    const models = await listModels.call(llm, config.provider);
-    const routes = allowedModelsFrom(models, config.provider);
-    if (routes.length === 0) throw new Error(`no models advertised by ${config.provider}`);
-    lastKnown = routes;
-    return routes;
+  const agents = ctx.get("agents");
+  const approval = ctx.get("approval");
+  const presets = ctx.get("permissionPresets");
+  const changes = ctx.get("workspaceChanges");
+  const workingDirectory = ctx.get("workingDirectory");
+  const clientTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const defaultCwd = () => {
+    if (options.defaultCwd.length > 0) return options.defaultCwd;
+    const directory = workingDirectory?.defaultDirectory;
+    return typeof directory === "string" && directory.length > 0 ? directory : process.cwd();
   };
-  const onAgentCreated = async (payload) => {
-    if (disposed) return;
-    const session = payload?.agent?.session;
-    if (session?.append === void 0) return;
-    if (recordedPolicy(session) !== void 0) return;
-    if (session.header?.origin === "subagent") {
-      const parentId = session.header.parentSession;
-      const inherited = typeof parentId === "string" ? recordedPolicy(sessions?.get(parentId)) : void 0;
-      if (inherited !== void 0) {
-        session.append(POLICY_EVENT, { allowedModels: inherited });
+  return {
+    async modelCatalog() {
+      if (typeof sessionControl.modelCatalog !== "function") return { groups: [], failures: [] };
+      const raw = await sessionControl.modelCatalog();
+      return normalizeCatalog(raw);
+    },
+    async resolveModelInfo(provider, model, signal) {
+      if (typeof llm?.resolveModelInfo !== "function") return {};
+      return await llm.resolveModelInfo(provider, model, signal);
+    },
+    async createSession(request) {
+      const payload = {};
+      if (request.cwd !== void 0) payload.cwd = request.cwd;
+      if (request.agentPreset !== void 0) payload.agentPreset = request.agentPreset;
+      if (request.sessionId !== void 0) payload.sessionId = request.sessionId;
+      const created = await sessionControl.create(payload);
+      const sessionId = typeof created?.sessionId === "string" ? created.sessionId : "";
+      if (sessionId.length === 0) throw new Error("the harness created no Session");
+      return {
+        sessionId,
+        ...typeof created.agentPreset === "string" ? { agentPreset: created.agentPreset } : {}
+      };
+    },
+    async selectModel(request) {
+      if (typeof sessionControl.selectModel !== "function") {
+        options.logger.warn("mcp: sessionController.selectModel is absent; the task runs the Session default model");
         return;
       }
-    }
-    let allowedModels;
-    try {
-      allowedModels = await readLive();
-    } catch (error) {
-      if (lastKnown.length === 0) {
-        logger.warn("personal-hub: cannot read %s models for subagents: %s", config.provider, String(error));
+      const payload = {
+        sessionId: request.sessionId,
+        provider: request.provider,
+        model: request.model
+      };
+      if (request.reasoningEffort !== void 0) payload.reasoningEffort = request.reasoningEffort;
+      await sessionControl.selectModel(payload);
+    },
+    async setPreset(sessionId, preset) {
+      const session = sessions?.get?.(sessionId);
+      if (session === void 0 || presets === void 0 || typeof presets.set !== "function") {
+        options.logger.info("mcp: no permission preset was applied; the Session keeps the profile policy");
         return;
       }
-      allowedModels = lastKnown;
-      logger.warn("personal-hub: using last known %s models for subagents: %s", config.provider, String(error));
-    }
-    if (disposed) return;
-    session.append(POLICY_EVENT, { allowedModels });
-    logger.info("personal-hub: subagent models synced from %s (%d)", config.provider, allowedModels.length);
-  };
-  const off = ctx.on?.("agent/created", onAgentCreated);
-  return () => {
-    disposed = true;
-    off?.();
-  };
-}
-
-// src/features/telegram-remote.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
-import { mkdir as mkdir4, readFile as readFile5 } from "node:fs/promises";
-import { join as join8 } from "node:path";
-
-// src/lib/telegram-api.ts
-var API_BASE = "https://api.telegram.org";
-var TelegramError = class extends Error {
-  /** Bot API method that failed. */
-  method;
-  /** HTTP status code. */
-  status;
-  /** Bot API description or transport message. */
-  description;
-  /** Seconds the Bot API asked the caller to wait. */
-  retryAfter;
-  constructor(method, status, description, retryAfter) {
-    super(`${method} failed (${status}): ${description}`);
-    this.name = "TelegramError";
-    this.method = method;
-    this.status = status;
-    this.description = description;
-    this.retryAfter = retryAfter;
-  }
-};
-function isTokenFailure(error) {
-  return error instanceof TelegramError && (error.status === 401 || error.status === 404);
-}
-var TelegramApi = class {
-  #token;
-  #fetch;
-  /**
-   * @param token Bot token from BotFather.
-   * @param options `fetchImpl` overrides the platform `fetch`.
-   */
-  constructor(token, options = {}) {
-    if (typeof token !== "string" || token.trim().length === 0) throw new Error("Telegram bot token is empty");
-    this.#token = token.trim();
-    const impl = options.fetchImpl ?? globalThis.fetch;
-    if (typeof impl !== "function") throw new Error("This runtime provides no fetch implementation");
-    this.#fetch = impl;
-  }
-  /** Masked bot identity for logs and status files. */
-  get tokenFingerprint() {
-    const [, id = "", secret = ""] = this.#token.split(":");
-    return `bot${id}:${"*".repeat(Math.max(0, secret.length - 4))}${secret.slice(-4)}`;
-  }
-  async #call(method, params = {}, signal) {
-    let response;
-    try {
-      response = await this.#fetch(`${API_BASE}/bot${this.#token}/${method}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(params),
-        signal
+      await presets.set(session, preset);
+    },
+    async setApproval(sessionId, policy) {
+      const agent = agents?.get?.(sessionId);
+      if (agent === void 0 || approval === void 0 || typeof approval.setPolicy !== "function") {
+        options.logger.info("mcp: no approval policy was applied; the Session keeps the profile policy");
+        return;
+      }
+      approval.setPolicy(agent, policy);
+    },
+    async rename(sessionId, title) {
+      if (typeof sessionControl.rename !== "function") return;
+      await sessionControl.rename({ sessionId, title });
+    },
+    async prompt(request) {
+      await sessionControl.prompt({
+        requestId: request.requestId,
+        sessionId: request.sessionId,
+        mode: "queue",
+        content: [{ type: "text", text: request.text }],
+        clientTimeZone: clientTimeZone()
       });
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      throw new TelegramError(method, 0, error instanceof Error ? error.message : String(error));
-    }
-    let body;
-    try {
-      body = await response.json();
-    } catch {
-      body = void 0;
-    }
-    if (!body || body.ok !== true) {
-      const description = body?.description ?? `HTTP ${response.status}`;
-      const retryAfter = body?.parameters?.retry_after;
-      throw new TelegramError(method, response.status, description, retryAfter);
-    }
-    return body.result;
-  }
-  getMe(signal) {
-    return this.#call("getMe", {}, signal);
-  }
-  /**
-   * Long-poll for updates.
-   * @param options offset, poll timeout, and the update kinds to receive
-   */
-  getUpdates(options = {}, signal) {
-    const { offset, timeoutSeconds = 25, allowedUpdates = ["message", "callback_query"] } = options;
-    return this.#call("getUpdates", {
-      offset,
-      timeout: timeoutSeconds,
-      allowed_updates: allowedUpdates
-    }, signal);
-  }
-  sendMessage(chatId, text2, options = {}, signal) {
-    const { replyToMessageId, disablePreview = true, keyboard } = options;
-    return this.#call("sendMessage", {
-      chat_id: chatId,
-      text: text2,
-      disable_web_page_preview: disablePreview,
-      ...replyToMessageId === void 0 ? {} : { reply_to_message_id: replyToMessageId },
-      ...keyboard === void 0 ? {} : { reply_markup: keyboard }
-    }, signal);
-  }
-  editMessageText(chatId, messageId, text2, options = {}, signal) {
-    const { disablePreview = true, keyboard } = options;
-    return this.#call("editMessageText", {
-      chat_id: chatId,
-      message_id: messageId,
-      text: text2,
-      disable_web_page_preview: disablePreview,
-      ...keyboard === void 0 ? {} : { reply_markup: keyboard }
-    }, signal);
-  }
-  /** Acknowledge a tapped inline button; the tap keeps spinning until this answers. */
-  answerCallbackQuery(callbackQueryId, options = {}, signal) {
-    const { text: text2, showAlert = false } = options;
-    return this.#call("answerCallbackQuery", {
-      callback_query_id: callbackQueryId,
-      ...text2 === void 0 ? {} : { text: text2 },
-      ...showAlert ? { show_alert: true } : {}
-    }, signal);
-  }
-  /** Remove a message; the status placeholder is deleted once the turn ends. */
-  deleteMessage(chatId, messageId, signal) {
-    return this.#call("deleteMessage", {
-      chat_id: chatId,
-      message_id: messageId
-    }, signal);
-  }
-  sendChatAction(chatId, action = "typing", signal) {
-    return this.#call("sendChatAction", { chat_id: chatId, action }, signal);
-  }
-  setMyCommands(commands, signal) {
-    return this.#call("setMyCommands", { commands }, signal);
-  }
-};
-
-// src/lib/text.ts
-var SAFE_MESSAGE_LIMIT = 3800;
-function chunkText(text2, limit = SAFE_MESSAGE_LIMIT) {
-  const source = typeof text2 === "string" ? text2 : String(text2 ?? "");
-  if (source.trim().length === 0) return [];
-  if (limit <= 0) throw new RangeError("limit must be positive");
-  const chunks = [];
-  let rest = source;
-  while (rest.length > limit) {
-    let cut = -1;
-    const window = rest.slice(0, limit);
-    for (const marker of ["\n\n", "\n", " "]) {
-      const at = window.lastIndexOf(marker);
-      if (at > limit * 0.5) {
-        cut = at + marker.length;
-        break;
+    },
+    async state(sessionId, signal) {
+      if (typeof sessionControl.state !== "function") return { running: false, active: false, cursor: 0, pendingInput: [] };
+      const raw = await sessionControl.state({ sessionId }, signal);
+      return {
+        running: raw?.running === true,
+        active: raw?.active === true,
+        cursor: typeof raw?.cursor === "number" ? raw.cursor : 0,
+        pendingInput: stringList2(raw?.pendingInput)
+      };
+    },
+    async wait(sessionId, afterSeq, timeoutMs, signal) {
+      if (typeof sessionControl.wait !== "function") {
+        throw new Error("this harness build cannot wait for a Session turn");
       }
+      const raw = await sessionControl.wait({
+        sessionId,
+        timeoutMs,
+        afterSeq,
+        maxMessages: 50
+      }, signal);
+      const state = raw?.state;
+      const output = raw?.output;
+      const reason = raw?.reason === "idle" || raw?.reason === "input-required" ? raw.reason : "timeout";
+      return {
+        reason,
+        cursor: typeof state?.cursor === "number" ? state.cursor : afterSeq,
+        pendingInput: stringList2(state?.pendingInput),
+        records: Array.isArray(output?.records) ? output.records : []
+      };
+    },
+    async cancel(sessionId) {
+      if (typeof sessionControl.cancel !== "function") return;
+      await sessionControl.cancel({ sessionId });
+    },
+    summary(sessionId, seq) {
+      if (typeof changes?.summary !== "function") return void 0;
+      return changes.summary(sessionId, seq);
+    },
+    defaultCwd,
+    clientTimeZone
+  };
+}
+function normalizeCatalog(raw) {
+  const groups = [];
+  if (Array.isArray(raw?.groups)) {
+    for (const group of raw.groups) {
+      if (!isRecord2(group) || typeof group.id !== "string") continue;
+      const models = [];
+      if (Array.isArray(group.models)) {
+        for (const model of group.models) {
+          if (!isRecord2(model) || typeof model.id !== "string") continue;
+          models.push({
+            id: model.id,
+            name: typeof model.name === "string" ? model.name : model.id,
+            ...typeof model.description === "string" ? { description: model.description } : {},
+            ...isRecord2(model.reasoning) ? { reasoning: normalizeReasoning(model.reasoning) } : {},
+            ...model.badge === void 0 ? {} : { badge: model.badge }
+          });
+        }
+      }
+      groups.push({ id: group.id, name: typeof group.name === "string" ? group.name : group.id, models });
     }
-    if (cut <= 0) cut = safeCut(rest, limit);
-    chunks.push(rest.slice(0, cut));
-    rest = rest.slice(cut);
   }
-  if (rest.length > 0) chunks.push(rest);
-  return chunks.filter((chunk) => chunk.length > 0);
+  const failures = [];
+  if (Array.isArray(raw?.failures)) {
+    for (const failure4 of raw.failures) {
+      if (!isRecord2(failure4) || typeof failure4.id !== "string") continue;
+      failures.push({
+        id: failure4.id,
+        name: typeof failure4.name === "string" ? failure4.name : failure4.id,
+        message: typeof failure4.message === "string" ? failure4.message : "model discovery failed"
+      });
+    }
+  }
+  const selection = isRecord2(raw?.default) ? normalizeSelection(raw.default) : void 0;
+  return {
+    ...selection === void 0 ? {} : { default: selection },
+    groups,
+    failures
+  };
 }
-function safeCut(text2, limit) {
-  const code = text2.charCodeAt(limit - 1);
-  return code >= 55296 && code <= 56319 ? limit - 1 : limit;
+function normalizeReasoning(raw) {
+  const efforts = [];
+  if (Array.isArray(raw.efforts)) {
+    for (const effort of raw.efforts) {
+      if (!isRecord2(effort) || typeof effort.id !== "string") continue;
+      efforts.push({
+        id: effort.id,
+        name: typeof effort.name === "string" ? effort.name : effort.id,
+        ...typeof effort.description === "string" ? { description: effort.description } : {}
+      });
+    }
+  }
+  return {
+    efforts,
+    ...typeof raw.defaultEffort === "string" ? { defaultEffort: raw.defaultEffort } : {}
+  };
 }
-function parseCommand(text2) {
-  const trimmed = typeof text2 === "string" ? text2.trim() : "";
-  const withoutSlash = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
-  const space = withoutSlash.search(/\s/);
-  const head = (space < 0 ? withoutSlash : withoutSlash.slice(0, space)).split("@")[0].toLowerCase();
-  const argument = space < 0 ? "" : withoutSlash.slice(space + 1).trim();
-  return { name: head, argument };
+function normalizeSelection(raw) {
+  if (typeof raw.provider !== "string" || typeof raw.model !== "string") return void 0;
+  return {
+    provider: raw.provider,
+    model: raw.model,
+    ...typeof raw.reasoningEffort === "string" ? { reasoningEffort: raw.reasoningEffort } : {}
+  };
+}
+function stringList2(value) {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+function isRecord2(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 // src/lib/turn-report.ts
@@ -9935,8 +10342,8 @@ function displayPath(value, cwd) {
   return shorten(text2, MAX_PATH_CHARS);
 }
 function shortCommand(command) {
-  const firstLine5 = String(command ?? "").split(/\r?\n/)[0].trim();
-  return shorten(firstLine5, MAX_COMMAND_CHARS);
+  const firstLine6 = String(command ?? "").split(/\r?\n/)[0].trim();
+  return shorten(firstLine6, MAX_COMMAND_CHARS);
 }
 function shorten(text2, max) {
   return text2.length <= max ? text2 : `${text2.slice(0, max - 1)}\u2026`;
@@ -9965,6 +10372,1420 @@ function commonLineCount(oldLines, newLines) {
 }
 function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+// src/lib/mcp/tasks.ts
+var WAIT_SLICE_MS = 15e3;
+var TRANSCRIPT_LIMIT = 200;
+var McpTaskManager = class {
+  #driver;
+  #logger;
+  #maxConcurrent;
+  #maxTasks;
+  #taskTtlMs;
+  #defaultApproval;
+  #executeTimeoutMs;
+  #waitTimeoutMs;
+  #now;
+  #newId;
+  #sleep;
+  #tasks = /* @__PURE__ */ new Map();
+  /** Insertion order, so two tasks created in one millisecond still sort newest-first. */
+  #sequence = /* @__PURE__ */ new Map();
+  #nextSequence = 0;
+  #queue = [];
+  #active = /* @__PURE__ */ new Map();
+  /** sessionId -> task id, for events and for busy checks. */
+  #bySession = /* @__PURE__ */ new Map();
+  #waiters = [];
+  #disposed = false;
+  constructor(options) {
+    this.#driver = options.driver;
+    this.#logger = options.logger;
+    this.#maxConcurrent = Math.max(1, options.maxConcurrent);
+    this.#maxTasks = Math.max(1, options.maxTasks);
+    this.#taskTtlMs = Math.max(1, options.taskTtlHours) * 36e5;
+    this.#defaultApproval = options.defaultApproval;
+    this.#executeTimeoutMs = Math.max(1e3, options.executeTimeoutMs);
+    this.#waitTimeoutMs = Math.max(1e3, options.waitTimeoutMs);
+    this.#now = options.now ?? Date.now;
+    this.#newId = options.newId ?? defaultId;
+    this.#sleep = options.sleep ?? ((ms) => new Promise((resolve8) => setTimeout(resolve8, ms).unref?.()));
+  }
+  /** Default ceiling for one synchronous `execute` call. */
+  get executeTimeoutMs() {
+    return this.#executeTimeoutMs;
+  }
+  /** Default ceiling for one `wait` call. */
+  get waitTimeoutMs() {
+    return this.#waitTimeoutMs;
+  }
+  /** Queue one task and kick the runner. */
+  submit(request) {
+    this.#assertOpen();
+    const prompt = request.prompt.trim();
+    if (prompt.length === 0) throw new Error('"prompt" must not be blank');
+    if (request.sessionId !== void 0) {
+      const busy = this.#bySession.get(request.sessionId);
+      const owner = busy === void 0 ? void 0 : this.#tasks.get(busy);
+      if (owner !== void 0 && !isTerminal(owner.status)) {
+        throw new Error(`Session ${request.sessionId} is busy with task ${owner.id}`);
+      }
+    }
+    this.#prune();
+    const now = this.#now();
+    const title = (request.title ?? firstLine5(prompt)).slice(0, 120);
+    const task = {
+      id: this.#newId(),
+      sessionId: "",
+      status: "queued",
+      title,
+      promptPreview: prompt.slice(0, 500),
+      cwd: request.cwd ?? this.#driver.defaultCwd(),
+      ...request.provider === void 0 ? {} : { provider: request.provider },
+      ...request.model === void 0 ? {} : { model: request.model },
+      ...request.reasoningEffort === void 0 ? {} : { reasoningEffort: request.reasoningEffort },
+      ...request.permissionPreset === void 0 ? {} : { permissionPreset: request.permissionPreset },
+      ...request.agentPreset === void 0 ? {} : { agentPreset: request.agentPreset },
+      approval: request.approval ?? this.#defaultApproval,
+      createdAt: now,
+      updatedAt: now,
+      finalText: "",
+      lastText: "",
+      transcript: [],
+      cursor: 0,
+      toolCalls: 0,
+      assistantMessages: 0,
+      changedFiles: [],
+      pendingInput: [],
+      ...request.sessionId === void 0 ? {} : { requestedSessionId: request.sessionId }
+    };
+    this.#tasks.set(task.id, task);
+    this.#sequence.set(task.id, this.#nextSequence++);
+    this.#queue.push(task.id);
+    this.#pump();
+    return this.snapshot(task);
+  }
+  /** Submit and wait: a whole task inside one MCP call. */
+  async execute(request, timeoutMs) {
+    const task = this.submit(request);
+    return await this.waitForTask(task.task_id, timeoutMs);
+  }
+  /** Wait until one task turns terminal or the deadline passes. */
+  async waitForTask(taskId, timeoutMs) {
+    const deadline = this.#now() + Math.max(0, timeoutMs);
+    let view = await this.#requireView(taskId);
+    while (!isTerminal(view.status) && this.#now() < deadline) {
+      await this.#waitForSignal(deadline);
+      view = await this.#requireView(taskId);
+    }
+    return { task: await this.status(taskId), timedOut: !isTerminal(view.status) };
+  }
+  /** Wait for several tasks; `until: 'any_change'` returns on the first change. */
+  async wait(taskIds, timeoutMs, until) {
+    const deadline = this.#now() + Math.max(0, timeoutMs);
+    const initial = new Map(taskIds.map((id) => [id, this.#requireSnapshot(id).status]));
+    for (; ; ) {
+      const snapshots = taskIds.map((id) => this.#requireSnapshot(id));
+      const done = until === "any_change" ? snapshots.some((snapshot) => snapshot.status !== initial.get(snapshot.task_id)) : snapshots.every((snapshot) => isTerminal(snapshot.status));
+      if (done || this.#now() >= deadline) {
+        return {
+          timedOut: !done,
+          tasks: await Promise.all(taskIds.map((id) => this.status(id)))
+        };
+      }
+      await this.#waitForSignal(deadline);
+    }
+  }
+  /** One task's status, with a live read when its Session is still working. */
+  async status(taskId) {
+    const task = this.#requireTask(taskId);
+    const view = this.snapshot(task);
+    if (task.sessionId.length === 0) return view;
+    if (task.status !== "running" && task.status !== "needs_input") return view;
+    try {
+      const live = await this.#driver.state(task.sessionId);
+      view.live = {
+        running: live.running,
+        active: live.active,
+        cursor: live.cursor,
+        pending_input: live.pendingInput
+      };
+    } catch (error) {
+      this.#logger.warn("mcp: cannot read Session state: %s", messageOf10(error));
+    }
+    return view;
+  }
+  /** Several statuses in one call. */
+  async statusMany(taskIds) {
+    const views = [];
+    for (const id of taskIds) views.push(await this.status(id));
+    return views;
+  }
+  /** List tasks newest-first, with optional filters. */
+  list(filter) {
+    const matches = [...this.#tasks.values()].filter((task) => filter.status === void 0 || task.status === filter.status).filter((task) => filter.cwd === void 0 || task.cwd === filter.cwd).sort((left, right) => right.createdAt - left.createdAt || (this.#sequence.get(right.id) ?? 0) - (this.#sequence.get(left.id) ?? 0));
+    return {
+      tasks: matches.slice(filter.offset, filter.offset + filter.limit).map((task) => this.snapshot(task)),
+      total: matches.length
+    };
+  }
+  /**
+   * A finished task's answer plus one transcript page.
+   * @param taskId the task to read.
+   * @param cursor exclusive transcript seq; omission starts at the beginning.
+   * @param pageSize maximum transcript entries returned.
+   */
+  result(taskId, cursor, pageSize) {
+    const task = this.#requireTask(taskId);
+    const after = cursor ?? 0;
+    const entries = task.transcript.filter((entry) => entry.seq > after).slice(0, pageSize);
+    const last = entries.length > 0 ? entries[entries.length - 1]?.seq : void 0;
+    const remaining = task.transcript.some((entry) => entry.seq > (last ?? after));
+    return {
+      task: this.snapshot(task),
+      transcript: entries,
+      ...remaining && last !== void 0 ? { next_cursor: last } : {},
+      truncated: remaining
+    };
+  }
+  /** Cancel one task; idempotent. */
+  async cancel(taskId, reason = "cancelled by the caller") {
+    const task = this.#requireTask(taskId);
+    if (isTerminal(task.status)) return this.snapshot(task);
+    const queuedAt = this.#queue.indexOf(taskId);
+    if (queuedAt >= 0) this.#queue.splice(queuedAt, 1);
+    task.status = "cancelled";
+    task.reason = reason;
+    task.finishedAt = this.#now();
+    task.updatedAt = task.finishedAt;
+    const controller = this.#active.get(taskId);
+    controller?.abort();
+    if (task.sessionId.length > 0) {
+      try {
+        await this.#driver.cancel(task.sessionId);
+      } catch (error) {
+        this.#logger.warn("mcp: cancel failed: %s", messageOf10(error));
+      }
+    }
+    this.#notify();
+    return this.snapshot(task);
+  }
+  /** Stop every runner and listener; the transport calls this on dispose. */
+  dispose() {
+    this.#disposed = true;
+    for (const controller of this.#active.values()) {
+      try {
+        controller.abort();
+      } catch {
+      }
+    }
+    this.#active.clear();
+    this.#queue.length = 0;
+    this.#notify();
+  }
+  /** Fold one committed Session event into its task's digest. */
+  onSessionEvent(sessionId, event) {
+    if (event === void 0) return;
+    const taskId = this.#bySession.get(sessionId);
+    if (taskId === void 0) return;
+    const task = this.#tasks.get(taskId);
+    if (task === void 0 || isTerminal(task.status)) return;
+    this.#digest(task, event);
+  }
+  /** Serialize one task for the wire. */
+  snapshot(task) {
+    return {
+      task_id: task.id,
+      status: task.status,
+      session_id: task.sessionId,
+      title: task.title,
+      cwd: task.cwd,
+      ...task.provider === void 0 ? {} : { provider: task.provider },
+      ...task.model === void 0 ? {} : { model: task.model },
+      ...task.reasoningEffort === void 0 ? {} : { reasoning_effort: task.reasoningEffort },
+      ...task.permissionPreset === void 0 ? {} : { permission_preset: task.permissionPreset },
+      ...task.agentPreset === void 0 ? {} : { agent_preset: task.agentPreset },
+      approval: task.approval,
+      created_at: task.createdAt,
+      updated_at: task.updatedAt,
+      ...task.finishedAt === void 0 ? {} : { finished_at: task.finishedAt },
+      ...task.reason === void 0 ? {} : { reason: task.reason },
+      ...isTerminal(task.status) && task.finalText.length > 0 ? { final_text: task.finalText } : {},
+      last_text: task.lastText,
+      cursor: task.cursor,
+      tool_calls: task.toolCalls,
+      assistant_messages: task.assistantMessages,
+      changed_files: task.changedFiles,
+      pending_input: task.pendingInput,
+      ...task.error === void 0 ? {} : { error: task.error }
+    };
+  }
+  /** Start queued work while there is capacity. */
+  #pump() {
+    if (this.#disposed) return;
+    while (this.#active.size < this.#maxConcurrent && this.#queue.length > 0) {
+      const taskId = this.#queue.shift();
+      if (taskId === void 0) return;
+      const task = this.#tasks.get(taskId);
+      if (task === void 0 || isTerminal(task.status)) continue;
+      const controller = new AbortController();
+      this.#active.set(taskId, controller);
+      void this.#run(task, controller.signal);
+    }
+  }
+  /** Run one task to a terminal state. */
+  async #run(task, signal) {
+    task.status = "running";
+    task.updatedAt = this.#now();
+    this.#notify();
+    try {
+      const sessionId = task.requestedSessionId ?? (await this.#driver.createSession({
+        cwd: task.cwd,
+        ...task.agentPreset === void 0 ? {} : { agentPreset: task.agentPreset }
+      })).sessionId;
+      task.sessionId = sessionId;
+      this.#bySession.set(sessionId, task.id);
+      if (task.provider !== void 0 && task.model !== void 0) {
+        await this.#driver.selectModel({
+          sessionId,
+          provider: task.provider,
+          model: task.model,
+          ...task.reasoningEffort === void 0 ? {} : { reasoningEffort: task.reasoningEffort }
+        });
+      }
+      if (task.permissionPreset !== void 0) {
+        await this.#driver.setPreset(sessionId, task.permissionPreset);
+      }
+      await this.#driver.setApproval(sessionId, task.approval);
+      if (task.title.length > 0) {
+        await this.#driver.rename(sessionId, task.title);
+      }
+      const initial = await this.#driver.state(sessionId, signal);
+      task.cursor = initial.cursor;
+      await this.#driver.prompt({
+        requestId: task.id,
+        sessionId,
+        text: task.promptPreview
+      });
+      await this.#pumpUntilSettled(task, signal);
+      if (signal.aborted) return;
+      this.#finish(task, "completed", "idle");
+    } catch (error) {
+      if (signal.aborted) return;
+      this.#logger.warn("mcp: task %s failed: %s", task.id, messageOf10(error));
+      this.#finish(task, "failed", messageOf10(error));
+    } finally {
+      this.#active.delete(task.id);
+      if (task.sessionId.length > 0) this.#bySession.delete(task.sessionId);
+      this.#notify();
+      this.#pump();
+    }
+  }
+  /** Pump `wait` until the turn settles; `needs_input` keeps the task alive. */
+  async #pumpUntilSettled(task, signal) {
+    for (; ; ) {
+      if (signal.aborted) return;
+      const wait = await this.#driver.wait(task.sessionId, task.cursor, WAIT_SLICE_MS, signal);
+      for (const record3 of wait.records) this.#digest(task, record3);
+      if (wait.cursor > task.cursor) task.cursor = wait.cursor;
+      task.pendingInput = wait.pendingInput;
+      if (wait.reason === "idle") return;
+      if (wait.reason === "input-required") {
+        task.status = "needs_input";
+        task.updatedAt = this.#now();
+        this.#notify();
+        await this.#sleep(1e3);
+        continue;
+      }
+      if (task.status === "needs_input" && task.pendingInput.length === 0) {
+        task.status = "running";
+        task.updatedAt = this.#now();
+        this.#notify();
+      }
+    }
+  }
+  /** Mark a task terminal and settle its summary. */
+  #finish(task, status, reason) {
+    task.status = status;
+    task.reason = reason;
+    task.finishedAt = this.#now();
+    task.updatedAt = task.finishedAt;
+    if (status === "completed") {
+      task.finalText = task.finalText.trim().length > 0 ? task.finalText : task.lastText;
+      this.#refreshChanges(task);
+    } else {
+      task.error = reason;
+    }
+    this.#notify();
+  }
+  /** Read the changed-file summary at the last workspace cursor. */
+  #refreshChanges(task) {
+    if (task.sessionId.length === 0) return;
+    try {
+      const summary = this.#driver.summary(task.sessionId, task.changesSeq ?? task.cursor);
+      if (summary === void 0) return;
+      task.changedFiles = (summary.files ?? []).map((file) => {
+        const path = typeof file.display === "string" && file.display.length > 0 ? file.display : typeof file.path === "string" ? file.path : "";
+        return {
+          path,
+          ...typeof file.added === "number" ? { added: file.added } : {},
+          ...typeof file.deleted === "number" ? { removed: file.deleted } : {}
+        };
+      }).filter((file) => file.path.length > 0);
+    } catch (error) {
+      this.#logger.warn("mcp: cannot read the change summary: %s", messageOf10(error));
+    }
+  }
+  /** Fold one event into a task's counters and transcript ring. */
+  #digest(task, event) {
+    if (event === void 0 || typeof event.type !== "string") return;
+    const seq = typeof event.seq === "number" ? event.seq : 0;
+    if (seq > 0 && seq <= task.cursor) return;
+    const at = this.#now();
+    if (event.type === "assistant/message" && isAppendEvent(event)) {
+      const text2 = assistantText(event);
+      if (text2.length > 0) {
+        task.assistantMessages += 1;
+        task.lastText = text2.slice(-2e3);
+        task.finalText = text2;
+        this.#pushEntry(task, { seq, type: event.type, at, summary: oneLine(text2, 200) });
+      }
+    } else if (event.type === "tool/call") {
+      task.toolCalls += 1;
+      const name2 = typeof event.data?.name === "string" ? event.data.name : "tool";
+      this.#pushEntry(task, { seq, type: event.type, at, summary: oneLine(name2, 80) });
+    } else if (event.type === "workspace/changes") {
+      task.changesSeq = seq;
+      this.#pushEntry(task, { seq, type: event.type, at, summary: "workspace changes" });
+    }
+    if (seq > task.cursor) task.cursor = seq;
+    task.updatedAt = at;
+    this.#notify();
+  }
+  /** Append to the transcript ring, dropping the oldest entries. */
+  #pushEntry(task, entry) {
+    task.transcript.push(entry);
+    if (task.transcript.length > TRANSCRIPT_LIMIT) {
+      task.transcript.splice(0, task.transcript.length - TRANSCRIPT_LIMIT);
+    }
+  }
+  /** Drop finished tasks past the TTL or over the count cap. */
+  #prune() {
+    const cutoff = this.#now() - this.#taskTtlMs;
+    const finished = [...this.#tasks.values()].filter((task) => isTerminal(task.status)).sort((left, right) => (left.finishedAt ?? left.updatedAt) - (right.finishedAt ?? right.updatedAt));
+    for (const task of finished) {
+      const expired = (task.finishedAt ?? task.updatedAt) < cutoff;
+      const overCap = this.#tasks.size > this.#maxTasks;
+      if (!expired && !overCap) break;
+      this.#tasks.delete(task.id);
+    }
+  }
+  /** Wake every waiter and check again. */
+  #notify() {
+    for (const waiter of this.#waiters.splice(0)) {
+      try {
+        waiter();
+      } catch {
+      }
+    }
+  }
+  /** Wait for the next registry change or the deadline, whichever comes first. */
+  async #waitForSignal(deadline) {
+    const remaining = deadline - this.#now();
+    if (remaining <= 0) return;
+    await new Promise((resolve8) => {
+      let settled = false;
+      let timer;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (timer !== void 0) clearTimeout(timer);
+        const index = this.#waiters.indexOf(finish);
+        if (index >= 0) this.#waiters.splice(index, 1);
+        resolve8();
+      };
+      this.#waiters.push(finish);
+      timer = setTimeout(finish, Math.min(remaining, 5e3));
+      timer.unref?.();
+    });
+  }
+  /** Throw when the registry was disposed. */
+  #assertOpen() {
+    if (this.#disposed) throw new Error("the MCP server is shutting down");
+  }
+  /** Read one task or throw a caller-facing error. */
+  #requireTask(taskId) {
+    const task = this.#tasks.get(taskId);
+    if (task === void 0) throw new Error(`Unknown task: ${taskId}`);
+    return task;
+  }
+  /** Read one task's snapshot or throw. */
+  #requireSnapshot(taskId) {
+    return this.snapshot(this.#requireTask(taskId));
+  }
+  /** Read one task's view, async only for the live state. */
+  async #requireView(taskId) {
+    return await this.status(taskId);
+  }
+};
+function isTerminal(status) {
+  return status === "completed" || status === "failed" || status === "cancelled";
+}
+function firstLine5(text2) {
+  const line = text2.split(/\r?\n/).find((candidate) => candidate.trim().length > 0) ?? text2;
+  return line.trim();
+}
+function oneLine(text2, max) {
+  const flat = text2.replace(/\s+/g, " ").trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1)}\u2026`;
+}
+function defaultId() {
+  return `task_${globalThis.crypto.randomUUID()}`;
+}
+function messageOf10(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// src/lib/mcp/result.ts
+var ToolInputError = class extends Error {
+};
+function textResult(text2, structured) {
+  return {
+    content: [{ type: "text", text: text2 }],
+    ...structured === void 0 ? {} : { structuredContent: structured }
+  };
+}
+function errorResult(message3, structured) {
+  return {
+    content: [{ type: "text", text: message3 }],
+    ...structured === void 0 ? {} : { structuredContent: structured },
+    isError: true
+  };
+}
+function bounded(text2, max) {
+  if (text2.length <= max) return { text: text2, truncated: false };
+  return { text: `${text2.slice(0, Math.max(0, max - 1))}\u2026`, truncated: true };
+}
+function requiredString2(args, name2, max = 1e5) {
+  const value = args[name2];
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new ToolInputError(`"${name2}" must be a non-empty string`);
+  }
+  if (value.length > max) {
+    throw new ToolInputError(`"${name2}" is longer than ${max} characters`);
+  }
+  return value;
+}
+function optionalString(args, name2, max = 2048) {
+  const value = args[name2];
+  if (value === void 0 || value === null || value === "") return void 0;
+  if (typeof value !== "string") throw new ToolInputError(`"${name2}" must be a string`);
+  const trimmed = value.trim();
+  if (trimmed.length > max) throw new ToolInputError(`"${name2}" is longer than ${max} characters`);
+  return trimmed.length === 0 ? void 0 : trimmed;
+}
+function optionalInteger(args, name2, options) {
+  const value = args[name2];
+  if (value === void 0 || value === null) return options.fallback;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new ToolInputError(`"${name2}" must be a number`);
+  }
+  return Math.min(options.max, Math.max(options.min, Math.round(value)));
+}
+function optionalBoolean(args, name2, fallback) {
+  const value = args[name2];
+  if (value === void 0 || value === null) return fallback;
+  if (typeof value !== "boolean") throw new ToolInputError(`"${name2}" must be true or false`);
+  return value;
+}
+function optionalStringList(args, name2, options) {
+  const value = args[name2];
+  if (value === void 0 || value === null) return options.fallback;
+  if (!Array.isArray(value)) throw new ToolInputError(`"${name2}" must be an array of strings`);
+  if (value.length > options.max) throw new ToolInputError(`"${name2}" has more than ${options.max} entries`);
+  const list = value.map((item) => {
+    if (typeof item !== "string" || item.trim().length === 0) {
+      throw new ToolInputError(`"${name2}" must contain non-empty strings`);
+    }
+    return item.trim();
+  });
+  return list;
+}
+
+// src/lib/mcp/tools.ts
+var MCP_INSTRUCTIONS = [
+  "DeepSeek Harness is a coding agent you can delegate to. Every task runs in a real DSH Session",
+  "that the user can watch and approve in the DSH app.",
+  "",
+  "Pick a route with dsh_list_models and dsh_get_model_info, then call dsh_execute for work that",
+  "should finish within a couple of minutes. For anything longer, use dsh_submit_task, then",
+  'dsh_wait_tasks and dsh_get_result. If dsh_execute returns status "running", the task did not',
+  "fail: keep its task_id and poll dsh_get_status or dsh_wait_tasks.",
+  "",
+  "Pass session_id to continue an earlier task conversation. dsh_get_result with",
+  "include_transcript=true pages long output; do not ask for whole transcripts."
+].join("\n");
+function createMcpTools(options) {
+  const { driver, manager } = options;
+  const maxChars = options.maxResultChars;
+  const listModels = {
+    name: "dsh_list_models",
+    description: "List models available to DeepSeek Harness, grouped by provider. Use dsh_get_model_info for context window and capabilities.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        provider: { type: "string", description: "Only list this provider id" }
+      }
+    },
+    async call(args) {
+      const provider = optionalString(args, "provider", 200);
+      const catalog = await driver.modelCatalog();
+      const groups = provider === void 0 ? catalog.groups : catalog.groups.filter((group) => group.id === provider);
+      const providers = groups.map((group) => ({
+        id: group.id,
+        name: group.name,
+        models: group.models.map((model) => ({
+          id: model.id,
+          name: model.name,
+          ...model.description === void 0 ? {} : { description: model.description },
+          ...model.reasoning === void 0 ? {} : {
+            reasoning: {
+              efforts: model.reasoning.efforts,
+              ...model.reasoning.defaultEffort === void 0 ? {} : { default_effort: model.reasoning.defaultEffort }
+            }
+          },
+          ...model.badge === void 0 ? {} : { badge: model.badge }
+        }))
+      }));
+      const failures = catalog.failures.filter((failure4) => provider === void 0 || failure4.id === provider);
+      const lines = providers.map((group) => {
+        const models = group.models.map((model) => {
+          const effort = model.reasoning?.default_effort;
+          return `  - ${group.id}/${model.id}${effort === void 0 ? "" : ` (effort: ${effort})`}${model.description === void 0 ? "" : ` \u2014 ${model.description}`}`;
+        });
+        return [`${group.name} (${group.id})`, ...models].join("\n");
+      });
+      for (const failure4 of failures) lines.push(`! ${failure4.name} (${failure4.id}): ${failure4.message}`);
+      const text2 = lines.length > 0 ? lines.join("\n") : "No models are currently available.";
+      const structured = {
+        ...catalog.default === void 0 ? {} : {
+          default: {
+            provider: catalog.default.provider,
+            model: catalog.default.model,
+            ...catalog.default.reasoningEffort === void 0 ? {} : { reasoning_effort: catalog.default.reasoningEffort }
+          }
+        },
+        providers,
+        failures
+      };
+      return textResult(text2, structured);
+    }
+  };
+  const getModelInfo = {
+    name: "dsh_get_model_info",
+    description: "Capabilities of one provider/model route: context window, default max output, reasoning efforts, and input modalities.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["provider", "model"],
+      properties: {
+        provider: { type: "string" },
+        model: { type: "string" }
+      }
+    },
+    async call(args) {
+      const provider = requiredString2(args, "provider", 200);
+      const model = requiredString2(args, "model", 200);
+      let resolved = {};
+      try {
+        resolved = await driver.resolveModelInfo(provider, model);
+      } catch (error) {
+        return errorResult(`Cannot resolve ${provider}/${model}: ${messageOf11(error)}`);
+      }
+      const catalog = await driver.modelCatalog();
+      const entry = catalog.groups.find((group) => group.id === provider)?.models.find((candidate) => candidate.id === model);
+      const context = isRecord3(resolved.context) ? resolved.context : void 0;
+      const reasoning = isRecord3(resolved.reasoning) ? resolved.reasoning : void 0;
+      const modalities = Array.isArray(resolved.inputModalities) ? resolved.inputModalities.filter((item) => typeof item === "string") : void 0;
+      const structured = {
+        provider,
+        model,
+        name: typeof resolved.name === "string" ? resolved.name : entry?.name ?? model,
+        description: typeof resolved.description === "string" ? resolved.description : entry?.description,
+        context_window: typeof context?.contextWindow === "number" ? context.contextWindow : void 0,
+        default_max_tokens: typeof resolved.defaultMaxTokens === "number" ? resolved.defaultMaxTokens : void 0,
+        input_modalities: modalities,
+        reasoning: reasoning === void 0 ? void 0 : {
+          efforts: Array.isArray(reasoning.efforts) ? reasoning.efforts.filter(isRecord3).map((effort) => ({
+            id: typeof effort.id === "string" ? effort.id : "",
+            name: typeof effort.name === "string" ? effort.name : "",
+            ...typeof effort.description === "string" ? { description: effort.description } : {}
+          })) : [],
+          ...typeof reasoning.defaultEffort === "string" ? { default_effort: reasoning.defaultEffort } : {}
+        },
+        system_prompt_update: resolved.systemPromptUpdate,
+        tool_update: resolved.toolUpdate,
+        routable: catalog.groups.some((group) => group.id === provider && group.models.some((candidate) => candidate.id === model))
+      };
+      const lines = [
+        `${provider}/${model}`,
+        ...structured.context_window === void 0 ? [] : [`context window: ${structured.context_window} tokens`],
+        ...structured.default_max_tokens === void 0 ? [] : [`default max output: ${structured.default_max_tokens} tokens`],
+        ...structured.input_modalities === void 0 ? [] : [`input: ${structured.input_modalities.join(", ")}`],
+        ...structured.reasoning === void 0 || structured.reasoning.efforts.length === 0 ? [] : [`reasoning efforts: ${structured.reasoning.efforts.map((effort) => effort.id).join(", ")}` + (structured.reasoning.default_effort === void 0 ? "" : ` (default ${structured.reasoning.default_effort})`)],
+        ...structured.description === void 0 ? [] : [structured.description]
+      ];
+      return textResult(lines.join("\n"), structured);
+    }
+  };
+  const execute = {
+    name: "dsh_execute",
+    description: 'Run a coding task in a DeepSeek Harness Session and wait up to timeout_ms. For long work prefer dsh_submit_task then dsh_wait_tasks. If this returns status "running", the task continues in the background: keep its task_id and poll.',
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["prompt"],
+      properties: {
+        prompt: { type: "string", description: "The task, written for a coding agent" },
+        cwd: { type: "string", description: "Working directory for the Session; defaults to the configured directory" },
+        provider: { type: "string" },
+        model: { type: "string" },
+        reasoning_effort: { type: "string" },
+        agent_preset: { type: "string" },
+        permission_preset: { type: "string", description: "Named harness permission preset for this Session" },
+        approval: { type: "string", enum: ["never", "ask"], description: "Approval policy; defaults to the server setting" },
+        session_id: { type: "string", description: "Continue this Session instead of creating one" },
+        title: { type: "string", description: "Session title shown in the DSH GUI" },
+        timeout_ms: { type: "integer", minimum: 1e3, maximum: 6e5, description: "Ceiling for this call, not for the task" }
+      }
+    },
+    async call(args, context) {
+      const request = taskRequest(args);
+      const timeoutMs = optionalInteger(args, "timeout_ms", {
+        min: 1e3,
+        max: 6e5,
+        fallback: options.executeTimeoutMs
+      });
+      const outcome = await manager.execute(request, timeoutMs);
+      if (outcome.timedOut || !isTerminal(outcome.task.status)) {
+        return textResult(
+          `Task ${outcome.task.task_id} is still running (Session ${outcome.task.session_id}). It did not fail: keep the task_id, then call dsh_wait_tasks or dsh_get_status.`,
+          outcome.task
+        );
+      }
+      const text2 = await resultText(outcome.task, maxChars);
+      return textResult(text2, outcome.task);
+    }
+  };
+  const submit = {
+    name: "dsh_submit_task",
+    description: "Start a coding task in DeepSeek Harness and return a task_id immediately. Use dsh_wait_tasks, then dsh_get_result.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["prompt"],
+      properties: {
+        prompt: { type: "string" },
+        cwd: { type: "string" },
+        provider: { type: "string" },
+        model: { type: "string" },
+        reasoning_effort: { type: "string" },
+        agent_preset: { type: "string" },
+        permission_preset: { type: "string" },
+        approval: { type: "string", enum: ["never", "ask"] },
+        session_id: { type: "string" },
+        title: { type: "string" }
+      }
+    },
+    async call(args) {
+      const task = manager.submit(taskRequest(args));
+      return textResult(
+        `Task ${task.task_id} is ${task.status} (Session ${task.session_id || "pending"}). Use dsh_wait_tasks then dsh_get_result.`,
+        { task_id: task.task_id, status: task.status, session_id: task.session_id }
+      );
+    }
+  };
+  const getStatus = {
+    name: "dsh_get_status",
+    description: "Status and progress of one or more tasks created by this server.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        task_id: { type: "string" },
+        task_ids: { type: "array", maxItems: 20, items: { type: "string" } }
+      }
+    },
+    async call(args) {
+      const ids = statusIds(args);
+      const tasks = await manager.statusMany(ids);
+      const text2 = tasks.map(describeTask).join("\n");
+      return textResult(text2, { tasks });
+    }
+  };
+  const getResult = {
+    name: "dsh_get_result",
+    description: "Final answer of a finished task, with cursor-paged transcript. Use dsh_wait_tasks first when the task is still running.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["task_id"],
+      properties: {
+        task_id: { type: "string" },
+        cursor: { type: "integer", minimum: 0, description: "Exclusive transcript cursor from a previous page" },
+        max_chars: { type: "integer", minimum: 1e3, maximum: 1048576 },
+        include_transcript: { type: "boolean", default: false }
+      }
+    },
+    async call(args) {
+      const taskId = requiredString2(args, "task_id", 200);
+      const cursor = args.cursor === void 0 ? void 0 : optionalInteger(args, "cursor", {
+        min: 0,
+        max: 2147483647,
+        fallback: 0
+      });
+      const maxCharsRequested = optionalInteger(args, "max_chars", {
+        min: 1e3,
+        max: 1048576,
+        fallback: maxChars
+      });
+      const budget = Math.min(maxChars, maxCharsRequested);
+      const includeTranscript = optionalBoolean(args, "include_transcript", false);
+      const page = manager.result(taskId, cursor, includeTranscript ? 100 : 0);
+      const task = page.task;
+      if (!isTerminal(task.status)) {
+        return errorResult(
+          `Task ${taskId} is ${task.status}, so there is no final answer yet. Call dsh_wait_tasks, then dsh_get_result again.`,
+          { task_id: taskId, status: task.status }
+        );
+      }
+      const answer = await resultText(task, budget);
+      return textResult(answer, {
+        ...task,
+        ...includeTranscript ? { transcript: page.transcript, transcript_cursor: page.next_cursor, transcript_truncated: page.truncated } : {}
+      });
+    }
+  };
+  const waitTasks = {
+    name: "dsh_wait_tasks",
+    description: "Wait up to timeout_ms for tasks to finish or change. Returns timed_out=true instead of hanging; call again to keep waiting.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["task_ids"],
+      properties: {
+        task_ids: { type: "array", minItems: 1, maxItems: 20, items: { type: "string" } },
+        timeout_ms: { type: "integer", minimum: 1e3, maximum: 24e4, default: 3e4 },
+        until: { type: "string", enum: ["terminal", "any_change"], default: "terminal" },
+        include_results: { type: "boolean", default: false }
+      }
+    },
+    async call(args) {
+      const ids = optionalStringList(args, "task_ids", { max: 20, fallback: [] });
+      if (ids.length === 0) throw new ToolInputError('"task_ids" must name at least one task');
+      const timeoutMs = optionalInteger(args, "timeout_ms", {
+        min: 1e3,
+        max: 24e4,
+        fallback: options.waitTimeoutMs
+      });
+      const until = args.until === "any_change" ? "any_change" : "terminal";
+      const includeResults = optionalBoolean(args, "include_results", false);
+      const outcome = await manager.wait(ids, timeoutMs, until);
+      const lines = outcome.tasks.map(describeTask);
+      if (outcome.timedOut) lines.push("timed_out: true \u2014 call dsh_wait_tasks again to keep waiting");
+      const tasks = await Promise.all(outcome.tasks.map(async (task) => {
+        if (!includeResults || !isTerminal(task.status)) return task;
+        return { ...task, result: await resultText(task, maxChars) };
+      }));
+      return textResult(lines.join("\n"), { timed_out: outcome.timedOut, tasks });
+    }
+  };
+  const listTasks = {
+    name: "dsh_list_tasks",
+    description: "List tasks created through this MCP server, newest first.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        status: {
+          type: "string",
+          enum: ["queued", "running", "needs_input", "completed", "failed", "cancelled"]
+        },
+        cwd: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+        offset: { type: "integer", minimum: 0, default: 0 }
+      }
+    },
+    async call(args) {
+      const status = optionalString(args, "status", 40);
+      const cwd = optionalString(args, "cwd", 2048);
+      const limit = optionalInteger(args, "limit", { min: 1, max: 100, fallback: 20 });
+      const offset = optionalInteger(args, "offset", { min: 0, max: 2147483647, fallback: 0 });
+      const page = manager.list({ status, cwd, limit, offset });
+      const text2 = page.tasks.length === 0 ? "No tasks." : page.tasks.map((task) => `${task.task_id}  ${task.status.padEnd(11)}  ${task.title}`).join("\n");
+      return textResult(text2, { total: page.total, tasks: page.tasks });
+    }
+  };
+  const cancelTask = {
+    name: "dsh_cancel_task",
+    description: "Cancel a running task. Idempotent: a finished task keeps its terminal status.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["task_id"],
+      properties: {
+        task_id: { type: "string" },
+        reason: { type: "string" }
+      }
+    },
+    async call(args) {
+      const taskId = requiredString2(args, "task_id", 200);
+      const reason = optionalString(args, "reason", 500) ?? "cancelled by the caller";
+      const task = await manager.cancel(taskId, reason);
+      return textResult(
+        `Task ${task.task_id} is ${task.status}.`,
+        task
+      );
+    }
+  };
+  return [listModels, getModelInfo, execute, submit, getStatus, getResult, waitTasks, listTasks, cancelTask];
+}
+function taskRequest(args) {
+  const approvalText = optionalString(args, "approval", 10);
+  let approval;
+  if (approvalText === void 0) {
+    approval = void 0;
+  } else if (approvalText === "never" || approvalText === "ask") {
+    approval = approvalText;
+  } else {
+    throw new ToolInputError('"approval" must be "never" or "ask"');
+  }
+  return {
+    prompt: requiredString2(args, "prompt", 1e5),
+    cwd: optionalString(args, "cwd", 2048),
+    provider: optionalString(args, "provider", 200),
+    model: optionalString(args, "model", 200),
+    reasoningEffort: optionalString(args, "reasoning_effort", 100),
+    agentPreset: optionalString(args, "agent_preset", 200),
+    permissionPreset: optionalString(args, "permission_preset", 200),
+    ...approval === void 0 ? {} : { approval },
+    sessionId: optionalString(args, "session_id", 200),
+    title: optionalString(args, "title", 120)
+  };
+}
+function statusIds(args) {
+  const single = optionalString(args, "task_id", 200);
+  if (single !== void 0) return [single];
+  const many = optionalStringList(args, "task_ids", { max: 20, fallback: [] });
+  if (many.length > 0) return many;
+  throw new ToolInputError('Pass "task_id" or "task_ids"');
+}
+function resultText(task, maxChars) {
+  const answer = task.final_text ?? task.last_text ?? "";
+  if (answer.trim().length === 0) {
+    return task.status === "completed" ? "(the task finished without a text answer)" : `Task ${task.task_id} ended: ${task.status}${task.error === void 0 ? "" : ` \u2014 ${task.error}`}`;
+  }
+  const cut = bounded(answer, maxChars);
+  return cut.truncated ? `${cut.text}
+
+[truncated at ${maxChars} characters; call dsh_get_result with include_transcript=true for details]` : cut.text;
+}
+function describeTask(task) {
+  const parts = [
+    `${task.task_id}  ${task.status}`,
+    `session ${task.session_id || "-"}`,
+    `${task.tool_calls} tool calls`,
+    `${task.assistant_messages} answers`
+  ];
+  if (task.changed_files.length > 0) parts.push(`${task.changed_files.length} files changed`);
+  if (task.pending_input.length > 0) parts.push(`waiting for ${task.pending_input.join(", ")} in the DSH app`);
+  if (task.error !== void 0) parts.push(`error: ${task.error}`);
+  return parts.join(" \xB7 ");
+}
+function isRecord3(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function messageOf11(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// src/features/mcp-server.ts
+var MCP_SERVER_INFO = {
+  name: "dsh",
+  title: "DeepSeek Harness",
+  version: "0.1.0",
+  description: "Delegate coding tasks to DeepSeek Harness Sessions and read their results."
+};
+var MCP_TOKEN_CREDENTIAL = "DSH_MCP_TOKEN";
+function mountMcpServer(ctx, config, deps) {
+  const logger = deps.logger;
+  if (!config.enabled) {
+    logger.info("mcp: disabled by configuration");
+    return () => {
+    };
+  }
+  if (!isLoopbackHost(config.host)) {
+    logger.error('mcp: host "%s" is not a loopback address; the server stays off', config.host);
+    return () => {
+    };
+  }
+  const dataDir = config.dataDir.length > 0 ? expandHome(config.dataDir) : join8(pluginDataDir("personal-hub"), "mcp");
+  const endpointFile = join8(dataDir, "endpoint.json");
+  const statusFile = join8(dataDir, "status.json");
+  const tokenFile = join8(dataDir, "token");
+  const startedAt = (/* @__PURE__ */ new Date()).toISOString();
+  const status = {
+    state: "starting",
+    transport: "listener",
+    url: null,
+    path: config.path,
+    protocolVersions: [...SUPPORTED_PROTOCOL_VERSIONS],
+    pid: process.pid,
+    startedAt,
+    updatedAt: startedAt,
+    tokenFile,
+    tasks: { total: 0, running: 0 },
+    lastError: null
+  };
+  let disposed = false;
+  const sessionDriver = createDshDriver(ctx, { logger, defaultCwd: config.defaultCwd });
+  if (sessionDriver === void 0) {
+    logger.error("mcp: sessionController is absent; the server stays off");
+    return () => {
+    };
+  }
+  const manager = new McpTaskManager({
+    driver: sessionDriver,
+    logger,
+    maxConcurrent: config.maxConcurrent,
+    maxTasks: config.maxTasks,
+    taskTtlHours: config.taskTtlHours,
+    defaultApproval: config.approval,
+    executeTimeoutMs: config.executeTimeoutMs,
+    waitTimeoutMs: config.waitTimeoutMs
+  });
+  const tools = createMcpTools({
+    driver: sessionDriver,
+    manager,
+    maxResultChars: config.maxResultChars,
+    executeTimeoutMs: config.executeTimeoutMs,
+    waitTimeoutMs: config.waitTimeoutMs
+  });
+  const protocol = new McpProtocol({
+    tools,
+    serverInfo: MCP_SERVER_INFO,
+    instructions: MCP_INSTRUCTIONS
+  });
+  let handler;
+  let unregisterRoute;
+  let closeListener;
+  let detachEvents;
+  const publish = async (patch) => {
+    if (disposed && patch.state !== "stopped") return;
+    Object.assign(status, patch, {
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      tasks: {
+        total: manager.list({ limit: 1, offset: 0 }).total,
+        running: manager.list({ status: "running", limit: 100, offset: 0 }).total
+      },
+      protocolVersions: [...SUPPORTED_PROTOCOL_VERSIONS]
+    });
+    try {
+      await writeJsonFile(statusFile, status);
+    } catch (error) {
+      logger.warn("mcp: cannot write status file: %s", messageOf12(error));
+    }
+  };
+  const initialize = async () => {
+    await mkdir4(dataDir, { recursive: true });
+    const token = await resolveToken(ctx, tokenFile, logger);
+    handler = createMcpFetchHandler({
+      protocol,
+      token,
+      path: config.path,
+      allowedOrigins: config.allowedOrigins,
+      logger
+    });
+    const webServer = config.transport === "auto" ? ctx.get("webServer") : void 0;
+    if (webServer !== void 0 && typeof webServer.register === "function" && typeof webServer.getOrigin === "function") {
+      unregisterRoute = registerWebServerRoute(webServer, handler, config.path, logger);
+      status.transport = "web-server";
+      status.url = `${webServer.getOrigin().replace(/\/+$/, "")}${config.path}`;
+      logger.info("mcp: serving %s on the harness web server", status.url);
+    } else {
+      const listener = await startMcpListener({
+        handler,
+        host: config.host,
+        port: config.port,
+        logger
+      });
+      closeListener = listener.close;
+      status.transport = "listener";
+      status.url = `${listener.url}${config.path}`;
+      logger.info("mcp: listening on %s", status.url);
+    }
+    status.state = "listening";
+    status.lastError = null;
+    await writeJsonFile(endpointFile, {
+      version: 1,
+      transport: status.transport,
+      url: status.url,
+      path: config.path,
+      protocolVersions: [...SUPPORTED_PROTOCOL_VERSIONS],
+      pid: process.pid,
+      startedAt,
+      tokenFile
+    });
+    await publish({ state: "listening" });
+    if (typeof ctx.on === "function") {
+      try {
+        const register = ctx.on;
+        detachEvents = register("session/event", (session, event) => {
+          if (typeof session?.id === "string") manager.onSessionEvent(session.id, event);
+        });
+      } catch (error) {
+        logger.warn("mcp: cannot observe session events, progress will be coarser: %s", messageOf12(error));
+      }
+    }
+    if (disposed) await teardown();
+  };
+  const teardown = async () => {
+    manager.dispose();
+    protocol.dispose();
+    try {
+      detachEvents?.();
+    } catch {
+    }
+    detachEvents = void 0;
+    try {
+      unregisterRoute?.();
+    } catch {
+    }
+    unregisterRoute = void 0;
+    try {
+      await closeListener?.();
+    } catch {
+    }
+    closeListener = void 0;
+    try {
+      await rm3(endpointFile, { force: true });
+    } catch {
+    }
+    status.state = "stopped";
+    await publish({ state: "stopped" });
+  };
+  const ready = initialize().catch(async (error) => {
+    status.state = "error";
+    status.lastError = messageOf12(error);
+    logger.error("mcp: cannot start: %s", messageOf12(error));
+    await publish({ state: "error", lastError: messageOf12(error) }).catch(() => {
+    });
+  });
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    void ready.then(() => teardown()).catch((error) => {
+      logger.warn("mcp: teardown failed: %s", messageOf12(error));
+    });
+  };
+}
+async function resolveToken(ctx, tokenFile, logger) {
+  const credentials = ctx.get("credentials");
+  let token = "";
+  try {
+    token = (await readFile5(tokenFile, "utf8")).trim();
+  } catch {
+    token = "";
+  }
+  if (token.length === 0 && typeof credentials?.resolve === "function") {
+    try {
+      const stored = await credentials.resolve(MCP_TOKEN_CREDENTIAL);
+      if (typeof stored?.value === "string") token = stored.value.trim();
+    } catch (error) {
+      logger.warn("mcp: cannot read the token credential: %s", messageOf12(error));
+    }
+  }
+  if (token.length === 0) token = randomBytes(32).toString("hex");
+  try {
+    await writeFile4(tokenFile, `${token}
+`, { encoding: "utf8", mode: 384 });
+  } catch (error) {
+    logger.warn("mcp: cannot write the token file: %s", messageOf12(error));
+  }
+  if (typeof credentials?.set === "function") {
+    try {
+      await credentials.set(MCP_TOKEN_CREDENTIAL, token);
+    } catch {
+    }
+  }
+  return token;
+}
+function messageOf12(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// src/features/opencode-subagent.ts
+var POLICY_EVENT = "subagent/model-selection-policy";
+function allowedModelsFrom(models, provider) {
+  const seen = /* @__PURE__ */ new Set();
+  const routes = [];
+  for (const entry of models) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const id = entry.id;
+    if (typeof id !== "string" || id.length === 0 || seen.has(id)) continue;
+    seen.add(id);
+    routes.push({ provider, model: id });
+  }
+  return routes;
+}
+function recordedPolicy(session) {
+  const events = session?.snapshotEvents?.() ?? [];
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index];
+    if (event?.type !== POLICY_EVENT) continue;
+    const allowed = event.data?.allowedModels;
+    if (!Array.isArray(allowed)) return void 0;
+    const routes = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const raw of allowed) {
+      if (typeof raw !== "object" || raw === null) continue;
+      const provider = raw.provider;
+      const model = raw.model;
+      if (typeof provider !== "string" || provider.length === 0) continue;
+      if (typeof model !== "string" || model.length === 0) continue;
+      const key = `${provider}\0${model}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      routes.push({ provider, model });
+    }
+    return routes.length > 0 ? routes : void 0;
+  }
+  return void 0;
+}
+function mountOpencodeSubagent(ctx, config, deps) {
+  const { logger } = deps;
+  const llm = ctx.get("llm");
+  const sessions = ctx.get("sessions");
+  if (llm?.listModels === void 0) {
+    logger.warn("personal-hub: llm.listModels unavailable; subagent models keep their existing policy");
+    return () => {
+    };
+  }
+  let disposed = false;
+  let lastKnown = [];
+  const listModels = llm.listModels;
+  const readLive = async () => {
+    const models = await listModels.call(llm, config.provider);
+    const routes = allowedModelsFrom(models, config.provider);
+    if (routes.length === 0) throw new Error(`no models advertised by ${config.provider}`);
+    lastKnown = routes;
+    return routes;
+  };
+  const onAgentCreated = async (payload) => {
+    if (disposed) return;
+    const session = payload?.agent?.session;
+    if (session?.append === void 0) return;
+    if (recordedPolicy(session) !== void 0) return;
+    if (session.header?.origin === "subagent") {
+      const parentId = session.header.parentSession;
+      const inherited = typeof parentId === "string" ? recordedPolicy(sessions?.get(parentId)) : void 0;
+      if (inherited !== void 0) {
+        session.append(POLICY_EVENT, { allowedModels: inherited });
+        return;
+      }
+    }
+    let allowedModels;
+    try {
+      allowedModels = await readLive();
+    } catch (error) {
+      if (lastKnown.length === 0) {
+        logger.warn("personal-hub: cannot read %s models for subagents: %s", config.provider, String(error));
+        return;
+      }
+      allowedModels = lastKnown;
+      logger.warn("personal-hub: using last known %s models for subagents: %s", config.provider, String(error));
+    }
+    if (disposed) return;
+    session.append(POLICY_EVENT, { allowedModels });
+    logger.info("personal-hub: subagent models synced from %s (%d)", config.provider, allowedModels.length);
+  };
+  const off = ctx.on?.("agent/created", onAgentCreated);
+  return () => {
+    disposed = true;
+    off?.();
+  };
+}
+
+// src/features/telegram-remote.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { mkdir as mkdir5, readFile as readFile6 } from "node:fs/promises";
+import { join as join9 } from "node:path";
+
+// src/lib/telegram-api.ts
+var API_BASE = "https://api.telegram.org";
+var TelegramError = class extends Error {
+  /** Bot API method that failed. */
+  method;
+  /** HTTP status code. */
+  status;
+  /** Bot API description or transport message. */
+  description;
+  /** Seconds the Bot API asked the caller to wait. */
+  retryAfter;
+  constructor(method, status, description, retryAfter) {
+    super(`${method} failed (${status}): ${description}`);
+    this.name = "TelegramError";
+    this.method = method;
+    this.status = status;
+    this.description = description;
+    this.retryAfter = retryAfter;
+  }
+};
+function isTokenFailure(error) {
+  return error instanceof TelegramError && (error.status === 401 || error.status === 404);
+}
+var TelegramApi = class {
+  #token;
+  #fetch;
+  /**
+   * @param token Bot token from BotFather.
+   * @param options `fetchImpl` overrides the platform `fetch`.
+   */
+  constructor(token, options = {}) {
+    if (typeof token !== "string" || token.trim().length === 0) throw new Error("Telegram bot token is empty");
+    this.#token = token.trim();
+    const impl = options.fetchImpl ?? globalThis.fetch;
+    if (typeof impl !== "function") throw new Error("This runtime provides no fetch implementation");
+    this.#fetch = impl;
+  }
+  /** Masked bot identity for logs and status files. */
+  get tokenFingerprint() {
+    const [, id = "", secret = ""] = this.#token.split(":");
+    return `bot${id}:${"*".repeat(Math.max(0, secret.length - 4))}${secret.slice(-4)}`;
+  }
+  async #call(method, params = {}, signal) {
+    let response;
+    try {
+      response = await this.#fetch(`${API_BASE}/bot${this.#token}/${method}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(params),
+        signal
+      });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw new TelegramError(method, 0, error instanceof Error ? error.message : String(error));
+    }
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      body = void 0;
+    }
+    if (!body || body.ok !== true) {
+      const description = body?.description ?? `HTTP ${response.status}`;
+      const retryAfter = body?.parameters?.retry_after;
+      throw new TelegramError(method, response.status, description, retryAfter);
+    }
+    return body.result;
+  }
+  getMe(signal) {
+    return this.#call("getMe", {}, signal);
+  }
+  /**
+   * Long-poll for updates.
+   * @param options offset, poll timeout, and the update kinds to receive
+   */
+  getUpdates(options = {}, signal) {
+    const { offset, timeoutSeconds = 25, allowedUpdates = ["message", "callback_query"] } = options;
+    return this.#call("getUpdates", {
+      offset,
+      timeout: timeoutSeconds,
+      allowed_updates: allowedUpdates
+    }, signal);
+  }
+  sendMessage(chatId, text2, options = {}, signal) {
+    const { replyToMessageId, disablePreview = true, keyboard } = options;
+    return this.#call("sendMessage", {
+      chat_id: chatId,
+      text: text2,
+      disable_web_page_preview: disablePreview,
+      ...replyToMessageId === void 0 ? {} : { reply_to_message_id: replyToMessageId },
+      ...keyboard === void 0 ? {} : { reply_markup: keyboard }
+    }, signal);
+  }
+  editMessageText(chatId, messageId, text2, options = {}, signal) {
+    const { disablePreview = true, keyboard } = options;
+    return this.#call("editMessageText", {
+      chat_id: chatId,
+      message_id: messageId,
+      text: text2,
+      disable_web_page_preview: disablePreview,
+      ...keyboard === void 0 ? {} : { reply_markup: keyboard }
+    }, signal);
+  }
+  /** Acknowledge a tapped inline button; the tap keeps spinning until this answers. */
+  answerCallbackQuery(callbackQueryId, options = {}, signal) {
+    const { text: text2, showAlert = false } = options;
+    return this.#call("answerCallbackQuery", {
+      callback_query_id: callbackQueryId,
+      ...text2 === void 0 ? {} : { text: text2 },
+      ...showAlert ? { show_alert: true } : {}
+    }, signal);
+  }
+  /** Remove a message; the status placeholder is deleted once the turn ends. */
+  deleteMessage(chatId, messageId, signal) {
+    return this.#call("deleteMessage", {
+      chat_id: chatId,
+      message_id: messageId
+    }, signal);
+  }
+  sendChatAction(chatId, action = "typing", signal) {
+    return this.#call("sendChatAction", { chat_id: chatId, action }, signal);
+  }
+  setMyCommands(commands, signal) {
+    return this.#call("setMyCommands", { commands }, signal);
+  }
+};
+
+// src/lib/text.ts
+var SAFE_MESSAGE_LIMIT = 3800;
+function chunkText(text2, limit = SAFE_MESSAGE_LIMIT) {
+  const source = typeof text2 === "string" ? text2 : String(text2 ?? "");
+  if (source.trim().length === 0) return [];
+  if (limit <= 0) throw new RangeError("limit must be positive");
+  const chunks = [];
+  let rest = source;
+  while (rest.length > limit) {
+    let cut = -1;
+    const window = rest.slice(0, limit);
+    for (const marker of ["\n\n", "\n", " "]) {
+      const at = window.lastIndexOf(marker);
+      if (at > limit * 0.5) {
+        cut = at + marker.length;
+        break;
+      }
+    }
+    if (cut <= 0) cut = safeCut(rest, limit);
+    chunks.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  if (rest.length > 0) chunks.push(rest);
+  return chunks.filter((chunk) => chunk.length > 0);
+}
+function safeCut(text2, limit) {
+  const code = text2.charCodeAt(limit - 1);
+  return code >= 55296 && code <= 56319 ? limit - 1 : limit;
+}
+function parseCommand(text2) {
+  const trimmed = typeof text2 === "string" ? text2.trim() : "";
+  const withoutSlash = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
+  const space = withoutSlash.search(/\s/);
+  const head = (space < 0 ? withoutSlash : withoutSlash.slice(0, space)).split("@")[0].toLowerCase();
+  const argument = space < 0 ? "" : withoutSlash.slice(space + 1).trim();
+  return { name: head, argument };
 }
 
 // src/features/telegram-remote.ts
@@ -9998,9 +11819,9 @@ var HELP_TEXT = [
 ].join("\n");
 function mountTelegramRemote(ctx, config, deps) {
   const logger = deps.logger;
-  const dataDir = deps.dataDir ?? join8(pluginDataDir(DATA_DIR_NAME2), TELEGRAM_DATA_DIR);
-  const stateFile = join8(dataDir, "state.json");
-  const statusFile = join8(dataDir, "status.json");
+  const dataDir = deps.dataDir ?? join9(pluginDataDir(DATA_DIR_NAME2), TELEGRAM_DATA_DIR);
+  const stateFile = join9(dataDir, "state.json");
+  const statusFile = join9(dataDir, "status.json");
   const store = new JsonStateStore(stateFile, {
     version: 1,
     offset: 0,
@@ -10078,7 +11899,7 @@ function mountTelegramRemote(ctx, config, deps) {
       controller.signal.addEventListener("abort", done, { once: true });
     });
   }
-  async function resolveToken() {
+  async function resolveToken2() {
     const fromConfig = typeof config.token === "string" ? config.token.trim() : "";
     if (fromConfig.length > 0) return { token: fromConfig, source: "config" };
     const credentials = ctx.get("credentials");
@@ -10095,9 +11916,9 @@ function mountTelegramRemote(ctx, config, deps) {
     const envName = typeof config.tokenEnv === "string" ? config.tokenEnv.trim() : "";
     const fromEnv = envName.length > 0 ? (process.env[envName] ?? "").trim() : "";
     if (fromEnv.length > 0) return { token: fromEnv, source: `env:${envName}` };
-    const tokenFile = config.tokenFile ? expandHome(String(config.tokenFile)) : join8(dataDir, "token");
+    const tokenFile = config.tokenFile ? expandHome(String(config.tokenFile)) : join9(dataDir, "token");
     try {
-      const raw = (await readFile5(tokenFile, "utf8")).trim();
+      const raw = (await readFile6(tokenFile, "utf8")).trim();
       if (raw.length > 0) return { token: raw, source: `file:${tokenFile}` };
     } catch (error) {
       if (error?.code !== "ENOENT") logger.warn("telegram-remote: cannot read token file: %s", errorMessage3(error));
@@ -11273,17 +13094,17 @@ ${entry.providerName} (${entry.provider})`);
     });
   }
   async function pollLoop() {
-    await mkdir4(dataDir, { recursive: true });
+    await mkdir5(dataDir, { recursive: true });
     await store.load();
     let backoff = 1e3;
     let probed = false;
     while (!stopped) {
-      const { token, source, tokenFile } = await resolveToken();
+      const { token, source, tokenFile } = await resolveToken2();
       if (token.length === 0) {
         await publishStatus({
           state: "waiting-token",
           tokenSource: source,
-          hint: `\u0110\u1EB7t token v\xE0o ${tokenFile ?? join8(dataDir, "token")}, ho\u1EB7c \u0111\u1EB7t bi\u1EBFn m\xF4i tr\u01B0\u1EDDng ${config.tokenEnv}. T\u1EC7p token \u0111\u01B0\u1EE3c \u0111\u1ECDc l\u1EA1i m\u1ED7i v\xF2ng n\xEAn kh\xF4ng c\u1EA7n kh\u1EDFi \u0111\u1ED9ng l\u1EA1i.`
+          hint: `\u0110\u1EB7t token v\xE0o ${tokenFile ?? join9(dataDir, "token")}, ho\u1EB7c \u0111\u1EB7t bi\u1EBFn m\xF4i tr\u01B0\u1EDDng ${config.tokenEnv}. T\u1EC7p token \u0111\u01B0\u1EE3c \u0111\u1ECDc l\u1EA1i m\u1ED7i v\xF2ng n\xEAn kh\xF4ng c\u1EA7n kh\u1EDFi \u0111\u1ED9ng l\u1EA1i.`
         });
         if (!probed) {
           probed = true;
@@ -11392,9 +13213,9 @@ function errorMessage3(error) {
 }
 
 // src/features/web-remote.ts
-import { mkdir as mkdir6, readFile as readFile7, writeFile as writeFile5 } from "node:fs/promises";
+import { mkdir as mkdir7, readFile as readFile8, writeFile as writeFile6 } from "node:fs/promises";
 import { hostname } from "node:os";
-import { join as join10 } from "node:path";
+import { join as join11 } from "node:path";
 
 // src/lib/remote-device.ts
 import {
@@ -11402,18 +13223,18 @@ import {
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
-  randomBytes,
+  randomBytes as randomBytes2,
   sign,
   verify
 } from "node:crypto";
-import { chmod, mkdir as mkdir5, readFile as readFile6, writeFile as writeFile4 } from "node:fs/promises";
-import { join as join9 } from "node:path";
+import { chmod, mkdir as mkdir6, readFile as readFile7, writeFile as writeFile5 } from "node:fs/promises";
+import { join as join10 } from "node:path";
 var HELLO_CONTEXT = "dsh-remote-hello";
 function helloSigningText({ v = 1, deviceId, ts, nonce }) {
   return `${HELLO_CONTEXT}|${v}|${deviceId}|${ts}|${nonce}`;
 }
 function makeNonce() {
-  return randomBytes(16).toString("base64url");
+  return randomBytes2(16).toString("base64url");
 }
 function deviceIdFor(publicKeyBase64) {
   const digest = createHash("sha256").update(Buffer.from(publicKeyBase64, "base64")).digest("hex");
@@ -11427,11 +13248,11 @@ function fingerprintFor(publicKeyBase64) {
 function publicKeyBase64Of(publicKey) {
   return publicKey.export({ type: "spki", format: "der" }).toString("base64");
 }
-async function loadOrCreateIdentity({ dir, keyFile = join9(dir, "device.key") }) {
-  await mkdir5(dir, { recursive: true, mode: 448 });
+async function loadOrCreateIdentity({ dir, keyFile = join10(dir, "device.key") }) {
+  await mkdir6(dir, { recursive: true, mode: 448 });
   let pem;
   try {
-    pem = await readFile6(keyFile, "utf8");
+    pem = await readFile7(keyFile, "utf8");
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
   }
@@ -11439,10 +13260,10 @@ async function loadOrCreateIdentity({ dir, keyFile = join9(dir, "device.key") })
     const { privateKey: privateKey2 } = generateKeyPairSync("ed25519");
     pem = privateKey2.export({ type: "pkcs8", format: "pem" });
     try {
-      await writeFile4(keyFile, pem, { encoding: "utf8", mode: 384, flag: "wx" });
+      await writeFile5(keyFile, pem, { encoding: "utf8", mode: 384, flag: "wx" });
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
-      pem = await readFile6(keyFile, "utf8");
+      pem = await readFile7(keyFile, "utf8");
     }
     await chmod(keyFile, 384).catch(() => {
     });
@@ -11511,12 +13332,12 @@ function errorCodeOf(body) {
   if (isObject2(error) && typeof error.code === "string") return error.code;
   return void 0;
 }
-function messageOf9(body, fallback) {
+function messageOf13(body, fallback) {
   const error = asRecord4(body).error;
   if (isObject2(error) && typeof error.message === "string" && error.message.length > 0) return error.message;
   return fallback;
 }
-async function readBody(response) {
+async function readBody2(response) {
   const text2 = await response.text();
   if (text2.length === 0) return void 0;
   try {
@@ -11559,7 +13380,7 @@ async function requestJson(url, options = {}) {
     }
     throw new PairingError("pair/network", `cannot reach ${url}: ${error?.message ?? error}`, { cause: error });
   }
-  return { status: response.status, body: await readBody(response) };
+  return { status: response.status, body: await readBody2(response) };
 }
 function sleep(ms, signal) {
   return new Promise((resolve8, reject) => {
@@ -11619,7 +13440,7 @@ async function pairDevice(options) {
   });
   if (authorized.status !== 200 && authorized.status !== 201) {
     const code = errorCodeOf(authorized.body) ?? "pair/authorize-failed";
-    throw new PairingError(code, messageOf9(authorized.body, `relay answered HTTP ${authorized.status}`));
+    throw new PairingError(code, messageOf13(authorized.body, `relay answered HTTP ${authorized.status}`));
   }
   const authorizedBody = asRecord4(authorized.body);
   const deviceCode = authorizedBody.device_code;
@@ -11676,11 +13497,11 @@ async function pairDevice(options) {
       throw new PairingError("pair/expired", "the pairing code expired");
     }
     if (polled.status === 429) {
-      throw new PairingError("rate/limited", messageOf9(polled.body, "relay rate-limited pairing"));
+      throw new PairingError("rate/limited", messageOf13(polled.body, "relay rate-limited pairing"));
     }
     throw new PairingError(
       code ?? "pair/token-failed",
-      messageOf9(polled.body, `relay answered HTTP ${polled.status} while polling for a token`)
+      messageOf13(polled.body, `relay answered HTTP ${polled.status} while polling for a token`)
     );
   }
 }
@@ -11704,7 +13525,7 @@ async function refreshAccessToken({
   });
   if (response.status !== 200 || !hasAccessToken(response.body)) {
     const code = errorCodeOf(response.body) ?? "auth/invalid-token";
-    throw new PairingError(code, messageOf9(response.body, `token refresh failed with HTTP ${response.status}`));
+    throw new PairingError(code, messageOf13(response.body, `token refresh failed with HTTP ${response.status}`));
   }
   return response.body;
 }
@@ -12392,7 +14213,7 @@ var WebRemoteBridge = class {
     };
     try {
       const value = await this.transport.request("approval.ask", args, { timeoutMs: this.approvalTimeoutMs });
-      const outcome = isRecord(value) ? value.outcome : void 0;
+      const outcome = isRecord4(value) ? value.outcome : void 0;
       if (typeof outcome === "string" && APPROVAL_OUTCOME_LIST.includes(outcome)) return outcome;
       this.logger.warn("web-remote: approval.ask returned an unknown outcome, delegating");
       return delegate(next);
@@ -12420,7 +14241,7 @@ var WebRemoteBridge = class {
     };
     try {
       const value = await this.transport.request("question.ask", args, { timeoutMs: this.questionTimeoutMs });
-      const answers = normalizeAnswers(questions, isRecord(value) ? value.answers : void 0);
+      const answers = normalizeAnswers(questions, isRecord4(value) ? value.answers : void 0);
       if (answers !== void 0) return { answers };
       this.logger.warn("web-remote: question.ask returned a malformed answer, delegating");
       return delegate(next);
@@ -12527,7 +14348,7 @@ function delegate(next) {
 function payloadObject(value) {
   return value !== null && typeof value === "object" ? value : {};
 }
-function isRecord(value) {
+function isRecord4(value) {
   return value !== null && typeof value === "object";
 }
 function nonEmptyString(value) {
@@ -12552,10 +14373,10 @@ function sanitizeQuestions(questions) {
   const list = questions;
   const result = [];
   for (const question of list) {
-    if (!isRecord(question) || typeof question.id !== "string" || typeof question.question !== "string") {
+    if (!isRecord4(question) || typeof question.id !== "string" || typeof question.question !== "string") {
       return void 0;
     }
-    const options = Array.isArray(question.options) ? question.options.filter((option) => isRecord(option) && typeof option.label === "string").map((option) => ({
+    const options = Array.isArray(question.options) ? question.options.filter((option) => isRecord4(option) && typeof option.label === "string").map((option) => ({
       label: option.label,
       ...typeof option.description === "string" ? { description: option.description } : {}
     })) : void 0;
@@ -12577,7 +14398,7 @@ function normalizeAnswers(questions, answers) {
   const seen = /* @__PURE__ */ new Set();
   const result = [];
   for (const answer of list) {
-    if (!isRecord(answer) || typeof answer.id !== "string" || !byId.has(answer.id) || seen.has(answer.id)) {
+    if (!isRecord4(answer) || typeof answer.id !== "string" || !byId.has(answer.id) || seen.has(answer.id)) {
       return void 0;
     }
     if (!Array.isArray(answer.selected)) return void 0;
@@ -12629,7 +14450,7 @@ function mountWebRemoteRoutes(ctx, deps) {
       routeDisposer = registerRoutes2(ctx, scopedConnection.fetch.register.bind(scopedConnection.fetch), deps);
     });
   } catch (error) {
-    deps.logger.warn("web-remote: cannot wait for the connection service: %s", messageOf10(error));
+    deps.logger.warn("web-remote: cannot wait for the connection service: %s", messageOf14(error));
     return () => {
     };
   }
@@ -12637,7 +14458,7 @@ function mountWebRemoteRoutes(ctx, deps) {
     try {
       routeDisposer?.();
     } catch (error) {
-      deps.logger.warn("web-remote: route disposal failed: %s", messageOf10(error));
+      deps.logger.warn("web-remote: route disposal failed: %s", messageOf14(error));
     }
     routeDisposer = void 0;
     try {
@@ -12664,7 +14485,7 @@ function registerRoutes2(ctx, register, deps) {
     try {
       disposers.push(register(route));
     } catch (error) {
-      deps.logger.error("web-remote: cannot register %s: %s", route.path, messageOf10(error));
+      deps.logger.error("web-remote: cannot register %s: %s", route.path, messageOf14(error));
     }
   }
   if (disposers.length === 0) {
@@ -12677,7 +14498,7 @@ function registerRoutes2(ctx, register, deps) {
       try {
         dispose();
       } catch (error) {
-        deps.logger.warn("web-remote: route dispose failed: %s", messageOf10(error));
+        deps.logger.warn("web-remote: route dispose failed: %s", messageOf14(error));
       }
     }
   };
@@ -12702,7 +14523,7 @@ async function dispatch2(ctx, deps, endpoint, payload) {
         return failure3("input/unknown-endpoint", `Unknown Web Remote route "${String(endpoint)}"`);
     }
   } catch (error) {
-    deps.logger.warn("web-remote: %s failed: %s", endpoint, messageOf10(error));
+    deps.logger.warn("web-remote: %s failed: %s", endpoint, messageOf14(error));
     return failureOf3(error);
   }
 }
@@ -12796,9 +14617,9 @@ function failureOf3(error) {
   if (error instanceof ProtocolError || error instanceof PairingError) {
     return failure3(error.code, error.message);
   }
-  return failure3("system/failed", messageOf10(error));
+  return failure3("system/failed", messageOf14(error));
 }
-function messageOf10(error) {
+function messageOf14(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -12815,10 +14636,10 @@ function mountWebRemote(ctx, config, deps = {}) {
   }
   const sessionController = resolvedController;
   const now = deps.now ?? Date.now;
-  const dataDir = config.dataDir ? expandHome(config.dataDir) : join10(pluginDataDir("personal-hub"), "web-remote");
-  const statusFile = join10(dataDir, "status.json");
-  const tokenFile = join10(dataDir, "refresh-token.json");
-  const stateStore = new JsonStateStore(join10(dataDir, "state.json"), {
+  const dataDir = config.dataDir ? expandHome(config.dataDir) : join11(pluginDataDir("personal-hub"), "web-remote");
+  const statusFile = join11(dataDir, "status.json");
+  const tokenFile = join11(dataDir, "refresh-token.json");
+  const stateStore = new JsonStateStore(join11(dataDir, "state.json"), {
     deviceId: "",
     relayUrl: "",
     pairedAt: 0
@@ -12885,7 +14706,7 @@ function mountWebRemote(ctx, config, deps = {}) {
     rewriteTimer.unref?.();
   }
   async function initialize() {
-    await mkdir6(dataDir, { recursive: true, mode: 448 });
+    await mkdir7(dataDir, { recursive: true, mode: 448 });
     if (config.enabled) {
       identity = deps.identity ?? await loadOrCreateIdentity({ dir: dataDir });
     }
@@ -13227,8 +15048,8 @@ function mountWebRemote(ctx, config, deps = {}) {
       }
     }
     try {
-      const stored = JSON.parse(await readFile7(tokenFile, "utf8"));
-      if (isRecord2(stored) && typeof stored.refresh_token === "string" && stored.refresh_token.length > 0) {
+      const stored = JSON.parse(await readFile8(tokenFile, "utf8"));
+      if (isRecord5(stored) && typeof stored.refresh_token === "string" && stored.refresh_token.length > 0) {
         return stored.refresh_token;
       }
     } catch (error) {
@@ -13246,7 +15067,7 @@ function mountWebRemote(ctx, config, deps = {}) {
         logger.warn("web-remote: cannot write credential, falling back to file: %s", message(error));
       }
     }
-    await writeFile5(tokenFile, `${JSON.stringify({ refresh_token: token })}
+    await writeFile6(tokenFile, `${JSON.stringify({ refresh_token: token })}
 `, {
       encoding: "utf8",
       mode: 384
@@ -13264,7 +15085,7 @@ function mountWebRemote(ctx, config, deps = {}) {
       }
     }
     try {
-      await writeFile5(tokenFile, "", { encoding: "utf8", mode: 384 });
+      await writeFile6(tokenFile, "", { encoding: "utf8", mode: 384 });
     } catch {
     }
   }
@@ -13307,7 +15128,7 @@ function mountWebRemote(ctx, config, deps = {}) {
   void ready;
   return dispose;
 }
-function isRecord2(value) {
+function isRecord5(value) {
   return value !== null && typeof value === "object";
 }
 function message(error) {
@@ -13323,7 +15144,8 @@ var FEATURES = [
   { key: "git", label: "Git panel" },
   { key: "webRemote", label: "Web Remote", mountWhenDisabled: true },
   { key: "autoArchive", label: "Automatic archive", mountWhenDisabled: true },
-  { key: "opencodeSubagent", label: "Live OpenCode Go subagent models" }
+  { key: "opencodeSubagent", label: "Live OpenCode Go subagent models" },
+  { key: "mcp", label: "MCP server" }
 ];
 function mountFeature(ctx, settings, key, deps) {
   switch (key) {
@@ -13337,6 +15159,8 @@ function mountFeature(ctx, settings, key, deps) {
       return mountAutoArchive(ctx, settings.autoArchive, deps);
     case "opencodeSubagent":
       return mountOpencodeSubagent(ctx, settings.opencodeSubagent, deps);
+    case "mcp":
+      return mountMcpServer(ctx, settings.mcp, deps);
   }
 }
 function apply(ctx, config) {

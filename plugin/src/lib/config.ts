@@ -173,6 +173,44 @@ export interface OpencodeSubagentConfig {
   provider: string
 }
 
+/**
+ * The MCP server other coding agents call into.
+ *
+ * The server is local-only: it binds loopback, requires a bearer token, and
+ * turns each task into a real DSH Session so the user can watch it in the GUI.
+ */
+export interface McpConfig {
+  enabled: boolean
+  /** `auto` registers on the harness web server when present, else its own loopback listener. */
+  transport: 'auto' | 'listener'
+  /** Loopback bind address for the fallback listener. */
+  host: string
+  /** Listener port; zero asks the OS for one. */
+  port: number
+  /** Route path on the HTTP carrier, e.g. `/mcp`. */
+  path: string
+  /** Data directory; empty uses `<DSH_HOME>/personal-hub/mcp`. */
+  dataDir: string
+  /** Default task directory; empty uses the harness working directory. */
+  defaultCwd: string
+  /** Tasks allowed to run at once; the rest queue. */
+  maxConcurrent: number
+  /** Finished tasks kept in memory for status/result calls. */
+  maxTasks: number
+  /** Hours a finished task stays queryable. */
+  taskTtlHours: number
+  /** Approval policy every task's Session gets; `never` fails closed without the user. */
+  approval: 'never' | 'ask'
+  /** Default ceiling for one synchronous `dsh_execute` call. */
+  executeTimeoutMs: number
+  /** Default ceiling for one `dsh_wait_tasks` call. */
+  waitTimeoutMs: number
+  /** Longest result text returned by one call. */
+  maxResultChars: number
+  /** Extra allowed `Origin` values; an empty list accepts requests without an Origin only. */
+  allowedOrigins: string[]
+}
+
 /** The normalized configuration one plugin row carries. */
 export interface HubConfig {
   telegram: TelegramConfig
@@ -180,7 +218,27 @@ export interface HubConfig {
   git: GitConfig
   autoArchive: AutoArchiveConfig
   opencodeSubagent: OpencodeSubagentConfig
+  mcp: McpConfig
 }
+
+/** MCP server defaults. Disabled until the user opens one listening door on purpose. */
+export const MCP_DEFAULTS = Object.freeze({
+  enabled: false,
+  transport: 'auto' as const,
+  host: '127.0.0.1',
+  port: 0,
+  path: '/mcp',
+  dataDir: '',
+  defaultCwd: '',
+  maxConcurrent: 3,
+  maxTasks: 200,
+  taskTtlHours: 24,
+  approval: 'never' as const,
+  executeTimeoutMs: 120000,
+  waitTimeoutMs: 30000,
+  maxResultChars: 49152,
+  allowedOrigins: [] as string[],
+})
 
 /** Live subagent model sync defaults. */
 export const OPENCODE_SUBAGENT_DEFAULTS = Object.freeze({
@@ -462,6 +520,13 @@ function asChoice<T extends string>(value: unknown, choices: readonly T[], fallb
   return choices.includes(text as T) ? (text as T) : fallback
 }
 
+/** Normalize one absolute route path: a leading slash, no trailing slash. */
+function asRoutePath(value: unknown, fallback: string): string {
+  const text = asString(value, fallback).trim() || fallback
+  const withSlash = text.startsWith('/') ? text : `/${text}`
+  return withSlash.length > 1 ? withSlash.replace(/\/+$/, '') : withSlash
+}
+
 /**
  * Fill every option, rejecting nothing: an invalid value falls back to its
  * default so a typo never keeps the whole plugin from mounting.
@@ -483,6 +548,7 @@ export function normalizeConfig(raw: unknown): HubConfig {
   const webRemote = asRecord(root.webRemote)
   const autoArchive = asRecord(root.autoArchive)
   const opencodeSubagent = asRecord(root.opencodeSubagent)
+  const mcp = asRecord(root.mcp)
   const reconnectMinMs = asPositiveInteger(webRemote.reconnectMinMs, WEB_REMOTE_DEFAULTS.reconnectMinMs, { min: 250, max: 60000 })
   const reconnectMaxMs = asPositiveInteger(webRemote.reconnectMaxMs, WEB_REMOTE_DEFAULTS.reconnectMaxMs, { min: reconnectMinMs, max: 300000 })
   return {
@@ -617,6 +683,23 @@ export function normalizeConfig(raw: unknown): HubConfig {
     opencodeSubagent: {
       enabled: asBoolean(opencodeSubagent.enabled, OPENCODE_SUBAGENT_DEFAULTS.enabled),
       provider: asString(opencodeSubagent.provider, OPENCODE_SUBAGENT_DEFAULTS.provider).trim() || OPENCODE_SUBAGENT_DEFAULTS.provider,
+    },
+    mcp: {
+      enabled: asBoolean(mcp.enabled, MCP_DEFAULTS.enabled),
+      transport: asChoice(mcp.transport, ['auto', 'listener'] as const, MCP_DEFAULTS.transport),
+      host: asString(mcp.host, MCP_DEFAULTS.host).trim() || MCP_DEFAULTS.host,
+      port: asWholeNumber(mcp.port, MCP_DEFAULTS.port, { min: 0, max: 65535 }),
+      path: asRoutePath(mcp.path, MCP_DEFAULTS.path),
+      dataDir: asString(mcp.dataDir, MCP_DEFAULTS.dataDir).trim(),
+      defaultCwd: asString(mcp.defaultCwd, MCP_DEFAULTS.defaultCwd).trim(),
+      maxConcurrent: asPositiveInteger(mcp.maxConcurrent, MCP_DEFAULTS.maxConcurrent, { min: 1, max: 16 }),
+      maxTasks: asPositiveInteger(mcp.maxTasks, MCP_DEFAULTS.maxTasks, { min: 10, max: 2000 }),
+      taskTtlHours: asWholeNumber(mcp.taskTtlHours, MCP_DEFAULTS.taskTtlHours, { min: 1, max: 720 }),
+      approval: asChoice(mcp.approval, ['never', 'ask'] as const, MCP_DEFAULTS.approval),
+      executeTimeoutMs: asPositiveInteger(mcp.executeTimeoutMs, MCP_DEFAULTS.executeTimeoutMs, { min: 5000, max: 600000 }),
+      waitTimeoutMs: asPositiveInteger(mcp.waitTimeoutMs, MCP_DEFAULTS.waitTimeoutMs, { min: 1000, max: 300000 }),
+      maxResultChars: asPositiveInteger(mcp.maxResultChars, MCP_DEFAULTS.maxResultChars, { min: 2048, max: 1048576 }),
+      allowedOrigins: asStringList(mcp.allowedOrigins, MCP_DEFAULTS.allowedOrigins),
     },
   }
 }

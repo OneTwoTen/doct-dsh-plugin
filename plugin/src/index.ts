@@ -18,6 +18,7 @@ import { normalizeConfig } from './lib/config.ts'
 import type { HubConfig } from './lib/config.ts'
 import { mountAutoArchive } from './features/auto-archive.ts'
 import { mountGit } from './features/git.ts'
+import { mountMcpServer } from './features/mcp-server.ts'
 import { mountOpencodeSubagent } from './features/opencode-subagent.ts'
 import { mountTelegramRemote } from './features/telegram-remote.ts'
 import { mountWebRemote } from './features/web-remote.ts'
@@ -50,6 +51,7 @@ const FEATURES: readonly HubFeature[] = [
   { key: 'webRemote', label: 'Web Remote', mountWhenDisabled: true },
   { key: 'autoArchive', label: 'Automatic archive', mountWhenDisabled: true },
   { key: 'opencodeSubagent', label: 'Live OpenCode Go subagent models' },
+  { key: 'mcp', label: 'MCP server' },
 ]
 
 /**
@@ -77,6 +79,8 @@ function mountFeature(
       return mountAutoArchive(ctx, settings.autoArchive, deps)
     case 'opencodeSubagent':
       return mountOpencodeSubagent(ctx, settings.opencodeSubagent, deps)
+    case 'mcp':
+      return mountMcpServer(ctx, settings.mcp, deps)
   }
 }
 

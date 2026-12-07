@@ -1,6 +1,12 @@
 # Tài liệu
 
-Bộ tài liệu thiết kế của plugin: workspace nhiều repo, Web Remote, và các quyết định kiến trúc.
+Bộ tài liệu thiết kế của plugin: workspace nhiều repo, Web Remote, MCP server, và các quyết định kiến trúc.
+
+## MCP server (DSH cho agent khác gọi vào)
+
+| Tài liệu | Nội dung | Trạng thái |
+|---|---|---|
+| [Nghiên cứu — DSH thành MCP server](nghien-cuu-dsh-mcp-server.md) | Đối chiếu DSH hiện có (MCP client, ACP, `sessionController`, approval, web server), MCP revision `2026-07-28` vs `2025-11-25`, 4 phương án kiến trúc, thiết kế 9 tool + task registry + xác thực, lộ trình P0–P3 | đã có P0/P1 in-memory (9 tool, task registry, token/loopback, 34 test); còn persist, stdio shim, card UI |
 
 ## Workspace nhiều repo
 
@@ -29,14 +35,17 @@ trong [`plugin/README.md`](../plugin/README.md#8-web-remote-phase-1--bridge).
 
 ## Thứ tự đọc
 
-0. **Nghiên cứu workspace nhiều repo** — nếu bạn dùng một thư mục chứa nhiều kho.
-1. **Nghiên cứu Web Remote** — để biết vì sao chọn kiến trúc này và những gì DSH đã có sẵn.
-2. **Đặc tả v1** — hợp đồng dữ liệu và luồng ghép cặp để ba thành phần triển khai song song.
-3. **ADR-001** — nơi đặt code và khi nào tách repo.
+0. **Nghiên cứu DSH thành MCP server** — nếu bạn muốn agent khác (Claude Code, Codex, Cursor…)
+   gọi vào DSH; tài liệu này tổng hợp luôn phần "DSH đã có gì" dùng chung với hai mục dưới.
+1. **Nghiên cứu workspace nhiều repo** — nếu bạn dùng một thư mục chứa nhiều kho.
+2. **Nghiên cứu Web Remote** — để biết vì sao chọn kiến trúc này và những gì DSH đã có sẵn.
+3. **Đặc tả v1** — hợp đồng dữ liệu và luồng ghép cặp để ba thành phần triển khai song song.
+4. **ADR-001** — nơi đặt code và khi nào tách repo.
 
 ## Quy ước
 
 - Đường dẫn `packages/...` trong tài liệu trỏ tới checkout DSH, không phải repo này.
-- Số liệu phiên bản (Zig, SvelteKit, Clerk) được kiểm tra ngày 2026-11-08; cập nhật khi nâng cấp.
+- Số liệu phiên bản (DSH, Zig, SvelteKit, Clerk, MCP revision) được kiểm tra ngày 2026-12-05;
+  cập nhật khi nâng cấp.
 - Tài liệu bằng tiếng Việt; thuật ngữ kỹ thuật giữ nguyên tiếng Anh khi cần.
 
