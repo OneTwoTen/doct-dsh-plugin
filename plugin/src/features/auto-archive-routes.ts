@@ -35,7 +35,7 @@ export const AUTO_ARCHIVE_ENDPOINTS = ['state', 'settingsSet', 'runNow'] as cons
 type Endpoint = typeof AUTO_ARCHIVE_ENDPOINTS[number]
 
 /** The package name the profile row carries. */
-const ROW_PACKAGE = '@onetwoten/personal-hub'
+const ROW_PACKAGE = '@onetwoten/doct-dsh-plugin'
 
 /** Bounds every numeric field is validated against before it is written. */
 const LIMITS = Object.freeze({

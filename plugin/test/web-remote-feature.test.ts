@@ -88,7 +88,7 @@ function fakeConnection() {
 function fakeConfigEditor(row = {}) {
   let current = row
   return {
-    entries: () => [{ options: { name: '@onetwoten/personal-hub' } }],
+    entries: () => [{ options: { name: '@onetwoten/doct-dsh-plugin' } }],
     edit: async (_entry, change) => {
       current = change(current)
     },

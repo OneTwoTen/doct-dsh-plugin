@@ -880,7 +880,7 @@ function pongFrame(nonce) {
 // src/features/auto-archive-routes.ts
 var AUTO_ARCHIVE_PATH_PREFIX = "/api/personal-hub-auto-archive";
 var AUTO_ARCHIVE_ENDPOINTS = ["state", "settingsSet", "runNow"];
-var ROW_PACKAGE = "@onetwoten/personal-hub";
+var ROW_PACKAGE = "@onetwoten/doct-dsh-plugin";
 var LIMITS = Object.freeze({
   inactiveDays: { min: 0, max: 3650 },
   checkMs: { min: 6e4, max: 864e5 },
@@ -8505,7 +8505,7 @@ ${result.stderr ?? ""}`;
       if (editor === void 0 || typeof editor.edit !== "function" || typeof editor.entries !== "function") {
         throw new CommandError("config/unavailable", "This build cannot edit configuration from the UI");
       }
-      const entry = editor.entries().find((item) => item?.options?.name === "@onetwoten/personal-hub");
+      const entry = editor.entries().find((item) => item?.options?.name === "@onetwoten/doct-dsh-plugin");
       if (entry === void 0) {
         throw new CommandError("config/unknown-entry", "The plugin row is missing from this profile configuration");
       }
@@ -14425,7 +14425,7 @@ function normalizeAnswers(questions, answers) {
 // src/features/web-remote-routes.ts
 var WEB_REMOTE_PATH_PREFIX = "/api/personal-hub-web-remote";
 var WEB_REMOTE_ENDPOINTS = ["state", "settingsSet", "pair", "pairCancel", "unpair"];
-var ROW_PACKAGE2 = "@onetwoten/personal-hub";
+var ROW_PACKAGE2 = "@onetwoten/doct-dsh-plugin";
 var MAX_DEVICE_NAME = 80;
 var MAX_RELAY_URL = 2048;
 function mountWebRemoteRoutes(ctx, deps) {

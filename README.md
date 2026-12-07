@@ -41,7 +41,7 @@ Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
 
 | Đường dẫn | Nội dung |
 |---|---|
-| [`plugin/`](plugin/) | Package cài được: `@onetwoten/personal-hub` (Host + Client + bundle patch + locale + icon + test); mã TypeScript trong `src/`, sản phẩm build trong `dist/` |
+| [`plugin/`](plugin/) | Package cài được: `@onetwoten/doct-dsh-plugin` (Host + Client + bundle patch + locale + icon + test); mã TypeScript trong `src/`, sản phẩm build trong `dist/` |
 | [`protocol/`](protocol/) | Giao thức Web Remote v1: schema, fixture dùng chung, đặc tả frame/thao tác/lỗi |
 | [`tools/`](tools/) | Hai script đọc thông tin nội bộ của DSH, **dev relay** Web Remote (`tools/dev-relay/`), và **công cụ gói tiếng Việt** (`tools/vi-locale/`) |
 | [`docs/`](docs/) | Nghiên cứu kiến trúc, đặc tả ghép cặp/xác thực, ADR bố trí repo |
@@ -88,14 +88,14 @@ Chi tiết dev relay: [`tools/dev-relay/README.md`](tools/dev-relay/README.md).
 
 ## Cài đặt
 
-Bundle được phát hành lên npm với tên **`@onetwoten/personal-hub`**. Cài một lần, sau đó mỗi bản mới
+Bundle được phát hành lên npm với tên **`@onetwoten/doct-dsh-plugin`**. Cài một lần, sau đó mỗi bản mới
 chỉ cần bấm cập nhật trong DSH:
 
 ```text
-plugin_manager install_bundle  →  @onetwoten/personal-hub@0.12.0
+plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.12.0
 ```
 
-Hoặc trong giao diện: **Plugins → Thêm plugin → dán `@onetwoten/personal-hub` → Cài**.
+Hoặc trong giao diện: **Plugins → Thêm plugin → dán `@onetwoten/doct-dsh-plugin` → Cài**.
 
 Khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**; bấm **Cập nhật** là
 xong — không phải `git pull`, `npm run build` hay cài lại trên máy. Máy khác cũng cài được bằng tên gói,

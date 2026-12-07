@@ -18,7 +18,7 @@ declare const window: {
 }
 
 window.__ModuleLoader__.load({
-  id: '@onetwoten/personal-hub',
+  id: '@onetwoten/doct-dsh-plugin',
   factory(require: ModuleRequire) {
     installReact(require)
     return createClient()

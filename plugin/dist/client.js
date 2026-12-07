@@ -12120,8 +12120,8 @@ ${repo.description}`}${error}`,
   }
 
   // src/client/client.ts
-  var ROW_KEY = "@onetwoten/personal-hub#personal-hub";
-  var GIT_ID = "@onetwoten/personal-hub/git";
+  var ROW_KEY = "@onetwoten/doct-dsh-plugin#personal-hub";
+  var GIT_ID = "@onetwoten/doct-dsh-plugin/git";
   var GIT_KIND = "personal-hub-git";
   function createClient() {
     return {
@@ -12337,7 +12337,7 @@ ${repo.description}`}${error}`,
 
   // src/client/entry.ts
   window.__ModuleLoader__.load({
-    id: "@onetwoten/personal-hub",
+    id: "@onetwoten/doct-dsh-plugin",
     factory(require2) {
       installReact(require2);
       return createClient();

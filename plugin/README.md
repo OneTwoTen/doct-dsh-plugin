@@ -19,11 +19,11 @@ Toàn bộ mã là TypeScript trong `src/`; `npm run build` tạo `dist/` mà Ho
 
 ## 0. Cài đặt và cập nhật
 
-Bundle phát hành trên npm với tên **`@onetwoten/personal-hub`**, gói đã kèm `dist/` nên máy cài không
+Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói đã kèm `dist/` nên máy cài không
 cần build:
 
-- **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/personal-hub`, hoặc
-  `plugin_manager` với target `@onetwoten/personal-hub@0.12.0`.
+- **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.12.0`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
@@ -908,7 +908,7 @@ Thêm vào hàng `personal-hub` trong `$DSH_HOME/profiles/desktop/cordis.patch.y
 
 ```yaml
 - id: personal-hub
-  name: "@onetwoten/personal-hub"
+  name: "@onetwoten/doct-dsh-plugin"
   config:
     mcp:
       enabled: true

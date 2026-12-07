@@ -74,9 +74,9 @@ function mountFeature(options: {
     },
   }
   const configEditor = {
-    entries: () => [{ options: { name: '@onetwoten/personal-hub' } }] as FakeEntry[],
+    entries: () => [{ options: { name: '@onetwoten/doct-dsh-plugin' } }] as FakeEntry[],
     edit: async (entry: FakeEntry, change: (raw: unknown) => unknown) => {
-      assert.equal(entry.options.name, '@onetwoten/personal-hub')
+      assert.equal(entry.options.name, '@onetwoten/doct-dsh-plugin')
       const next = change(row)
       edits.push({ raw: row, next })
       row = next as Record<string, unknown>

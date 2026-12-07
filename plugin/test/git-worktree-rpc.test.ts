@@ -378,7 +378,7 @@ test('the merge setting is readable and refuses to write without a configuration
 test('the merge setting is written into the plugin row through the configuration editor', async () => {
   const root = await makeRepository()
   const edits = []
-  const entry = { options: { id: 'personal-hub', name: '@onetwoten/personal-hub', config: { telegram: { enabled: true }, git: { forge: 'auto' } } } }
+  const entry = { options: { id: 'personal-hub', name: '@onetwoten/doct-dsh-plugin', config: { telegram: { enabled: true }, git: { forge: 'auto' } } } }
   const editor = {
     entries: () => [entry, { options: { id: 'other', name: 'other' } }],
     edit: async (target, change) => {
@@ -396,7 +396,7 @@ test('the merge setting is written into the plugin row through the configuration
     assert.equal(saved.value.merged.enabled, true)
     assert.equal(saved.value.merged.deleteBranch, true)
     assert.equal(edits.length, 1)
-    assert.equal(edits[0].target.options.name, '@onetwoten/personal-hub')
+    assert.equal(edits[0].target.options.name, '@onetwoten/doct-dsh-plugin')
     assert.deepEqual(edits[0].next.git.merged, { checkMs: 30000, enabled: true, removeWorktree: true, deleteBranch: true, archiveSession: true })
     // The cleanup rules ride the same row and keep their own defaults.
     assert.deepEqual(edits[0].next.git.worktree.cleanup, {
