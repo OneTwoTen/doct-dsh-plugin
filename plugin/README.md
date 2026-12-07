@@ -23,7 +23,7 @@ Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói �
 cần build:
 
 - **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
-  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.13.1`.
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.13.2`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
