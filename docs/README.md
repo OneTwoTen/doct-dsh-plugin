@@ -7,6 +7,11 @@ Bộ tài liệu thiết kế của plugin: workspace nhiều repo, Web Remote, 
 | Tài liệu | Nội dung | Trạng thái |
 |---|---|---|
 | [Nghiên cứu — DSH thành MCP server](nghien-cuu-dsh-mcp-server.md) | Đối chiếu DSH hiện có (MCP client, ACP, `sessionController`, approval, web server), MCP revision `2026-07-28` vs `2025-11-25`, 4 phương án kiến trúc, thiết kế 9 tool + task registry + xác thực, lộ trình P0–P3 | đã có P0/P1 in-memory (9 tool, task registry, token/loopback, 34 test); còn persist, stdio shim, card UI |
+| [Hướng dẫn — Antigravity dùng DSH qua MCP](huong-dan-antigravity-mcp.md) | Cấu hình `mcp_config.json` (`serverUrl`, token, `timeoutSeconds`), lazy/eager loading, nạp quy tắc điều phối toàn cục, kiểm tra và lỗi thường gặp | đã có |
+| [Quy tắc điều phối mẫu cho Antigravity](antigravity-global-rules.md) | Tệp Markdown dán vào `~/.gemini/AGENTS.md` hoặc `~/.gemini/config/rules/`: bắt buộc giao việc codebase cho `dsh`, ngoại lệ, quy trình và hướng dẫn gọi tool | đã có |
+
+Nếu bạn dùng Google Antigravity, đọc [hướng dẫn nối MCP](huong-dan-antigravity-mcp.md) và dán
+[quy tắc điều phối](antigravity-global-rules.md) vào rules toàn cục.
 
 ## Workspace nhiều repo
 

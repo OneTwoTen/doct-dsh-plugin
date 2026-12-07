@@ -787,10 +787,19 @@ startup_timeout_sec = 20
   "headers": { "Authorization": "Bearer ${DSH_MCP_TOKEN}" },
   "timeout": 180000
 } } }
+
+// Google Antigravity — ~/.gemini/config/mcp_config.json (hoặc .agents/mcp_config.json)
+{ "mcpServers": { "dsh": {
+  "serverUrl": "http://127.0.0.1:50710/mcp",   // chỉ Streamable HTTP
+  "headers": { "Authorization": "Bearer <token>" },
+  "timeoutSeconds": 600                        // mặc định 180s mỗi tool call
+} } }
 ```
 
 Lưu ý: nếu dùng HTTP + Desktop, cổng có thể đổi mỗi lần mở (GUI hiện tại 50710, mặc định `dsh web`
-là 3080). Vì vậy shim + `endpoint.json` là đường ổn định nhất; hoặc ghim `port` trong config.
+là 3080). Vì vậy shim + `endpoint.json` là đường ổn định nhất; hoặc ghim `port` trong config. Riêng
+Antigravity chỉ nhận Streamable HTTP (`serverUrl`, không phải `httpUrl`/`sseUrl`); hướng dẫn đầy đủ ở
+[`huong-dan-antigravity-mcp.md`](huong-dan-antigravity-mcp.md).
 
 ### 5.10 Ánh xạ tool → lời gọi service (để code thẳng)
 
@@ -1073,8 +1082,10 @@ Invoke-RestMethod -Uri $endpoint.url -Method Post `
 ```
 
 Codex CLI dùng `[mcp_servers.dsh]` + `url`/`bearer_token_env_var`; Cursor/VS Code dùng
-`mcpServers` với `url` + `headers`. Nếu `endpoint.json` cho thấy `transport: "web-server"`, URL nằm
-trên chính cổng GUI (ví dụ `http://127.0.0.1:50710/mcp`).
+`mcpServers` với `url` + `headers`; Google Antigravity dùng `serverUrl` + `headers` +
+`timeoutSeconds` (xem [hướng dẫn Antigravity](huong-dan-antigravity-mcp.md)). Nếu `endpoint.json`
+cho thấy `transport: "web-server"`, URL nằm trên chính cổng GUI (ví dụ
+`http://127.0.0.1:50710/mcp`).
 
 ### Giới hạn còn lại của bản này
 
