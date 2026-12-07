@@ -15,37 +15,20 @@ import type {
   SessionLike,
   SessionsService,
 } from '../../host/dsh.ts'
+import type {
+  McpCatalogFailure,
+  McpCatalogGroup,
+  McpCatalogModel,
+  McpCatalogView,
+  McpModelRef,
+} from '../../shared/protocol.ts'
 import type { ChangeSummary, SessionEvent } from '../turn-report.ts'
 
 /** One provider/model route plus its reasoning effort. */
-export interface McpModelSelection {
-  provider: string
-  model: string
-  reasoningEffort?: string
-}
-
-/** One model as the Host catalog advertises it. */
-export interface McpCatalogModel {
-  id: string
-  name: string
-  description?: string
-  reasoning?: { efforts: Array<{ id: string; name: string; description?: string }>; defaultEffort?: string }
-  badge?: unknown
-}
-
-/** One provider group of the catalog. */
-export interface McpCatalogGroup {
-  id: string
-  name: string
-  models: McpCatalogModel[]
-}
+export type McpModelSelection = McpModelRef
 
 /** The Host model catalog, narrowed to what the tools publish. */
-export interface McpModelCatalog {
-  default?: McpModelSelection
-  groups: McpCatalogGroup[]
-  failures: Array<{ id: string; name: string; message: string }>
-}
+export type McpModelCatalog = McpCatalogView
 
 /** One passive Session state snapshot. */
 export interface McpSessionState {
@@ -324,13 +307,6 @@ function normalizeCatalog(raw: Record<string, unknown> | undefined): McpModelCat
     groups,
     failures,
   }
-}
-
-/** One failure row of the catalog. */
-interface McpCatalogFailure {
-  id: string
-  name: string
-  message: string
 }
 
 /** Narrow one reasoning block. */

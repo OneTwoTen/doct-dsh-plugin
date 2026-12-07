@@ -31,7 +31,8 @@ Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
 - **MCP server** — agent coding khác (Claude Code, Codex, Cursor, Gemini CLI…) giao việc cho DSH qua
   9 tool `dsh_*`: xem model và năng lực, chạy đồng bộ hoặc nộp task bất đồng bộ, theo dõi, lấy kết
   quả, huỷ. Mỗi task là một phiên DSH nên hiện và tiếp quản được trong GUI; server chỉ loopback,
-  mặc định tắt, có token riêng. Nghiên cứu/thiết kế:
+  mặc định tắt, có token riêng. **Model mặc định cho task MCP** chọn được trong thẻ cấu hình của
+  plugin (hoặc `mcp.provider`/`mcp.model` trong YAML). Nghiên cứu/thiết kế:
   [`docs/nghien-cuu-dsh-mcp-server.md`](docs/nghien-cuu-dsh-mcp-server.md).
 - **Tiếng Việt cho giao diện DSH** — thêm ngôn ngữ `vi` vào Settings → General → Language và đăng
   ký bản dịch cho 76 namespace giao diện (hơn 4.200 chuỗi). Chọn **Tiếng Việt** là toàn bộ DSH đổi
@@ -92,7 +93,7 @@ Bundle được phát hành lên npm với tên **`@onetwoten/doct-dsh-plugin`**
 chỉ cần bấm cập nhật trong DSH:
 
 ```text
-plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.12.0
+plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.13.0
 ```
 
 Hoặc trong giao diện: **Plugins → Thêm plugin → dán `@onetwoten/doct-dsh-plugin` → Cài**.

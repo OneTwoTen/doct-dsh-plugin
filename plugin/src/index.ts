@@ -51,7 +51,7 @@ const FEATURES: readonly HubFeature[] = [
   { key: 'webRemote', label: 'Web Remote', mountWhenDisabled: true },
   { key: 'autoArchive', label: 'Automatic archive', mountWhenDisabled: true },
   { key: 'opencodeSubagent', label: 'Live OpenCode Go subagent models' },
-  { key: 'mcp', label: 'MCP server' },
+  { key: 'mcp', label: 'MCP server', mountWhenDisabled: true },
 ]
 
 /**

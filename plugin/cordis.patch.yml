@@ -78,3 +78,18 @@
           dryRun: false
           # Số chat lưu trữ tối đa mỗi lượt; 0 = không giới hạn.
           maxPerPass: 50
+        # MCP server cho agent coding khác gọi vào DSH (mặc định tắt, chỉ loopback).
+        mcp:
+          enabled: false
+          transport: auto
+          port: 0
+          path: /mcp
+          # never = không treo chờ người duyệt; ask = dừng ở needs_input trong GUI.
+          approval: never
+          # Model mặc định cho task MCP: đặt cả provider lẫn model. Để trống cả
+          # hai thì task dùng model mặc định của phiên; người gọi vẫn ghi đè
+          # được từng task qua dsh_execute/dsh_submit_task.
+          provider: ''
+          model: ''
+          # Mức suy luận đi kèm model mặc định; để trống = mặc định của model.
+          reasoningEffort: ''

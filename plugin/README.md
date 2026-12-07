@@ -23,7 +23,7 @@ Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói �
 cần build:
 
 - **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
-  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.12.0`.
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.13.0`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
@@ -915,7 +915,21 @@ Thêm vào hàng `personal-hub` trong `$DSH_HOME/profiles/desktop/cordis.patch.y
       port: 0                 # 0 = OS cấp; URL thật nằm trong endpoint.json
       approval: never         # never | ask
       maxConcurrent: 3
+      # Model mặc định cho mọi task MCP. Đặt cả hai, hoặc để trống cả hai để
+      # task dùng model mặc định của phiên; caller vẫn ghi đè được từng task.
+      provider: deepseek-official
+      model: deepseek-v4-pro
+      reasoningEffort: high   # để trống = mức mặc định của model
 ```
+
+Model mặc định cũng chọn được trong GUI, không cần sửa YAML: **Plugins → hàng personal-hub →
+thẻ cấu hình → MCP server**, chọn model và mức suy luận từ catalog của Host rồi **Lưu cấu hình MCP**.
+Thẻ này hiện cả khi server đang tắt, để đặt model trước khi bật cổng loopback.
+
+Khi task không truyền `provider`/`model`, MCP chạy model đã cấu hình. Nếu route đó không còn trong
+catalog (provider bị gỡ, chưa đăng nhập…) hoặc `reasoningEffort` không được model hỗ trợ, task **vẫn
+chạy** với model mặc định của phiên / effort mặc định của model và ghi cảnh báo vào log — việc đã
+giao không bị gãy. Task nối tiếp một `session_id` cũ giữ model hiện có của phiên đó.
 
 Khi chạy, feature ghi ba tệp trong `%USERPROFILE%\.dsh\personal-hub\mcp\`:
 
@@ -929,7 +943,7 @@ Khi chạy, feature ghi ba tệp trong `%USERPROFILE%\.dsh\personal-hub\mcp\`:
 
 | Tool | Việc |
 |---|---|
-| `dsh_list_models` | Liệt kê provider/model từ `modelCatalog` của Host |
+| `dsh_list_models` | Liệt kê provider/model từ `modelCatalog` của Host, kèm `default` hiệu lực (model đã cấu hình, không có thì model mặc định của phiên) |
 | `dsh_get_model_info` | Context window, max output, reasoning effort, modality của một route |
 | `dsh_execute` | Giao việc và chờ (trần `timeout_ms`); quá trần trả `status:"running"` + `task_id`, **không** kill task |
 | `dsh_submit_task` | Giao việc bất đồng bộ, trả `task_id` ngay |
@@ -977,7 +991,8 @@ Invoke-RestMethod -Uri $endpoint.url -Method Post -Headers @{ Authorization = "B
 - Registry task **in-memory**: khởi động lại DSH thì `dsh_get_status` không còn task cũ (Session vẫn
   nằm trong lịch sử GUI). Persist là việc tiếp theo.
 - Chưa có stdio shim: client chỉ biết stdio cần transport HTTP hoặc chờ bản sau.
-- Chưa có tool trả lời approval/question từ phía MCP; chưa có thẻ cấu hình riêng trong DSH UI.
+- Chưa có tool trả lời approval/question từ phía MCP; thẻ cấu hình trong GUI mới có model mặc định
+  (bật/tắt, cổng, approval… vẫn sửa trong `cordis.patch.yml`).
 - Transcript lấy từ digest trong bộ nhớ, trang theo `cursor`; không đọc lại toàn bộ log sau restart.
 
 ## Giới hạn hiện tại

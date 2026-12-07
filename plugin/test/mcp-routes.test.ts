@@ -1,0 +1,252 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { MCP_ENDPOINTS, MCP_PATH_PREFIX, mountMcpRoutes } from '../src/features/mcp-routes.ts'
+import type { McpRouteDeps } from '../src/features/mcp-routes.ts'
+import type {
+  McpCatalogView,
+  McpServerStatusView,
+  McpSettingsView,
+} from '../src/shared/protocol.ts'
+
+const quietLogger = { info() {}, warn() {}, error() {} }
+
+/** One route call's answer, already unwrapped from JSON. */
+type Answer = { ok: boolean; value?: any; error?: { code: string; message: string } }
+
+/** A row as the configuration editor holds it. */
+interface FakeEntry {
+  options: { name: string }
+}
+
+/** The catalog the fake Host advertises. */
+const CATALOG: McpCatalogView = {
+  default: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
+  groups: [{
+    id: 'deepseek-official',
+    name: 'DeepSeek',
+    models: [{
+      id: 'deepseek-v4-flash',
+      name: 'DeepSeek v4 Flash',
+      reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+    }],
+  }],
+  failures: [],
+}
+
+/**
+ * Mount the routes over a fake Connection registry.
+ *
+ * @param options overrides for the fake services, settings, catalog, and row.
+ */
+function mountFeature(options: {
+  settings?: Partial<McpSettingsView>
+  catalog?: McpCatalogView
+  catalogThrows?: boolean
+  withConfigEditor?: boolean
+  hasConnection?: boolean
+  row?: Record<string, unknown>
+} = {}) {
+  let settings: McpSettingsView = {
+    enabled: true,
+    provider: '',
+    model: '',
+    reasoningEffort: '',
+    ...options.settings,
+  }
+  const server: McpServerStatusView = {
+    enabled: true,
+    state: 'listening',
+    transport: 'web-server',
+    url: 'http://127.0.0.1:1234/mcp',
+    lastError: null,
+    tasks: { total: 2, running: 1 },
+  }
+
+  const routes = new Map<string, { fetch(request: Request): Promise<Response> }>()
+  const edits: Array<{ raw: unknown; next: unknown }> = []
+  const applied: McpSettingsView[] = []
+  let row: Record<string, unknown> = options.row ?? {
+    telegram: { token: 'kept' },
+    git: { merged: { enabled: true } },
+    mcp: { enabled: true, port: 1234, provider: '', model: '', reasoningEffort: '', unknownKey: 'kept' },
+  }
+
+  const connection = {
+    fetch: {
+      register(route: { path: string; fetch(request: Request): Promise<Response> }) {
+        if (routes.has(route.path)) throw new Error(`duplicate route ${route.path}`)
+        routes.set(route.path, route)
+        return () => routes.delete(route.path)
+      },
+    },
+  }
+  const configEditor = {
+    entries: () => [{ options: { name: '@onetwoten/doct-dsh-plugin' } }] as FakeEntry[],
+    edit: async (entry: FakeEntry, change: (raw: unknown) => unknown) => {
+      assert.equal(entry.options.name, '@onetwoten/doct-dsh-plugin')
+      const next = change(row)
+      edits.push({ raw: row, next })
+      row = next as Record<string, unknown>
+    },
+  }
+
+  const ctx = {
+    get(name: string): unknown {
+      if (name === 'connection') return options.hasConnection === false ? undefined : connection
+      if (name === 'configEditor') return options.withConfigEditor === false ? undefined : configEditor
+      return undefined
+    },
+  }
+  const deps: McpRouteDeps = {
+    logger: quietLogger,
+    settings: () => settings,
+    applySettings: (next) => {
+      settings = next
+      applied.push(next)
+    },
+    catalog: async () => {
+      if (options.catalogThrows === true) throw new Error('no provider is signed in')
+      return options.catalog ?? CATALOG
+    },
+    server: () => server,
+  }
+
+  const dispose = mountMcpRoutes(ctx as never, deps)
+
+  return {
+    routes,
+    edits,
+    applied,
+    dispose,
+    row: () => row,
+    async call(endpoint: string, payload?: unknown): Promise<Answer> {
+      const route = routes.get(`${MCP_PATH_PREFIX}/${endpoint}`)
+      assert.ok(route, `route ${endpoint} is registered`)
+      const response = await route.fetch(new Request(`http://dsh.internal${MCP_PATH_PREFIX}/${endpoint}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload ?? {}),
+      }))
+      return await response.json() as Answer
+    },
+  }
+}
+
+test('the MCP card routes register under their prefix', () => {
+  const feature = mountFeature()
+  for (const endpoint of MCP_ENDPOINTS) {
+    assert.ok(feature.routes.has(`${MCP_PATH_PREFIX}/${endpoint}`), `${endpoint} is registered`)
+  }
+  feature.dispose()
+  assert.equal(feature.routes.size, 0, 'disposing withdraws every route')
+})
+
+test('state publishes the settings, the server status, and writability', async () => {
+  const feature = mountFeature({ settings: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } })
+  const answer = await feature.call('state')
+  assert.equal(answer.ok, true)
+  assert.equal(answer.value.writable, true)
+  assert.equal(answer.value.settings.provider, 'deepseek-official')
+  assert.equal(answer.value.settings.model, 'deepseek-v4-flash')
+  assert.equal(answer.value.server.state, 'listening')
+  assert.equal(answer.value.server.url, 'http://127.0.0.1:1234/mcp')
+  assert.deepEqual(answer.value.server.tasks, { total: 2, running: 1 })
+  feature.dispose()
+})
+
+test('state reports a read-only profile when the configuration editor is absent', async () => {
+  const feature = mountFeature({ withConfigEditor: false })
+  const answer = await feature.call('state')
+  assert.equal(answer.value.writable, false)
+  feature.dispose()
+})
+
+test('catalog publishes the Host catalog and turns a read failure into a code', async () => {
+  const feature = mountFeature()
+  const answer = await feature.call('catalog')
+  assert.equal(answer.ok, true)
+  assert.equal(answer.value.groups[0].id, 'deepseek-official')
+  assert.equal(answer.value.groups[0].models[0].reasoning.defaultEffort, 'low')
+  feature.dispose()
+
+  const broken = mountFeature({ catalogThrows: true })
+  const failure = await broken.call('catalog')
+  assert.equal(failure.ok, false)
+  assert.equal(failure.error?.code, 'catalog/failed')
+  assert.match(failure.error?.message ?? '', /no provider is signed in/)
+  broken.dispose()
+})
+
+test('settingsSet writes the default route into the mcp row and keeps every other key', async () => {
+  const feature = mountFeature()
+  const answer = await feature.call('settingsSet', {
+    provider: 'deepseek-official',
+    model: 'deepseek-v4-flash',
+    reasoningEffort: 'high',
+  })
+  assert.equal(answer.ok, true)
+  assert.deepEqual(feature.applied, [{
+    enabled: true,
+    provider: 'deepseek-official',
+    model: 'deepseek-v4-flash',
+    reasoningEffort: 'high',
+  }])
+  const row = feature.row() as Record<string, any>
+  assert.equal(row.mcp.provider, 'deepseek-official')
+  assert.equal(row.mcp.model, 'deepseek-v4-flash')
+  assert.equal(row.mcp.reasoningEffort, 'high')
+  assert.equal(row.mcp.enabled, true)
+  assert.equal(row.mcp.port, 1234)
+  assert.equal(row.mcp.unknownKey, 'kept')
+  assert.deepEqual(row.telegram, { token: 'kept' })
+  assert.deepEqual(row.git, { merged: { enabled: true } })
+  feature.dispose()
+})
+
+test('settingsSet clears the route back to the Session default', async () => {
+  const feature = mountFeature({ settings: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } })
+  const answer = await feature.call('settingsSet', { provider: '', model: '', reasoningEffort: '' })
+  assert.equal(answer.ok, true)
+  assert.equal(answer.value.settings.provider, '')
+  assert.equal(answer.value.settings.model, '')
+  feature.dispose()
+})
+
+test('settingsSet refuses half a route and writes nothing', async () => {
+  const feature = mountFeature()
+  const answer = await feature.call('settingsSet', { provider: 'deepseek-official' })
+  assert.equal(answer.ok, false)
+  assert.equal(answer.error?.code, 'input/invalid')
+  assert.match(answer.error?.message ?? '', /together/)
+  assert.equal(feature.edits.length, 0)
+  feature.dispose()
+})
+
+test('an unchanged form does not reload the plugin row', async () => {
+  const feature = mountFeature({ settings: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } })
+  const answer = await feature.call('settingsSet', {
+    provider: 'deepseek-official',
+    model: 'deepseek-v4-flash',
+    reasoningEffort: '',
+  })
+  assert.equal(answer.ok, true)
+  assert.equal(feature.edits.length, 0)
+  feature.dispose()
+})
+
+test('an effort-only edit keeps the configured route', async () => {
+  const feature = mountFeature({ settings: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } })
+  const answer = await feature.call('settingsSet', { reasoningEffort: 'low' })
+  assert.equal(answer.ok, true)
+  assert.equal(answer.value.settings.provider, 'deepseek-official')
+  assert.equal(answer.value.settings.model, 'deepseek-v4-flash')
+  assert.equal(answer.value.settings.reasoningEffort, 'low')
+  assert.deepEqual(feature.applied, [{
+    enabled: true,
+    provider: 'deepseek-official',
+    model: 'deepseek-v4-flash',
+    reasoningEffort: 'low',
+  }])
+  feature.dispose()
+})

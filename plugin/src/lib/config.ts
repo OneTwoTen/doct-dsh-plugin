@@ -193,6 +193,14 @@ export interface McpConfig {
   dataDir: string
   /** Default task directory; empty uses the harness working directory. */
   defaultCwd: string
+  /**
+   * Default model for tasks whose caller names none; set `provider` and `model`
+   * together. Empty keeps the Session's own default model.
+   */
+  provider: string
+  model: string
+  /** Reasoning effort applied with the default model; empty uses the model's default effort. */
+  reasoningEffort: string
   /** Tasks allowed to run at once; the rest queue. */
   maxConcurrent: number
   /** Finished tasks kept in memory for status/result calls. */
@@ -230,6 +238,9 @@ export const MCP_DEFAULTS = Object.freeze({
   path: '/mcp',
   dataDir: '',
   defaultCwd: '',
+  provider: '',
+  model: '',
+  reasoningEffort: '',
   maxConcurrent: 3,
   maxTasks: 200,
   taskTtlHours: 24,
@@ -692,6 +703,9 @@ export function normalizeConfig(raw: unknown): HubConfig {
       path: asRoutePath(mcp.path, MCP_DEFAULTS.path),
       dataDir: asString(mcp.dataDir, MCP_DEFAULTS.dataDir).trim(),
       defaultCwd: asString(mcp.defaultCwd, MCP_DEFAULTS.defaultCwd).trim(),
+      provider: asString(mcp.provider, MCP_DEFAULTS.provider).trim(),
+      model: asString(mcp.model, MCP_DEFAULTS.model).trim(),
+      reasoningEffort: asString(mcp.reasoningEffort, MCP_DEFAULTS.reasoningEffort).trim(),
       maxConcurrent: asPositiveInteger(mcp.maxConcurrent, MCP_DEFAULTS.maxConcurrent, { min: 1, max: 16 }),
       maxTasks: asPositiveInteger(mcp.maxTasks, MCP_DEFAULTS.maxTasks, { min: 10, max: 2000 }),
       taskTtlHours: asWholeNumber(mcp.taskTtlHours, MCP_DEFAULTS.taskTtlHours, { min: 1, max: 720 }),

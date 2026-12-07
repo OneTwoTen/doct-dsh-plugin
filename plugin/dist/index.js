@@ -7,6 +7,9 @@ var MCP_DEFAULTS = Object.freeze({
   path: "/mcp",
   dataDir: "",
   defaultCwd: "",
+  provider: "",
+  model: "",
+  reasoningEffort: "",
   maxConcurrent: 3,
   maxTasks: 200,
   taskTtlHours: 24,
@@ -247,12 +250,12 @@ function asHostList(value) {
   return result;
 }
 function asChoice(value, choices, fallback) {
-  const text2 = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return choices.includes(text2) ? text2 : fallback;
+  const text3 = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return choices.includes(text3) ? text3 : fallback;
 }
 function asRoutePath(value, fallback) {
-  const text2 = asString(value, fallback).trim() || fallback;
-  const withSlash = text2.startsWith("/") ? text2 : `/${text2}`;
+  const text3 = asString(value, fallback).trim() || fallback;
+  const withSlash = text3.startsWith("/") ? text3 : `/${text3}`;
   return withSlash.length > 1 ? withSlash.replace(/\/+$/, "") : withSlash;
 }
 function normalizeConfig(raw) {
@@ -412,6 +415,9 @@ function normalizeConfig(raw) {
       path: asRoutePath(mcp.path, MCP_DEFAULTS.path),
       dataDir: asString(mcp.dataDir, MCP_DEFAULTS.dataDir).trim(),
       defaultCwd: asString(mcp.defaultCwd, MCP_DEFAULTS.defaultCwd).trim(),
+      provider: asString(mcp.provider, MCP_DEFAULTS.provider).trim(),
+      model: asString(mcp.model, MCP_DEFAULTS.model).trim(),
+      reasoningEffort: asString(mcp.reasoningEffort, MCP_DEFAULTS.reasoningEffort).trim(),
       maxConcurrent: asPositiveInteger(mcp.maxConcurrent, MCP_DEFAULTS.maxConcurrent, { min: 1, max: 16 }),
       maxTasks: asPositiveInteger(mcp.maxTasks, MCP_DEFAULTS.maxTasks, { min: 10, max: 2e3 }),
       taskTtlHours: asWholeNumber(mcp.taskTtlHours, MCP_DEFAULTS.taskTtlHours, { min: 1, max: 720 }),
@@ -581,15 +587,15 @@ function messageOf(error) {
 
 // src/lib/host-http.ts
 async function readJsonPayload(request) {
-  let text2;
+  let text3;
   try {
-    text2 = await request.text();
+    text3 = await request.text();
   } catch {
     return void 0;
   }
-  if (text2.trim().length === 0) return {};
+  if (text3.trim().length === 0) return {};
   try {
-    const parsed = JSON.parse(text2);
+    const parsed = JSON.parse(text3);
     return parsed !== null && typeof parsed === "object" ? parsed : void 0;
   } catch {
     return void 0;
@@ -818,16 +824,16 @@ function validateFrame(value) {
       throw badFrame("unknown frame type");
   }
 }
-function decodeFrame(text2, options = {}) {
-  if (typeof text2 !== "string") throw badFrame("a wire frame must be text");
+function decodeFrame(text3, options = {}) {
+  if (typeof text3 !== "string") throw badFrame("a wire frame must be text");
   const maxFrameBytes = options.maxFrameBytes ?? DEFAULT_LIMITS.maxFrameBytes;
-  const bytes = Buffer.byteLength(text2, "utf8");
+  const bytes = Buffer.byteLength(text3, "utf8");
   if (bytes > maxFrameBytes) {
     throw new ProtocolError("stream/overflow", `frame is ${bytes} bytes, limit is ${maxFrameBytes}`);
   }
   let parsed;
   try {
-    parsed = JSON.parse(text2);
+    parsed = JSON.parse(text3);
   } catch (error) {
     throw new ProtocolError("bad-frame", "frame is not valid JSON", { cause: error });
   }
@@ -835,13 +841,13 @@ function decodeFrame(text2, options = {}) {
 }
 function encodeFrame(frame, options = {}) {
   validateFrame(frame);
-  const text2 = JSON.stringify(frame);
+  const text3 = JSON.stringify(frame);
   const maxFrameBytes = options.maxFrameBytes ?? DEFAULT_LIMITS.maxFrameBytes;
-  const bytes = Buffer.byteLength(text2, "utf8");
+  const bytes = Buffer.byteLength(text3, "utf8");
   if (bytes > maxFrameBytes) {
     throw new ProtocolError("stream/overflow", `frame is ${bytes} bytes, limit is ${maxFrameBytes}`);
   }
-  return text2;
+  return text3;
 }
 function helloFrame({ deviceId, ts, nonce, sig }) {
   return { t: "hello", v: PROTOCOL_VERSION, deviceId, ts, nonce, sig };
@@ -1098,11 +1104,11 @@ function delay(ms) {
 async function writeJsonFile(file, value, attempts = 6) {
   await mkdir(dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.${nextTempId()}.tmp`;
-  const text2 = `${JSON.stringify(value, null, 2)}
+  const text3 = `${JSON.stringify(value, null, 2)}
 `;
   for (let attempt = 1; ; attempt += 1) {
     try {
-      await writeFile(temporary, text2, "utf8");
+      await writeFile(temporary, text3, "utf8");
       await rename(temporary, file);
       return;
     } catch (error) {
@@ -1437,10 +1443,10 @@ function parsePorcelainV2(raw) {
   }
   return { branch, files };
 }
-function readBranchHeader(branch, text2) {
-  const space = text2.indexOf(" ");
-  const key = space < 0 ? text2 : text2.slice(0, space);
-  const value = space < 0 ? "" : text2.slice(space + 1);
+function readBranchHeader(branch, text3) {
+  const space = text3.indexOf(" ");
+  const key = space < 0 ? text3 : text3.slice(0, space);
+  const value = space < 0 ? "" : text3.slice(space + 1);
   switch (key) {
     case "branch.oid":
       branch.unborn = value === "(initial)";
@@ -1648,8 +1654,8 @@ function parsePatch(raw) {
   }
   return files;
 }
-function unquotePath(text2) {
-  const trimmed = String(text2 ?? "").trim();
+function unquotePath(text3) {
+  const trimmed = String(text3 ?? "").trim();
   if (trimmed.length < 2 || !trimmed.startsWith('"') || !trimmed.endsWith('"')) return trimmed;
   try {
     return JSON.parse(trimmed.replace(/\\"/g, '"'));
@@ -1657,8 +1663,8 @@ function unquotePath(text2) {
     return trimmed.slice(1, -1);
   }
 }
-function untrackedPatch(path, text2, options = {}) {
-  const content = String(text2 ?? "");
+function untrackedPatch(path, text3, options = {}) {
+  const content = String(text3 ?? "");
   const lines = content.length === 0 ? [] : content.replace(/\r\n/g, "\n").split("\n");
   if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
   return [{
@@ -1773,10 +1779,10 @@ function parseAheadBehind(raw) {
   };
 }
 function parseDefaultBranch(raw, remote = "origin") {
-  const text2 = String(raw ?? "").trim();
+  const text3 = String(raw ?? "").trim();
   const prefix = `refs/remotes/${remote}/`;
-  if (text2.startsWith(prefix) && text2.length > prefix.length) return text2.slice(prefix.length);
-  return text2.length > 0 && !text2.includes("/") ? text2 : null;
+  if (text3.startsWith(prefix) && text3.length > prefix.length) return text3.slice(prefix.length);
+  return text3.length > 0 && !text3.includes("/") ? text3 : null;
 }
 var BRANCH_FALLBACK = "update";
 function sanitizeBranchFragment(raw) {
@@ -1953,15 +1959,15 @@ function createCommandRunner(options) {
             return;
           }
           const truncated = code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
-          const text2 = stdout ?? "";
+          const text3 = stdout ?? "";
           const err = stderr ?? "";
           if (onLine !== void 0) {
-            for (const line of text2.split(/\r?\n/)) if (line.length > 0) onLine("stdout", line);
+            for (const line of text3.split(/\r?\n/)) if (line.length > 0) onLine("stdout", line);
             for (const line of err.split(/\r?\n/)) if (line.length > 0) onLine("stderr", line);
           }
           settle({
             code: truncated ? 0 : typeof code === "number" ? code : error ? 1 : 0,
-            stdout: text2,
+            stdout: text3,
             stderr: err,
             truncated
           });
@@ -2461,23 +2467,23 @@ async function readFilePreview(file, maxBytes) {
     await handle.close();
   }
 }
-function countLines(text2) {
-  if (text2.length === 0) return 0;
-  const lines = text2.replace(/\r\n/g, "\n").split("\n");
+function countLines(text3) {
+  if (text3.length === 0) return 0;
+  const lines = text3.replace(/\r\n/g, "\n").split("\n");
   if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
   return lines.length;
 }
 function normalizeRelativePath(root, path) {
-  const text2 = String(path ?? "").trim();
-  if (text2.length === 0 || text2.includes("\0") || isAbsolute(text2)) {
-    throw new CommandError("input/invalid", "Invalid file path", { path: text2 });
+  const text3 = String(path ?? "").trim();
+  if (text3.length === 0 || text3.includes("\0") || isAbsolute(text3)) {
+    throw new CommandError("input/invalid", "Invalid file path", { path: text3 });
   }
-  const normalized = text2.split(sep).join("/").replace(/^\.\//, "");
+  const normalized = text3.split(sep).join("/").replace(/^\.\//, "");
   const target = resolve2(root, normalized);
   const inside = relative(root, target);
   if (inside.startsWith("..") || isAbsolute(inside)) {
     const message3 = root ? `File path is outside this repository (${root})` : "File path is outside this repository";
-    throw new CommandError("input/invalid", message3, { path: text2 });
+    throw new CommandError("input/invalid", message3, { path: text3 });
   }
   return normalized;
 }
@@ -2492,8 +2498,8 @@ function basename(path) {
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
-function firstLine(text2) {
-  return String(text2 ?? "").split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
+function firstLine(text3) {
+  return String(text3 ?? "").split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
 }
 function literal(path) {
   return path;
@@ -2563,9 +2569,9 @@ async function pullCurrentBranch(runner, options) {
     onLine
   });
   if (result.code !== 0) throwWriteFailure("pull", result, { branch });
-  const text2 = `${result.stdout}
+  const text3 = `${result.stdout}
 ${result.stderr}`;
-  const upToDate = /Already up to date\./i.test(text2);
+  const upToDate = /Already up to date\./i.test(text3);
   return { status: upToDate ? "skipped_up_to_date" : "pulled", branch };
 }
 async function stagePaths(runner, options) {
@@ -2831,17 +2837,17 @@ import { dirname as dirname2, isAbsolute as isAbsolute2, join as join4, relative
 var POOL_IGNORE = ".gitignore";
 var BRANCH_NAME = /^(?![-/.])(?!.*\.\.)(?!.*[/.]$)[A-Za-z0-9._/-]+$/;
 function generatedWorktreeName(sessionId, prefix = "dsh") {
-  const text2 = String(sessionId ?? "");
-  const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(text2)?.[0];
+  const text3 = String(sessionId ?? "");
+  const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(text3)?.[0];
   const head = uuid === void 0 ? randomHex(8) : uuid.slice(0, 8).toLowerCase();
   const tail = randomHex(4);
   const cleaned = String(prefix ?? "").trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
   return cleaned.length > 0 ? `${cleaned}-${head}-${tail}` : `${head}-${tail}`;
 }
 function randomHex(length) {
-  let text2 = "";
-  while (text2.length < length) text2 += Math.floor(Math.random() * 16).toString(16);
-  return text2.slice(0, length);
+  let text3 = "";
+  while (text3.length < length) text3 += Math.floor(Math.random() * 16).toString(16);
+  return text3.slice(0, length);
 }
 function poolDirectory(repoRoot, config) {
   const configured = String(config?.directory ?? ".agents/worktrees").trim() || ".agents/worktrees";
@@ -2977,8 +2983,8 @@ async function resolveDefaultBase(runner, { root, remote = "", signal }) {
   const preferred = remote.length > 0 ? [remote] : names;
   for (const name2 of preferred) {
     const symbolic = await runner.run("git", ["symbolic-ref", "--quiet", `refs/remotes/${name2}/HEAD`], { cwd: root, signal });
-    const text2 = symbolic.code === 0 ? symbolic.stdout.trim().replace(`refs/remotes/${name2}/`, "") : "";
-    if (text2.length > 0) return text2;
+    const text3 = symbolic.code === 0 ? symbolic.stdout.trim().replace(`refs/remotes/${name2}/`, "") : "";
+    if (text3.length > 0) return text3;
   }
   for (const name2 of preferred) {
     for (const candidate of ["main", "master"]) {
@@ -3180,8 +3186,8 @@ async function readCheckoutKind(runner, { path, signal }) {
     linked: gitValue !== null && commonValue !== null && resolve3(gitValue) !== resolve3(commonValue)
   };
 }
-function firstLine2(text2) {
-  return String(text2 ?? "").split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
+function firstLine2(text3) {
+  return String(text3 ?? "").split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
 }
 
 // src/lib/forge-core.ts
@@ -3410,8 +3416,8 @@ function gitlabDiffStats(node) {
   const entry = node !== null && typeof node === "object" ? node : {};
   let additions = 0;
   let deletions = 0;
-  const text2 = typeof entry.diff === "string" ? entry.diff : "";
-  for (const line of text2.split("\n")) {
+  const text3 = typeof entry.diff === "string" ? entry.diff : "";
+  for (const line of text3.split("\n")) {
     if (line.startsWith("+") && !line.startsWith("+++")) additions += 1;
     else if (line.startsWith("-") && !line.startsWith("---")) deletions += 1;
   }
@@ -3651,14 +3657,14 @@ function createForge({ runner, config, logger, resolveToken: resolveToken2, reso
         if (signal?.aborted === true) throw error;
         return { installed: true, signedIn: false, login: null, reason: messageOf4(error) };
       }
-      const text2 = `${status.stdout}
+      const text3 = `${status.stdout}
 ${status.stderr}`;
-      const login = /account\s+(\S+)|as\s+([^\s(]+)|Logged in to .*?\bas\s+(\S+)/i.exec(text2);
+      const login = /account\s+(\S+)|as\s+([^\s(]+)|Logged in to .*?\bas\s+(\S+)/i.exec(text3);
       return {
         installed: true,
         signedIn: status.code === 0,
         login: login?.[1] ?? login?.[2] ?? login?.[3] ?? null,
-        reason: status.code === 0 ? null : text2.trim().split("\n").slice(-1)[0] ?? "Ch\u01B0a \u0111\u0103ng nh\u1EADp"
+        reason: status.code === 0 ? null : text3.trim().split("\n").slice(-1)[0] ?? "Ch\u01B0a \u0111\u0103ng nh\u1EADp"
       };
     })();
     probes.set(key, { at: Date.now(), value });
@@ -3783,46 +3789,46 @@ ${status.stderr}`;
   async function ghJson(program, args, options) {
     const result = await exec(program, args, { cwd: options.cwd, signal: options.signal });
     if (result.code !== 0) throw ghFailure(result.stderr, program);
-    const text2 = result.stdout.trim();
-    if (text2.length === 0) return [];
+    const text3 = result.stdout.trim();
+    if (text3.length === 0) return [];
     try {
-      const parsed = JSON.parse(text2);
+      const parsed = JSON.parse(text3);
       return parsed;
     } catch {
       throw new CommandError("forge/failed", `${program} tr\u1EA3 v\u1EC1 d\u1EEF li\u1EC7u kh\xF4ng \u0111\u1ECDc \u0111\u01B0\u1EE3c`);
     }
   }
   function ghFailure(stderr, program) {
-    const text2 = String(stderr ?? "").trim();
-    if (/gh auth login|not logged in|authentication|authenticate|HTTP 401/i.test(text2)) {
-      return new CommandError("forge/not-signed-in", `Ch\u01B0a \u0111\u0103ng nh\u1EADp ${program}. Ch\u1EA1y: ${program} auth login`, { detail: text2 });
+    const text3 = String(stderr ?? "").trim();
+    if (/gh auth login|not logged in|authentication|authenticate|HTTP 401/i.test(text3)) {
+      return new CommandError("forge/not-signed-in", `Ch\u01B0a \u0111\u0103ng nh\u1EADp ${program}. Ch\u1EA1y: ${program} auth login`, { detail: text3 });
     }
-    if (/Could not resolve to a Repository|not found|HTTP 404/i.test(text2)) {
-      return new CommandError("forge/unknown-repository", "Kh\xF4ng th\u1EA5y kho m\xE3 tr\xEAn m\xE1y ch\u1EE7", { detail: text2 });
+    if (/Could not resolve to a Repository|not found|HTTP 404/i.test(text3)) {
+      return new CommandError("forge/unknown-repository", "Kh\xF4ng th\u1EA5y kho m\xE3 tr\xEAn m\xE1y ch\u1EE7", { detail: text3 });
     }
-    if (/no git remotes|not a git repository/i.test(text2)) {
-      return new CommandError("forge/no-remote", "Kho m\xE3 ch\u01B0a c\xF3 remote", { detail: text2 });
+    if (/no git remotes|not a git repository/i.test(text3)) {
+      return new CommandError("forge/no-remote", "Kho m\xE3 ch\u01B0a c\xF3 remote", { detail: text3 });
     }
-    if (/rate limit|API rate limit exceeded/i.test(text2)) {
-      return new CommandError("forge/rate-limited", "M\xE1y ch\u1EE7 t\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi, th\u1EED l\u1EA1i sau \xEDt ph\xFAt", { detail: text2 });
+    if (/rate limit|API rate limit exceeded/i.test(text3)) {
+      return new CommandError("forge/rate-limited", "M\xE1y ch\u1EE7 t\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi, th\u1EED l\u1EA1i sau \xEDt ph\xFAt", { detail: text3 });
     }
-    return new CommandError("forge/failed", text2.length > 0 ? text2.split("\n")[0] : `${program} th\u1EA5t b\u1EA1i`, { detail: text2 });
+    return new CommandError("forge/failed", text3.length > 0 ? text3.split("\n")[0] : `${program} th\u1EA5t b\u1EA1i`, { detail: text3 });
   }
   function glabFailure(stderr, program) {
-    const text2 = String(stderr ?? "").trim();
-    if (/not logged in|authentication|authenticate|HTTP 401|invalid token/i.test(text2)) {
-      return new CommandError("forge/not-signed-in", `Ch\u01B0a \u0111\u0103ng nh\u1EADp ${program}. Ch\u1EA1y: ${program} auth login`, { detail: text2 });
+    const text3 = String(stderr ?? "").trim();
+    if (/not logged in|authentication|authenticate|HTTP 401|invalid token/i.test(text3)) {
+      return new CommandError("forge/not-signed-in", `Ch\u01B0a \u0111\u0103ng nh\u1EADp ${program}. Ch\u1EA1y: ${program} auth login`, { detail: text3 });
     }
-    if (/404|not found|Project Not Found/i.test(text2)) {
-      return new CommandError("forge/unknown-repository", "Kh\xF4ng th\u1EA5y kho m\xE3 tr\xEAn GitLab", { detail: text2 });
+    if (/404|not found|Project Not Found/i.test(text3)) {
+      return new CommandError("forge/unknown-repository", "Kh\xF4ng th\u1EA5y kho m\xE3 tr\xEAn GitLab", { detail: text3 });
     }
-    if (/no git remotes|not a git repository/i.test(text2)) {
-      return new CommandError("forge/no-remote", "Kho m\xE3 ch\u01B0a c\xF3 remote", { detail: text2 });
+    if (/no git remotes|not a git repository/i.test(text3)) {
+      return new CommandError("forge/no-remote", "Kho m\xE3 ch\u01B0a c\xF3 remote", { detail: text3 });
     }
-    if (/rate limit|429/i.test(text2)) {
-      return new CommandError("forge/rate-limited", "GitLab t\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi, th\u1EED l\u1EA1i sau \xEDt ph\xFAt", { detail: text2 });
+    if (/rate limit|429/i.test(text3)) {
+      return new CommandError("forge/rate-limited", "GitLab t\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi, th\u1EED l\u1EA1i sau \xEDt ph\xFAt", { detail: text3 });
     }
-    return new CommandError("forge/failed", text2.length > 0 ? text2.split("\n")[0] : `${program} th\u1EA5t b\u1EA1i`, { detail: text2 });
+    return new CommandError("forge/failed", text3.length > 0 ? text3.split("\n")[0] : `${program} th\u1EA5t b\u1EA1i`, { detail: text3 });
   }
   function gitlabProject(remote) {
     const slug = String(remote.slug ?? "").trim();
@@ -3898,8 +3904,8 @@ ${status.stderr}`;
       return void 0;
     }
   }
-  function parseJson(text2, program) {
-    const trimmed = text2.trim();
+  function parseJson(text3, program) {
+    const trimmed = text3.trim();
     if (trimmed.length === 0) return [];
     try {
       const parsed = JSON.parse(trimmed);
@@ -4212,10 +4218,10 @@ ${status.stderr}`;
     }
     if (!response.ok) throw new CommandError("forge/failed", `GitHub tr\u1EA3 v\u1EC1 HTTP ${response.status}`);
     if (response.status === 204) return {};
-    const text2 = await response.text().catch(() => "");
-    if (text2.trim().length === 0) return {};
+    const text3 = await response.text().catch(() => "");
+    if (text3.trim().length === 0) return {};
     try {
-      const payload = JSON.parse(text2);
+      const payload = JSON.parse(text3);
       return payload !== null && typeof payload === "object" ? payload : {};
     } catch {
       return {};
@@ -4414,9 +4420,9 @@ ${status.stderr}`;
     }
   }
   function ghMergeFailure(stderr, program) {
-    const text2 = String(stderr ?? "").trim();
-    if (/not mergeable|merge conflict|conflict|required status check|review required|protected branch|blocked/i.test(text2)) {
-      return new CommandError("merge/blocked", firstLine3(text2) || "M\xE3 ngu\u1ED3n kh\xF4ng cho merge pull request n\xE0y", { detail: text2 });
+    const text3 = String(stderr ?? "").trim();
+    if (/not mergeable|merge conflict|conflict|required status check|review required|protected branch|blocked/i.test(text3)) {
+      return new CommandError("merge/blocked", firstLine3(text3) || "M\xE3 ngu\u1ED3n kh\xF4ng cho merge pull request n\xE0y", { detail: text3 });
     }
     return ghFailure(stderr, program);
   }
@@ -4464,8 +4470,8 @@ ${status.stderr}`;
   return { describe, listPulls, pullDetail, pullForBranch, listIssues, issueDetail, defaultBase, createPull, mergePull, pullState: pullState2 };
 }
 var STATE_FIELDS = ["number", "url", "state", "isDraft", "mergedAt", "headRefName", "baseRefName", "mergeable"].join(",");
-function firstUrl(text2) {
-  const match = /https?:\/\/[^\s'"]+/.exec(String(text2 ?? ""));
+function firstUrl(text3) {
+  const match = /https?:\/\/[^\s'"]+/.exec(String(text3 ?? ""));
   return match?.[0] ?? null;
 }
 function firstString(...values) {
@@ -4474,8 +4480,8 @@ function firstString(...values) {
   }
   return null;
 }
-function firstLine3(text2) {
-  return String(text2 ?? "").split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
+function firstLine3(text3) {
+  return String(text3 ?? "").split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
 }
 function numberFromUrl(url) {
   const match = /\/(?:pull|pulls|merge_requests)\/(\d+)/.exec(String(url ?? ""));
@@ -4593,8 +4599,8 @@ function buildChangeRequestInput(facts) {
     "Answer with the JSON object only."
   ].join("\n");
 }
-function parseChangeRequestDraft(text2, options = {}) {
-  const raw = String(text2 ?? "").trim();
+function parseChangeRequestDraft(text3, options = {}) {
+  const raw = String(text3 ?? "").trim();
   const fallbackTitle = normalizeTitle(options.fallbackTitle ?? "");
   if (raw.length === 0) {
     return { title: fallbackTitle, body: "", parsed: "fallback" };
@@ -4603,9 +4609,9 @@ function parseChangeRequestDraft(text2, options = {}) {
   if (jsonText !== null) {
     try {
       const value = JSON.parse(jsonText);
-      const record3 = value !== null && typeof value === "object" ? value : {};
-      const title2 = normalizeTitle(String(record3.title ?? ""));
-      const body = normalizeBody(String(record3.body ?? record3.description ?? ""));
+      const record4 = value !== null && typeof value === "object" ? value : {};
+      const title2 = normalizeTitle(String(record4.title ?? ""));
+      const body = normalizeBody(String(record4.body ?? record4.description ?? ""));
       if (title2.length > 0) return { title: title2, body, parsed: "json" };
     } catch {
     }
@@ -4619,8 +4625,8 @@ function parseChangeRequestDraft(text2, options = {}) {
   const rest = lines.slice(lines.indexOf(titleLine) + 1).join("\n").trim();
   return { title, body: normalizeBody(stripFence(rest)), parsed: "text" };
 }
-function extractJsonObject(text2) {
-  const unwrapped = stripFence(text2);
+function extractJsonObject(text3) {
+  const unwrapped = stripFence(text3);
   const start = unwrapped.indexOf("{");
   if (start < 0) return null;
   let depth = 0;
@@ -4643,17 +4649,17 @@ function extractJsonObject(text2) {
   }
   return null;
 }
-function stripFence(text2) {
-  const trimmed = String(text2 ?? "").trim();
+function stripFence(text3) {
+  const trimmed = String(text3 ?? "").trim();
   const fenced = /^```[A-Za-z0-9_-]*\s*\n([\s\S]*?)\n?```$/.exec(trimmed);
   return fenced === null ? trimmed : fenced[1].trim();
 }
-function normalizeTitle(text2) {
-  const single = String(text2 ?? "").replace(/\s+/g, " ").replace(/^#+\s*/, "").replace(/^["'`]+|["'`]+$/g, "").replace(/^\*{1,3}(.*?)\*{1,3}$/, "$1").trim();
+function normalizeTitle(text3) {
+  const single = String(text3 ?? "").replace(/\s+/g, " ").replace(/^#+\s*/, "").replace(/^["'`]+|["'`]+$/g, "").replace(/^\*{1,3}(.*?)\*{1,3}$/, "$1").trim();
   return single.length <= MAX_TITLE_LENGTH ? single : `${single.slice(0, MAX_TITLE_LENGTH - 1).trimEnd()}\u2026`;
 }
-function normalizeBody(text2) {
-  const body = String(text2 ?? "").replace(/\r\n/g, "\n").trim();
+function normalizeBody(text3) {
+  const body = String(text3 ?? "").replace(/\r\n/g, "\n").trim();
   if (body.length <= MAX_BODY_LENGTH) return body;
   return `${body.slice(0, MAX_BODY_LENGTH - 1).trimEnd()}\u2026`;
 }
@@ -4668,8 +4674,8 @@ function draftIsUsable(title, body) {
   if (!(/^#{1,3}\s+\S/m.test(cleanBody) || /^\s*[-*+]\s+\S/m.test(cleanBody))) return false;
   return cleanBody !== cleanTitle;
 }
-function stripMarkdown(text2) {
-  return String(text2 ?? "").replace(/^[-*+]\s+/, "").replace(/^\*\*(.*)\*\*$/, "$1").trim();
+function stripMarkdown(text3) {
+  return String(text3 ?? "").replace(/^[-*+]\s+/, "").replace(/^\*\*(.*)\*\*$/, "$1").trim();
 }
 function offlineDraft(facts, locale = "en") {
   const vietnamese = languageName(locale) === "Vietnamese";
@@ -4833,8 +4839,8 @@ function buildCommitInput(facts) {
     "Answer with the JSON object only."
   ].join("\n");
 }
-function parseCommitDraft(text2, options = {}) {
-  const raw = String(text2 ?? "").trim();
+function parseCommitDraft(text3, options = {}) {
+  const raw = String(text3 ?? "").trim();
   const fallbackSubject = cleanSubjectLine(options.fallbackSubject ?? "");
   if (raw.length === 0) {
     return { subject: fallbackSubject, body: "", parsed: "fallback" };
@@ -4843,11 +4849,11 @@ function parseCommitDraft(text2, options = {}) {
   if (jsonText !== null) {
     try {
       const value = JSON.parse(jsonText);
-      const record3 = value !== null && typeof value === "object" ? value : {};
-      const subject2 = cleanSubjectLine(String(record3.subject ?? record3.title ?? ""));
-      const body = normalizeCommitBody(String(record3.body ?? record3.description ?? ""));
+      const record4 = value !== null && typeof value === "object" ? value : {};
+      const subject2 = cleanSubjectLine(String(record4.subject ?? record4.title ?? ""));
+      const body = normalizeCommitBody(String(record4.body ?? record4.description ?? ""));
       if (subject2.length > 0) return { subject: subject2, body, parsed: "json" };
-      if ("subject" in record3 || "title" in record3 || "body" in record3 || "description" in record3) {
+      if ("subject" in record4 || "title" in record4 || "body" in record4 || "description" in record4) {
         return { subject: fallbackSubject, body, parsed: "fallback" };
       }
     } catch {
@@ -4862,8 +4868,8 @@ function parseCommitDraft(text2, options = {}) {
   const rest = lines.slice(lines.indexOf(subjectLine) + 1).join("\n").trim();
   return { subject, body: normalizeCommitBody(stripFence(rest)), parsed: "text" };
 }
-function sanitizeCommitMessage(text2, maxSubjectLength = MAX_SUBJECT_LENGTH) {
-  const lines = String(text2 ?? "").replace(/\r\n/g, "\n").trim().split("\n");
+function sanitizeCommitMessage(text3, maxSubjectLength = MAX_SUBJECT_LENGTH) {
+  const lines = String(text3 ?? "").replace(/\r\n/g, "\n").trim().split("\n");
   const subject = cleanSubjectLine(lines[0] ?? "", maxSubjectLength);
   const body = normalizeCommitBody(lines.slice(1).join("\n"));
   return { subject, body };
@@ -4960,13 +4966,13 @@ ${draft.body}` : draft.subject,
     return { ...fallbackResult, error: messageOf6(error) };
   }
 }
-function cleanSubjectLine(text2, maxSubjectLength = MAX_SUBJECT_LENGTH) {
-  const single = String(text2 ?? "").replace(/^[-*+]\s+/, "").replace(/^\d+[.)]\s+/, "").replace(/^#+\s*/, "").replace(/\s+/g, " ").replace(/^["'`]+|["'`]+$/g, "").replace(/^\*{1,3}(.*?)\*{1,3}$/, "$1").trim().replace(/\.+$/, "").trim();
+function cleanSubjectLine(text3, maxSubjectLength = MAX_SUBJECT_LENGTH) {
+  const single = String(text3 ?? "").replace(/^[-*+]\s+/, "").replace(/^\d+[.)]\s+/, "").replace(/^#+\s*/, "").replace(/\s+/g, " ").replace(/^["'`]+|["'`]+$/g, "").replace(/^\*{1,3}(.*?)\*{1,3}$/, "$1").trim().replace(/\.+$/, "").trim();
   const limit = Math.max(1, Math.trunc(maxSubjectLength));
   return single.length <= limit ? single : `${single.slice(0, limit - 1).trimEnd()}\u2026`;
 }
-function normalizeCommitBody(text2) {
-  return String(text2 ?? "").replace(/\r\n/g, "\n").trim();
+function normalizeCommitBody(text3) {
+  return String(text3 ?? "").replace(/\r\n/g, "\n").trim();
 }
 function composeMessage({ subject, body }) {
   return body.length > 0 ? `${subject}
@@ -5092,13 +5098,13 @@ async function reconcileCheckouts(options) {
   const byRoot = /* @__PURE__ */ new Map();
   for (const [sessionId, raw] of Object.entries(store.state.worktrees ?? {})) {
     if (raw === null || typeof raw !== "object") continue;
-    const record3 = raw;
-    const path = typeof record3.path === "string" ? record3.path : "";
-    const repositoryRoot = typeof record3.repositoryRoot === "string" ? record3.repositoryRoot : "";
+    const record4 = raw;
+    const path = typeof record4.path === "string" ? record4.path : "";
+    const repositoryRoot = typeof record4.repositoryRoot === "string" ? record4.repositoryRoot : "";
     if (path.length === 0 || repositoryRoot.length === 0) continue;
     const branch = await currentBranch(path).catch(() => null);
     if (branch === null || branch.length === 0) continue;
-    if (branch !== String(record3.branch ?? "")) {
+    if (branch !== String(record4.branch ?? "")) {
       await store.update((current) => {
         const entry = current.worktrees?.[sessionId];
         if (entry !== void 0) entry.branch = branch;
@@ -5136,21 +5142,21 @@ function createMergeWatcher({ config, logger, store, forge, runtime, now = Date.
   let running = false;
   let disposed = false;
   const archivingSets = /* @__PURE__ */ new Set();
-  async function track(sessionId, record3) {
+  async function track(sessionId, record4) {
     if (typeof sessionId !== "string" || sessionId.length === 0) return;
-    if (record3 === null || typeof record3 !== "object") return;
-    const number = Number(record3.number);
+    if (record4 === null || typeof record4 !== "object") return;
+    const number = Number(record4.number);
     if (!Number.isFinite(number) || number <= 0) return;
-    const repoId = typeof record3.repoId === "string" ? record3.repoId.trim() : "";
+    const repoId = typeof record4.repoId === "string" ? record4.repoId.trim() : "";
     await store.load();
     const stored = store.state.worktrees?.[sessionId];
     const checkout = repoId.length > 0 ? stored?.repos?.[repoId] : stored;
-    if (checkout !== void 0 && !checkoutOwnsBinding(record3, checkout)) {
+    if (checkout !== void 0 && !checkoutOwnsBinding(record4, checkout)) {
       logger.warn(
         "git: ignoring change request %d for %s: branch %s is not its checkout branch %s",
         number,
         sessionId,
-        String(record3.branch ?? ""),
+        String(record4.branch ?? ""),
         String(checkout.branch ?? "")
       );
       return;
@@ -5161,7 +5167,7 @@ function createMergeWatcher({ config, logger, store, forge, runtime, now = Date.
     await store.update((state) => {
       const previous = readBinding(state.pulls?.[sessionId], slot);
       writeSlot(state, sessionId, slot, {
-        ...record3,
+        ...record4,
         number,
         sessionId,
         repoId: slot,
@@ -5223,11 +5229,11 @@ function createMergeWatcher({ config, logger, store, forge, runtime, now = Date.
       return { archived: false, error: messageOf7(error) };
     }
   }
-  async function retrySettledArchive(sessionId, record3) {
-    if (record3.state !== "merged") return;
-    if (typeof record3.archiveError !== "string") return;
+  async function retrySettledArchive(sessionId, record4) {
+    if (record4.state !== "merged") return;
+    if (typeof record4.archiveError !== "string") return;
     if (!mergedCleanup(merged, {}).archiveSession) return;
-    const attempts = Number(record3.attempts) || 0;
+    const attempts = Number(record4.attempts) || 0;
     if (attempts >= SETTLE_RETRY_LIMIT) return;
     const result = await archiveNow(sessionId);
     await store.update((value) => {
@@ -5242,11 +5248,11 @@ function createMergeWatcher({ config, logger, store, forge, runtime, now = Date.
     });
     if (result.archived) logger.info("git: archived %s after its change request merged", sessionId);
   }
-  async function settleRepoBinding(sessionId, record3, repoId) {
+  async function settleRepoBinding(sessionId, record4, repoId) {
     const state = await forge.pullState({
-      root: record3.root,
-      remote: record3.remote,
-      number: Number(record3.number)
+      root: record4.root,
+      remote: record4.remote,
+      number: Number(record4.number)
     });
     if (state === null) return;
     const next = String(state.state ?? "");
@@ -5263,8 +5269,8 @@ function createMergeWatcher({ config, logger, store, forge, runtime, now = Date.
     const worktrees = store.state.worktrees ?? {};
     const stored = worktrees[sessionId];
     const checkout = stored?.repos?.[repoId];
-    if (checkout !== void 0 && !checkoutOwnsBinding(record3, checkout)) {
-      logger.warn("git: %s merged but is not the checkout of %s in %s; leaving it alone", String(state.url ?? record3.number), repoId, sessionId);
+    if (checkout !== void 0 && !checkoutOwnsBinding(record4, checkout)) {
+      logger.warn("git: %s merged but is not the checkout of %s in %s; leaving it alone", String(state.url ?? record4.number), repoId, sessionId);
       await store.update((value) => {
         writeSlot(value, sessionId, repoId, {
           state: "merged",
@@ -5280,8 +5286,8 @@ function createMergeWatcher({ config, logger, store, forge, runtime, now = Date.
         state: "merged",
         done: true,
         cleanedAt: now(),
-        mergedUrl: state.url ?? record3.url ?? "",
-        attempts: (Number(record3.attempts) || 0) + 1,
+        mergedUrl: state.url ?? record4.url ?? "",
+        attempts: (Number(record4.attempts) || 0) + 1,
         deferred: void 0,
         skipped: void 0
       });
@@ -5338,26 +5344,26 @@ function createMergeWatcher({ config, logger, store, forge, runtime, now = Date.
       archivingSets.delete(sessionId);
     }
   }
-  async function settle(sessionId, record3, repoId, set) {
+  async function settle(sessionId, record4, repoId, set) {
     if (set !== void 0 && repoId !== void 0) {
-      await settleRepoBinding(sessionId, record3, repoId);
+      await settleRepoBinding(sessionId, record4, repoId);
       return;
     }
     const state = await forge.pullState({
-      root: record3.root,
-      remote: record3.remote,
-      number: Number(record3.number)
+      root: record4.root,
+      remote: record4.remote,
+      number: Number(record4.number)
     });
     if (state === null) return;
     const next = String(state.state ?? "");
     if (next === "merged") {
       const worktrees = store.state.worktrees ?? {};
       const checkout = worktrees[sessionId];
-      if (checkout !== void 0 && !checkoutOwnsBinding(record3, checkout)) {
+      if (checkout !== void 0 && !checkoutOwnsBinding(record4, checkout)) {
         logger.warn(
           "git: %s merged but belongs to branch %s, not the checkout of %s (%s); leaving it alone",
-          String(state.url ?? record3.url ?? record3.number ?? ""),
-          String(record3.branch ?? ""),
+          String(state.url ?? record4.url ?? record4.number ?? ""),
+          String(record4.branch ?? ""),
           sessionId,
           String(checkout.branch ?? "")
         );
@@ -5376,8 +5382,8 @@ function createMergeWatcher({ config, logger, store, forge, runtime, now = Date.
       const action = mergedCleanup(merged, { hasWorktree: checkout !== void 0 });
       const outcome = {
         cleanedAt: now(),
-        mergedUrl: state.url ?? record3.url ?? "",
-        attempts: (Number(record3.attempts) || 0) + 1,
+        mergedUrl: state.url ?? record4.url ?? "",
+        attempts: (Number(record4.attempts) || 0) + 1,
         deferred: void 0,
         skipped: void 0,
         archiveError: void 0,
@@ -5488,7 +5494,7 @@ async function ensureContext(options) {
   const existing = await readContext2(directory).catch(() => void 0);
   if (existing !== void 0) return existing;
   await mkdir3(join5(directory, ".dsh"), { recursive: true });
-  const record3 = {
+  const record4 = {
     kind: "context",
     sessionId: options.sessionId,
     workspaceRoot,
@@ -5497,19 +5503,19 @@ async function ensureContext(options) {
     createdAt: options.now ?? Date.now(),
     repos: {}
   };
-  await writeContext(record3);
-  return record3;
+  await writeContext(record4);
+  return record4;
 }
 async function readContext2(contextDirectory) {
-  let text2;
+  let text3;
   try {
-    text2 = await readFile3(contextManifestPath(contextDirectory), "utf8");
+    text3 = await readFile3(contextManifestPath(contextDirectory), "utf8");
   } catch {
     return void 0;
   }
   let parsed;
   try {
-    parsed = JSON.parse(text2);
+    parsed = JSON.parse(text3);
   } catch {
     return void 0;
   }
@@ -5544,10 +5550,10 @@ async function readContext2(contextDirectory) {
     repos
   };
 }
-async function writeContext(record3) {
-  const path = contextManifestPath(record3.path);
+async function writeContext(record4) {
+  const path = contextManifestPath(record4.path);
   await mkdir3(dirname3(path), { recursive: true });
-  await writeFile3(path, `${JSON.stringify(record3, null, 2)}
+  await writeFile3(path, `${JSON.stringify(record4, null, 2)}
 `, "utf8");
 }
 var INSTRUCTION_FILE_NAMES = ["AGENTS.md", "CLAUDE.md"];
@@ -5773,9 +5779,9 @@ function cleanupDecision(settings, facts) {
   }
   return { remove: false, reason: "kept" };
 }
-async function inspectWorktree(runner, record3, at = Date.now()) {
-  const path = String(record3?.path ?? "");
-  const created = Number(record3?.createdAt) || at;
+async function inspectWorktree(runner, record4, at = Date.now()) {
+  const path = String(record4?.path ?? "");
+  const created = Number(record4?.createdAt) || at;
   const info = await stat4(path).catch(() => void 0);
   if (info === void 0) {
     return { missing: true, ageMs: at - created, localFiles: 0, trackedChanges: 0, commitsAhead: 0 };
@@ -5783,7 +5789,7 @@ async function inspectWorktree(runner, record3, at = Date.now()) {
   const status = await runner.run("git", ["status", "--porcelain=v1", "-z"], { cwd: path });
   const entries = status.code === 0 ? String(status.stdout ?? "").split("\0").filter((entry) => entry.length > 0) : [];
   const trackedChanges = entries.filter((entry) => !entry.startsWith("??")).length;
-  const start = String(record3?.start ?? "").length > 0 ? String(record3.start) : String(record3?.base ?? "").length > 0 ? `refs/heads/${String(record3.base)}` : "HEAD";
+  const start = String(record4?.start ?? "").length > 0 ? String(record4.start) : String(record4?.base ?? "").length > 0 ? `refs/heads/${String(record4.base)}` : "HEAD";
   const count = await runner.run("git", ["rev-list", "--count", `${start}...HEAD`], { cwd: path });
   const commitsAhead = count.code === 0 ? Number.parseInt(String(count.stdout ?? "").trim(), 10) || 0 : 0;
   return {
@@ -5812,18 +5818,18 @@ function createWorktreeCleanup({ runner, config, logger, store, runtime, now = D
       const records = worktreeRecords(store.state);
       for (const [sessionId, value] of Object.entries(records)) {
         if (value === null || typeof value !== "object") continue;
-        const record3 = value;
-        if (record3.kind === "context") {
+        const record4 = value;
+        if (record4.kind === "context") {
           let changed = false;
-          const active = runtime.isSessionActive(sessionId, record3);
-          for (const [repoId, raw] of Object.entries(record3.repos ?? {})) {
+          const active = runtime.isSessionActive(sessionId, record4);
+          for (const [repoId, raw] of Object.entries(record4.repos ?? {})) {
             const checkout = raw;
             try {
               const facts = await inspectWorktree(runner, {
                 path: checkout.path,
                 branch: checkout.branch,
                 repositoryRoot: checkout.repositoryRoot,
-                createdAt: checkout.materializedAt ?? record3.createdAt,
+                createdAt: checkout.materializedAt ?? record4.createdAt,
                 start: checkout.start,
                 base: checkout.base
               }, now());
@@ -5839,7 +5845,7 @@ function createWorktreeCleanup({ runner, config, logger, store, runtime, now = D
                 deleteBranch: settings.deleteBranch === true,
                 timeoutMs
               });
-              delete record3.repos[repoId];
+              delete record4.repos[repoId];
               changed = true;
               removed.push({ sessionId, branch: checkout.branch, reason: decision.reason });
               logger.info("git: cleanup removed %s of %s (%s)", String(checkout.branch ?? ""), repoId, decision.reason);
@@ -5855,27 +5861,27 @@ function createWorktreeCleanup({ runner, config, logger, store, runtime, now = D
               state.worktrees = worktrees;
               if (worktrees !== null && typeof worktrees === "object") {
                 ;
-                worktrees[sessionId] = record3;
+                worktrees[sessionId] = record4;
               }
             });
-            await syncContextManifest(record3);
+            await syncContextManifest(record4);
           }
           continue;
         }
         try {
-          const facts = await inspectWorktree(runner, record3, now());
+          const facts = await inspectWorktree(runner, record4, now());
           const decision = cleanupDecision(settings, {
             ...facts,
-            active: runtime.isSessionActive(sessionId, record3)
+            active: runtime.isSessionActive(sessionId, record4)
           });
           if (!decision.remove) {
-            kept.push({ sessionId, branch: record3.branch, reason: decision.reason });
+            kept.push({ sessionId, branch: record4.branch, reason: decision.reason });
             continue;
           }
           await removeWorktree(runner, {
-            repoRoot: String(record3.repositoryRoot ?? ""),
-            path: String(record3.path ?? ""),
-            branch: record3.branch,
+            repoRoot: String(record4.repositoryRoot ?? ""),
+            path: String(record4.path ?? ""),
+            branch: record4.branch,
             deleteBranch: settings.deleteBranch === true,
             timeoutMs
           });
@@ -5886,12 +5892,12 @@ function createWorktreeCleanup({ runner, config, logger, store, runtime, now = D
               delete worktrees[sessionId];
             }
           });
-          removed.push({ sessionId, branch: record3.branch, reason: decision.reason });
-          logger.info("git: cleanup removed %s (%s)", String(record3.branch ?? ""), decision.reason);
+          removed.push({ sessionId, branch: record4.branch, reason: decision.reason });
+          logger.info("git: cleanup removed %s (%s)", String(record4.branch ?? ""), decision.reason);
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
-          kept.push({ sessionId, branch: record3?.branch, reason: "failed", error: reason });
-          logger.warn("git: cleanup kept %s: %s", String(record3?.branch ?? ""), reason);
+          kept.push({ sessionId, branch: record4?.branch, reason: "failed", error: reason });
+          logger.warn("git: cleanup kept %s: %s", String(record4?.branch ?? ""), reason);
         }
       }
       const result = { at: now(), removed, kept };
@@ -5924,18 +5930,18 @@ function createWorktreeCleanup({ runner, config, logger, store, runtime, now = D
     }
   };
 }
-async function syncContextManifest(record3) {
-  if (record3.kind !== "context" || typeof record3.path !== "string" || record3.path.length === 0) return;
-  const info = await stat4(record3.path).catch(() => void 0);
+async function syncContextManifest(record4) {
+  if (record4.kind !== "context" || typeof record4.path !== "string" || record4.path.length === 0) return;
+  const info = await stat4(record4.path).catch(() => void 0);
   if (info?.isDirectory() !== true) return;
   const context = {
     kind: "context",
-    sessionId: String(record3.sessionId ?? ""),
-    workspaceRoot: String(record3.workspaceRoot ?? record3.repositoryRoot ?? ""),
-    path: record3.path,
-    name: String(record3.name ?? ""),
-    createdAt: Number(record3.createdAt) || 0,
-    repos: record3.repos ?? {}
+    sessionId: String(record4.sessionId ?? ""),
+    workspaceRoot: String(record4.workspaceRoot ?? record4.repositoryRoot ?? ""),
+    path: record4.path,
+    name: String(record4.name ?? ""),
+    createdAt: Number(record4.createdAt) || 0,
+    repos: record4.repos ?? {}
   };
   await writeContext(context).catch(() => void 0);
 }
@@ -5963,10 +5969,10 @@ function branchNamingPrompt(instructions = "") {
     extra.length === 0 ? "" : `Additional naming instructions: ${extra}`
   ].filter((line) => line.length > 0).join("\n");
 }
-function sanitizeBranchSlug(text2, limits = {}) {
+function sanitizeBranchSlug(text3, limits = {}) {
   const maxWords = Math.max(1, Number(limits.maxWords) || MAX_SLUG_WORDS);
   const maxLength = Math.max(4, Number(limits.maxLength) || MAX_SLUG_LENGTH);
-  const folded = String(text2 ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "");
+  const folded = String(text3 ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "");
   if (folded.length === 0) return "";
   const words = folded.split("-").filter((word) => word.length > 0).slice(0, maxWords);
   let slug = words.join("-");
@@ -5982,8 +5988,8 @@ function semanticBranchName({ prefix, slug, fallbackPrefix = "dsh" }) {
   const head = BRANCH_PREFIXES.includes(chosen) ? chosen : sanitizeBranchSlug(fallbackPrefix, { maxWords: 1, maxLength: 16 });
   return head.length > 0 ? `${head}/${clean}` : clean;
 }
-function parseBranchDraft(text2, options = {}) {
-  const raw = String(text2 ?? "").trim();
+function parseBranchDraft(text3, options = {}) {
+  const raw = String(text3 ?? "").trim();
   if (raw.length === 0) return null;
   const fallbackPrefix = options.fallbackPrefix ?? "dsh";
   const jsonText = extractJsonObject(raw);
@@ -6020,8 +6026,8 @@ function parseBranchDraft(text2, options = {}) {
   }
   return null;
 }
-async function suggestBranchName({ llm, route, text: text2, sessionId = "", instructions = "", fallbackPrefix = "dsh", config, signal, logger }) {
-  const message3 = String(text2 ?? "").trim();
+async function suggestBranchName({ llm, route, text: text3, sessionId = "", instructions = "", fallbackPrefix = "dsh", config, signal, logger }) {
+  const message3 = String(text3 ?? "").trim();
   if (llm === void 0 || typeof llm.prepareCall !== "function") return null;
   if (route === null || typeof route?.provider !== "string" || typeof route?.model !== "string") return null;
   if (message3.length === 0) return null;
@@ -6114,14 +6120,14 @@ function isPathInside(parent, child) {
 }
 async function readWorkspaceManifest(workspaceRoot) {
   const path = join6(workspaceRoot, WORKSPACE_MANIFEST);
-  let text2;
+  let text3;
   try {
-    text2 = await readFile4(path, "utf8");
+    text3 = await readFile4(path, "utf8");
   } catch {
     return { manifest: {}, path };
   }
   try {
-    const parsed = JSON.parse(text2);
+    const parsed = JSON.parse(text3);
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
       return { manifest: {}, path, error: `${WORKSPACE_MANIFEST} must hold an object` };
     }
@@ -6137,7 +6143,7 @@ function normalizeManifest(raw) {
     const list = value.filter((item) => typeof item === "string" && item.trim().length > 0).map((item) => item.trim());
     return list.length > 0 ? list : void 0;
   };
-  const record3 = (value) => {
+  const record4 = (value) => {
     if (value === null || typeof value !== "object" || Array.isArray(value)) return void 0;
     const out = {};
     for (const [key, item] of Object.entries(value)) {
@@ -6151,13 +6157,13 @@ function normalizeManifest(raw) {
   if (core !== void 0) manifest.core = core;
   const exclude = strings(raw.exclude);
   if (exclude !== void 0) manifest.exclude = exclude;
-  const roles = record3(raw.roles);
+  const roles = record4(raw.roles);
   if (roles !== void 0) manifest.roles = roles;
-  const description = record3(raw.description);
+  const description = record4(raw.description);
   if (description !== void 0) manifest.description = description;
-  const base = record3(raw.base);
+  const base = record4(raw.base);
   if (base !== void 0) manifest.base = base;
-  const remote = record3(raw.remote);
+  const remote = record4(raw.remote);
   if (remote !== void 0) manifest.remote = remote;
   if (raw.checkout !== null && typeof raw.checkout === "object" && !Array.isArray(raw.checkout)) {
     const checkout = raw.checkout;
@@ -6462,9 +6468,9 @@ function mountRoutes(ctx, connection, config, deps) {
     store,
     forge,
     runtime: {
-      async removeSessionWorktree(record3, sessionId) {
-        if (record3?.kind === "context") {
-          const context = contextFromRecord(record3);
+      async removeSessionWorktree(record4, sessionId) {
+        if (record4?.kind === "context") {
+          const context = contextFromRecord(record4);
           let removed = 0;
           let branchDeleted = 0;
           for (const repoId of Object.keys(context.repos)) {
@@ -6488,9 +6494,9 @@ function mountRoutes(ctx, connection, config, deps) {
           });
           return { removed: removed > 0, branchDeleted: branchDeleted > 0 };
         }
-        const target = typeof record3?.path === "string" ? record3.path : "";
+        const target = typeof record4?.path === "string" ? record4.path : "";
         if (target.length === 0) return { removed: false, branchDeleted: false };
-        const repoRoot = typeof record3.repositoryRoot === "string" ? record3.repositoryRoot : "";
+        const repoRoot = typeof record4.repositoryRoot === "string" ? record4.repositoryRoot : "";
         const live = liveSessionDirectory(ctx, sessionId);
         if (live !== void 0 && isInside(target, live)) {
           const agent = agentFor(sessionId);
@@ -6502,7 +6508,7 @@ function mountRoutes(ctx, connection, config, deps) {
         const result = await removeWorktree(runner, {
           repoRoot,
           path: target,
-          branch: record3.branch,
+          branch: record4.branch,
           deleteBranch: config.merged.deleteBranch === true,
           timeoutMs: config.worktreeTimeoutMs
         });
@@ -6526,9 +6532,9 @@ function mountRoutes(ctx, connection, config, deps) {
        * checkout. When no live directory answers, the Session is idle and
        * cleanup may proceed (the checkout match is checked separately).
        */
-      isSessionActive(sessionId, record3) {
+      isSessionActive(sessionId, record4) {
         const live = liveSessionDirectory(ctx, sessionId);
-        const target = typeof record3?.path === "string" ? String(record3.path) : "";
+        const target = typeof record4?.path === "string" ? String(record4.path) : "";
         return live !== void 0 && target.length > 0 && isInside(target, live);
       }
     }
@@ -6583,7 +6589,7 @@ function mountRoutes(ctx, connection, config, deps) {
       logger,
       currentBranch: checkedOutBranch,
       mergedPulls: recentlyMergedPulls,
-      track: (sessionId, record3) => watcher.track(sessionId, record3)
+      track: (sessionId, record4) => watcher.track(sessionId, record4)
     });
     if (bound > 0) {
       logger.info("git: settling %d merged change request(s) found in recorded checkouts", bound);
@@ -6598,13 +6604,13 @@ function mountRoutes(ctx, connection, config, deps) {
     // and writes only the keys it owns.
     store,
     runtime: {
-      isSessionActive(sessionId, record3) {
+      isSessionActive(sessionId, record4) {
         const agent = agentFor(sessionId);
         if (agent === void 0) return false;
         const session = agent.session;
         const workingDirectory = ctx.get("workingDirectory");
         const directory = session !== void 0 && typeof workingDirectory?.get === "function" ? workingDirectory.get(session) : session?.header?.cwd;
-        const target = typeof record3?.path === "string" ? record3.path : "";
+        const target = typeof record4?.path === "string" ? record4.path : "";
         return directory !== void 0 && target.length > 0 && isInside(target, directory);
       }
     }
@@ -6613,18 +6619,18 @@ function mountRoutes(ctx, connection, config, deps) {
   async function nameWorktreeFromMessage(sessionId, message3) {
     if (config.worktree.naming !== "semantic") return;
     if (naming.has(sessionId)) return;
-    const text2 = textOfUserMessage(message3);
-    if (text2.length === 0) return;
+    const text3 = textOfUserMessage(message3);
+    if (text3.length === 0) return;
     const value = await state();
-    const record3 = value.worktrees?.[sessionId];
-    if (record3 === void 0 || typeof record3 !== "object") return;
-    if (record3.branch !== record3.name) return;
+    const record4 = value.worktrees?.[sessionId];
+    if (record4 === void 0 || typeof record4 !== "object") return;
+    if (record4.branch !== record4.name) return;
     naming.add(sessionId);
     try {
       const draft = await suggestBranchName({
         llm: ctx.get("llm"),
         route: configuredRoute(sessionId),
-        text: text2,
+        text: text3,
         sessionId,
         instructions: config.worktree.nameInstructions,
         fallbackPrefix: config.worktree.namePrefix,
@@ -6639,9 +6645,9 @@ function mountRoutes(ctx, connection, config, deps) {
         });
         return;
       }
-      const repoRoot = String(record3.repositoryRoot ?? "");
+      const repoRoot = String(record4.repositoryRoot ?? "");
       const branch = await uniqueBranchName(runner, { root: repoRoot, branch: draft.branch });
-      await renameWorktreeBranch(runner, { path: String(record3.path ?? ""), branch });
+      await renameWorktreeBranch(runner, { path: String(record4.path ?? ""), branch });
       await store.update((current) => {
         const entry = current.worktrees?.[sessionId];
         if (entry !== void 0) {
@@ -6956,8 +6962,8 @@ function mountRoutes(ctx, connection, config, deps) {
     return null;
   }
   const actions = /* @__PURE__ */ new Map();
-  function pushOutput(progress, _stream, text2) {
-    const line = String(text2 ?? "").trim();
+  function pushOutput(progress, _stream, text3) {
+    const line = String(text3 ?? "").trim();
     if (line.length === 0) return;
     progress.output.push(line.slice(0, 500));
     if (progress.output.length > ACTION_OUTPUT_LINES) progress.output.shift();
@@ -7095,7 +7101,7 @@ function mountRoutes(ctx, connection, config, deps) {
           paths: payload.paths,
           signal,
           timeoutMs: 6e5,
-          onLine: (stream, text2) => pushOutput(progress, stream, text2)
+          onLine: (stream, text3) => pushOutput(progress, stream, text3)
         });
         commit = outcome.status === "created" ? { status: "created", sha: outcome.sha, subject: outcome.subject } : { status: "skipped_no_changes" };
         if (outcome.branch !== null) branch = outcome.branch;
@@ -7109,7 +7115,7 @@ function mountRoutes(ctx, connection, config, deps) {
           branch,
           timeoutMs: config.worktreeTimeoutMs,
           signal,
-          onLine: (stream, text2) => pushOutput(progress, stream, text2)
+          onLine: (stream, text3) => pushOutput(progress, stream, text3)
         });
         push = {
           status: outcome.status,
@@ -7151,12 +7157,12 @@ function mountRoutes(ctx, connection, config, deps) {
       progress.label = "Done";
       progress.finishedAt = Date.now();
     } catch (error) {
-      const failure4 = failureOf2(error);
+      const failure5 = failureOf2(error);
       progress.status = "failed";
-      progress.error = failure4;
-      progress.label = failure4.message;
+      progress.error = failure5;
+      progress.label = failure5.message;
       progress.finishedAt = Date.now();
-      logger.warn("git: action %s failed: %s", action, failure4.message);
+      logger.warn("git: action %s failed: %s", action, failure5.message);
     }
   }
   async function createPullForBranch(options) {
@@ -7275,8 +7281,8 @@ function mountRoutes(ctx, connection, config, deps) {
       const workspaceRoot = await workspaceRootFor(sessionId, payload.cwd, signal);
       const set = await repoSetFor(workspaceRoot, signal, payload.refresh === true);
       if (sessionId.length > 0 && set.kind === "multi") sessionRepoSets.set(sessionId, set);
-      const record3 = sessionId.length > 0 ? (await state()).worktrees?.[sessionId] : void 0;
-      const context = record3?.kind === "context" ? contextFromRecord(record3) : void 0;
+      const record4 = sessionId.length > 0 ? (await state()).worktrees?.[sessionId] : void 0;
+      const context = record4?.kind === "context" ? contextFromRecord(record4) : void 0;
       const repos = await buildRepoStates(set, context, false, sessionId);
       const folder = context === void 0 ? void 0 : await stat6(context.path).catch(() => void 0);
       return {
@@ -7329,8 +7335,8 @@ function mountRoutes(ctx, connection, config, deps) {
       const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
       const workspaceRoot = await workspaceRootFor(sessionId, payload.cwd, signal);
       const set = await repoSetFor(workspaceRoot, signal);
-      const record3 = sessionId.length > 0 ? (await state()).worktrees?.[sessionId] : void 0;
-      const context = record3?.kind === "context" ? contextFromRecord(record3) : void 0;
+      const record4 = sessionId.length > 0 ? (await state()).worktrees?.[sessionId] : void 0;
+      const context = record4?.kind === "context" ? contextFromRecord(record4) : void 0;
       const states = await buildRepoStates(set, context, true, sessionId);
       const scope = "working";
       const repos = await Promise.all(set.repos.map(async (repo) => {
@@ -8070,8 +8076,8 @@ function mountRoutes(ctx, connection, config, deps) {
         const set = await repoSetFor(workspaceRoot, signal);
         if (set.kind === "none") return { ...base, reason: "not-a-repository" };
         if (set.kind === "multi") {
-          const record3 = sessionId.length > 0 ? (await state()).worktrees?.[sessionId] : void 0;
-          const context = record3?.kind === "context" ? contextFromRecord(record3) : void 0;
+          const record4 = sessionId.length > 0 ? (await state()).worktrees?.[sessionId] : void 0;
+          const context = record4?.kind === "context" ? contextFromRecord(record4) : void 0;
           const repos = await buildRepoStates(set, context, payload.lite === true);
           const effectiveMode = requests.get(sessionId)?.mode ?? checkoutModeFor(set);
           const enabled = config.worktree.enabled !== false && effectiveMode !== "off";
@@ -8087,7 +8093,7 @@ function mountRoutes(ctx, connection, config, deps) {
             context: context === void 0 ? null : { path: context.path, name: context.name, createdAt: context.createdAt },
             repos,
             project: { directory: workspaceRoot, linked: false },
-            current: record3 ?? null,
+            current: record4 ?? null,
             auto: enabled,
             bases: null
           };
@@ -8183,12 +8189,12 @@ function mountRoutes(ctx, connection, config, deps) {
       const headerRoot = sessionOf(sessionId)?.header?.cwd;
       const projectRoot = typeof headerRoot === "string" && headerRoot.length > 0 && pathKey(headerRoot) === pathKey(mainRoot) ? headerRoot : mainRoot;
       const records = /* @__PURE__ */ new Map();
-      for (const record3 of Object.values(value.worktrees ?? {})) {
-        if (typeof record3?.path === "string") records.set(pathKey(record3.path), record3);
+      for (const record4 of Object.values(value.worktrees ?? {})) {
+        if (typeof record4?.path === "string") records.set(pathKey(record4.path), record4);
       }
       const pool = poolDirectory(mainRoot, config.worktree);
       const worktrees = await Promise.all(entries.map(async (entry) => {
-        const record3 = records.get(pathKey(entry.path)) ?? [...records.values()].find((candidate) => candidate.branch === entry.branch);
+        const record4 = records.get(pathKey(entry.path)) ?? [...records.values()].find((candidate) => candidate.branch === entry.branch);
         const entryPath = pathKey(entry.path) === pathKey(mainRoot) ? projectRoot : resolve7(entry.path);
         const changedFiles = entry.bare || entry.prunable ? null : await countChangedFiles(entryPath, signal);
         return {
@@ -8201,8 +8207,8 @@ function mountRoutes(ctx, connection, config, deps) {
           prunable: entry.prunable,
           current: pathKey(entryPath) === pathKey(currentPath),
           isPool: pathKey(entryPath) !== pathKey(pool) && isInside(pool, entryPath),
-          sessionId: record3?.sessionId ?? null,
-          createdAt: record3?.createdAt ?? null,
+          sessionId: record4?.sessionId ?? null,
+          createdAt: record4?.createdAt ?? null,
           changedFiles
         };
       }));
@@ -8251,7 +8257,7 @@ function mountRoutes(ctx, connection, config, deps) {
         signal
       });
       const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
-      const record3 = {
+      const record4 = {
         ...created,
         base,
         source,
@@ -8263,7 +8269,7 @@ function mountRoutes(ctx, connection, config, deps) {
       if (sessionId.length > 0) {
         await store.update((current) => {
           current.worktrees ??= {};
-          current.worktrees[sessionId] = record3;
+          current.worktrees[sessionId] = record4;
         });
         if (payload.switch !== false) {
           try {
@@ -8285,7 +8291,7 @@ function mountRoutes(ctx, connection, config, deps) {
         }
       }
       logger.info("git: created worktree %s for %s", created.branch, sessionId.length > 0 ? sessionId : "no Session");
-      return { worktree: record3, switched };
+      return { worktree: record4, switched };
     },
     /** Move one Session into an existing checkout, or back to the project. */
     async worktreeSwitch(payload, signal) {
@@ -8305,7 +8311,7 @@ function mountRoutes(ctx, connection, config, deps) {
       await store.update((current) => {
         current.worktrees ??= {};
         const existing = Object.values(current.worktrees).find(
-          (record3) => typeof record3?.path === "string" && pathKey(record3.path) === pathKey(matchPath)
+          (record4) => typeof record4?.path === "string" && pathKey(record4.path) === pathKey(matchPath)
         );
         if (existing !== void 0 && pathKey(matchPath) !== pathKey(mainRoot)) {
           current.worktrees[sessionId] = { ...existing, sessionId };
@@ -8349,8 +8355,8 @@ function mountRoutes(ctx, connection, config, deps) {
       });
       await store.update((current) => {
         if (current.worktrees === void 0) return;
-        for (const [id, record3] of Object.entries(current.worktrees)) {
-          if (typeof record3?.path === "string" && pathKey(record3.path) === pathKey(match.path)) delete current.worktrees[id];
+        for (const [id, record4] of Object.entries(current.worktrees)) {
+          if (typeof record4?.path === "string" && pathKey(record4.path) === pathKey(match.path)) delete current.worktrees[id];
         }
       });
       return { removed: result.removed, branchDeleted: result.branchDeleted, directory: resolve7(match.path) };
@@ -8422,7 +8428,7 @@ ${result.stderr ?? ""}`;
         timeoutMs: config.worktreeTimeoutMs,
         signal
       });
-      const record3 = {
+      const record4 = {
         ...created,
         base,
         source,
@@ -8444,27 +8450,27 @@ ${result.stderr ?? ""}`;
       }
       await store.update((current) => {
         current.worktrees ??= {};
-        current.worktrees[sessionId] = record3;
+        current.worktrees[sessionId] = record4;
       });
       logger.info("git: %s now works in worktree %s", sessionId, created.branch);
-      return { worktree: record3 };
+      return { worktree: record4 };
     },
     /** Remove the checkout this plugin created for a Session and return it to the project. */
     async worktreeRemove(payload, signal) {
       const sessionId = requiredString(payload.sessionId, "sessionId");
       const value = await state();
-      const record3 = value.worktrees?.[sessionId];
-      if (record3 === void 0) {
+      const record4 = value.worktrees?.[sessionId];
+      if (record4 === void 0) {
         throw new CommandError("worktree/unknown", "This Session has no worktree created by the plugin");
       }
-      if (record3.kind === "context") {
+      if (record4.kind === "context") {
         throw new CommandError("worktree/context", "This chat has several repository checkouts; remove one with checkoutRemove");
       }
-      const repoRoot = String(record3.repositoryRoot ?? "");
+      const repoRoot = String(record4.repositoryRoot ?? "");
       const result = await removeWorktree(runner, {
         repoRoot,
-        path: String(record3.path ?? ""),
-        branch: record3.branch,
+        path: String(record4.path ?? ""),
+        branch: record4.branch,
         deleteBranch: payload.deleteBranch === true,
         timeoutMs: config.worktreeTimeoutMs,
         signal
@@ -8579,7 +8585,7 @@ ${result.stderr ?? ""}`;
       return { ran: true, last: last ?? before };
     }
   };
-  async function dispatch3(endpoint, payload, signal) {
+  async function dispatch4(endpoint, payload, signal) {
     const handler = handlers[endpoint];
     if (typeof handler !== "function") {
       return failure2("input/unknown-endpoint", `Unknown Git action "${String(endpoint)}"`);
@@ -8601,10 +8607,10 @@ ${result.stderr ?? ""}`;
     const id = typeof sessionId === "string" ? sessionId.trim() : "";
     if (id.length > 0) {
       const value = await state();
-      const record3 = value.worktrees?.[id];
-      const path = typeof record3?.path === "string" ? record3.path : "";
+      const record4 = value.worktrees?.[id];
+      const path = typeof record4?.path === "string" ? record4.path : "";
       if (path.length > 0) {
-        if (record3?.kind === "context") {
+        if (record4?.kind === "context") {
           const directory = await stat6(path).catch(() => void 0);
           if (directory?.isDirectory() === true) return path;
         } else {
@@ -8656,8 +8662,8 @@ ${result.stderr ?? ""}`;
         if (context !== void 0) return context.workspaceRoot;
         return live;
       }
-      const record3 = (await state()).worktrees?.[sessionId];
-      if (typeof record3?.workspaceRoot === "string" && record3.workspaceRoot.length > 0) return record3.workspaceRoot;
+      const record4 = (await state()).worktrees?.[sessionId];
+      if (typeof record4?.workspaceRoot === "string" && record4.workspaceRoot.length > 0) return record4.workspaceRoot;
     }
     if (typeof cwd === "string" && cwd.trim().length > 0) {
       return await directoryFromPayload(cwd);
@@ -8680,9 +8686,9 @@ ${result.stderr ?? ""}`;
   function checkoutModeFor(set) {
     return set.manifest.checkout?.mode ?? config.checkout.mode;
   }
-  function contextFromRecord(record3) {
+  function contextFromRecord(record4) {
     const repos = {};
-    for (const [id, checkout] of Object.entries(record3.repos ?? {})) {
+    for (const [id, checkout] of Object.entries(record4.repos ?? {})) {
       repos[id] = {
         id,
         path: checkout.path,
@@ -8698,11 +8704,11 @@ ${result.stderr ?? ""}`;
     }
     return {
       kind: "context",
-      sessionId: record3.sessionId,
-      workspaceRoot: record3.workspaceRoot ?? record3.repositoryRoot,
-      path: record3.path,
-      name: record3.name,
-      createdAt: record3.createdAt,
+      sessionId: record4.sessionId,
+      workspaceRoot: record4.workspaceRoot ?? record4.repositoryRoot,
+      path: record4.path,
+      name: record4.name,
+      createdAt: record4.createdAt,
       repos
     };
   }
@@ -8721,9 +8727,9 @@ ${result.stderr ?? ""}`;
   }
   async function contextFor(sessionId) {
     if (sessionId.length === 0) return void 0;
-    const record3 = (await state()).worktrees?.[sessionId];
-    if (record3?.kind === "context" && typeof record3.path === "string") {
-      return { record: record3, context: contextFromRecord(record3) };
+    const record4 = (await state()).worktrees?.[sessionId];
+    if (record4?.kind === "context" && typeof record4.path === "string") {
+      return { record: record4, context: contextFromRecord(record4) };
     }
     const live = liveSessionDirectory(ctx, sessionId);
     if (live !== void 0) {
@@ -8771,7 +8777,7 @@ ${result.stderr ?? ""}`;
       name: name2,
       directory: config.worktree.directory
     });
-    const record3 = recordFromContext(context);
+    const record4 = recordFromContext(context);
     await writeContextInstructions(context, set.repos).catch((error) => {
       logger.warn("git: cannot write the context instructions of %s: %s", sessionId, messageOf8(error));
     });
@@ -8783,11 +8789,11 @@ ${result.stderr ?? ""}`;
     }
     await store.update((current) => {
       current.worktrees ??= {};
-      current.worktrees[sessionId] = record3;
+      current.worktrees[sessionId] = record4;
     });
     checkouts.add(sessionId);
     sessionRepoSets.set(sessionId, set);
-    return { record: record3, context };
+    return { record: record4, context };
   }
   async function buildRepoStates(set, context, light = false, sessionId = "") {
     const isolated = set.kind === "multi" && config.worktree.enabled !== false && checkoutModeFor(set) !== "off";
@@ -8999,15 +9005,15 @@ ${result.stderr ?? ""}`;
     const cwd = session?.header?.cwd;
     if (typeof cwd !== "string" || cwd.length === 0) return void 0;
     return Object.values(store.state.worktrees ?? {}).find(
-      (record3) => record3?.kind === "context" && pathKey(record3.path) === pathKey(cwd)
+      (record4) => record4?.kind === "context" && pathKey(record4.path) === pathKey(cwd)
     );
   }
   function workspacePrompt(session) {
-    const record3 = contextRecordFor(session);
-    if (record3?.kind !== "context") return "";
-    const sessionId = record3.sessionId;
-    const set = sessionRepoSets.get(sessionId) ?? (record3.workspaceRoot !== void 0 ? repoSetCache.get(repoPathKey(record3.workspaceRoot))?.set : void 0);
-    const context = contextFromRecord(record3);
+    const record4 = contextRecordFor(session);
+    if (record4?.kind !== "context") return "";
+    const sessionId = record4.sessionId;
+    const set = sessionRepoSets.get(sessionId) ?? (record4.workspaceRoot !== void 0 ? repoSetCache.get(repoPathKey(record4.workspaceRoot))?.set : void 0);
+    const context = contextFromRecord(record4);
     const lines = [
       "This chat works in a multi-repository workspace.",
       `Workspace root: ${context.workspaceRoot}`,
@@ -9188,7 +9194,7 @@ The checkout starts from the fetched base; re-read files from the path above bef
         if (payload === void 0) {
           return jsonResponse({ ok: false, error: { code: "input/invalid", message: "The request body is not valid JSON" } });
         }
-        return jsonResponse(await dispatch3(endpoint, payload, request.signal));
+        return jsonResponse(await dispatch4(endpoint, payload, request.signal));
       }
     };
     try {
@@ -9299,12 +9305,12 @@ function throwWriteFailure2(operation, result) {
     exitCode: result.code
   });
 }
-function firstUrl2(text2) {
-  const match = /https?:\/\/[^\s]+/.exec(String(text2 ?? ""));
+function firstUrl2(text3) {
+  const match = /https?:\/\/[^\s]+/.exec(String(text3 ?? ""));
   return match === null ? null : match[0];
 }
-function firstLine4(text2) {
-  return String(text2 ?? "").split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
+function firstLine4(text3) {
+  return String(text3 ?? "").split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
 }
 function liveSessionDirectory(ctx, sessionId) {
   if (typeof sessionId !== "string" || sessionId.length === 0) return void 0;
@@ -10003,12 +10009,12 @@ function normalizeCatalog(raw) {
   }
   const failures = [];
   if (Array.isArray(raw?.failures)) {
-    for (const failure4 of raw.failures) {
-      if (!isRecord2(failure4) || typeof failure4.id !== "string") continue;
+    for (const failure5 of raw.failures) {
+      if (!isRecord2(failure5) || typeof failure5.id !== "string") continue;
       failures.push({
-        id: failure4.id,
-        name: typeof failure4.name === "string" ? failure4.name : failure4.id,
-        message: typeof failure4.message === "string" ? failure4.message : "model discovery failed"
+        id: failure5.id,
+        name: typeof failure5.name === "string" ? failure5.name : failure5.id,
+        message: typeof failure5.message === "string" ? failure5.message : "model discovery failed"
       });
     }
   }
@@ -10104,11 +10110,11 @@ function applyToolResult(entry, event) {
   if (entry.kind !== "file" || !Array.isArray(diffs)) return;
   const files = [];
   for (const diff of diffs) {
-    const record3 = diff;
-    if (!record3 || typeof record3.path !== "string" || record3.path.length === 0) continue;
-    const stats = lineStats(record3.oldText, record3.newText);
+    const record4 = diff;
+    if (!record4 || typeof record4.path !== "string" || record4.path.length === 0) continue;
+    const stats = lineStats(record4.oldText, record4.newText);
     files.push({
-      path: record3.path,
+      path: record4.path,
       added: stats?.added ?? 0,
       deleted: stats?.removed ?? 0
     });
@@ -10214,9 +10220,9 @@ function createTurnReporter(options) {
   let responses = 0;
   let lastStatus = placeholder;
   let statusAt = 0;
-  async function safeSend(text2) {
+  async function safeSend(text3) {
     try {
-      await send(text2);
+      await send(text3);
       return true;
     } catch (error) {
       onError(error);
@@ -10228,8 +10234,8 @@ function createTurnReporter(options) {
     const count = keepLast ? Math.max(0, pending.length - 1) : pending.length;
     const texts = pending.splice(0, count);
     if (!pushResponses) return;
-    for (const text2 of texts) {
-      if (await safeSend(`${RESPONSE_LABEL} ${text2}`)) responses += 1;
+    for (const text3 of texts) {
+      if (await safeSend(`${RESPONSE_LABEL} ${text3}`)) responses += 1;
     }
   }
   return {
@@ -10238,10 +10244,10 @@ function createTurnReporter(options) {
       if (!event || typeof event.type !== "string") return;
       if (event.type === "assistant/message") {
         if (!isAppendEvent(event)) return;
-        const text2 = assistantText(event);
-        if (text2.length === 0) return;
+        const text3 = assistantText(event);
+        if (text3.length === 0) return;
         await flush(false);
-        pending.push(text2);
+        pending.push(text3);
         return;
       }
       if (event.type === "tool/call") {
@@ -10274,12 +10280,12 @@ function createTurnReporter(options) {
       const parts = [];
       if (responses > 0) parts.push(`${RESPONSE_LABEL} ${responses}`);
       if (changeCount > 0) parts.push(`\u{1F527} ${changeCount}`);
-      const text2 = parts.length > 0 ? `${placeholder} \xB7 ${parts.join(" \xB7 ")}` : placeholder;
-      if (text2 === lastStatus) return;
+      const text3 = parts.length > 0 ? `${placeholder} \xB7 ${parts.join(" \xB7 ")}` : placeholder;
+      if (text3 === lastStatus) return;
       statusAt = Date.now();
-      lastStatus = text2;
+      lastStatus = text3;
       try {
-        await updateStatus(text2);
+        await updateStatus(text3);
       } catch (error) {
         onError(error);
       }
@@ -10292,8 +10298,8 @@ function createTurnReporter(options) {
       const finalText = pending.length > 0 ? pending.pop() : "";
       await flush(false);
       if (pushChanges) {
-        const text2 = latestSummary !== void 0 ? formatChangeSummary(latestSummary) : formatFallbackChanges([...entries.values()], { cwd });
-        if (text2.length > 0) await safeSend(text2);
+        const text3 = latestSummary !== void 0 ? formatChangeSummary(latestSummary) : formatFallbackChanges([...entries.values()], { cwd });
+        if (text3.length > 0) await safeSend(text3);
       }
       return finalText.trim();
     }
@@ -10330,29 +10336,29 @@ function patchPaths(input) {
   return paths;
 }
 function displayPath(value, cwd) {
-  let text2 = typeof value === "string" ? value : "";
-  if (text2.trim().length === 0) return "(kh\xF4ng r\xF5)";
-  text2 = text2.replaceAll("\\", "/");
+  let text3 = typeof value === "string" ? value : "";
+  if (text3.trim().length === 0) return "(kh\xF4ng r\xF5)";
+  text3 = text3.replaceAll("\\", "/");
   if (typeof cwd === "string" && cwd.trim().length > 0) {
     const base = cwd.replaceAll("\\", "/").replace(/\/+$/, "");
-    if (base.length > 0 && text2.toLowerCase().startsWith(`${base.toLowerCase()}/`)) {
-      text2 = text2.slice(base.length + 1);
+    if (base.length > 0 && text3.toLowerCase().startsWith(`${base.toLowerCase()}/`)) {
+      text3 = text3.slice(base.length + 1);
     }
   }
-  return shorten(text2, MAX_PATH_CHARS);
+  return shorten(text3, MAX_PATH_CHARS);
 }
 function shortCommand(command) {
   const firstLine6 = String(command ?? "").split(/\r?\n/)[0].trim();
   return shorten(firstLine6, MAX_COMMAND_CHARS);
 }
-function shorten(text2, max) {
-  return text2.length <= max ? text2 : `${text2.slice(0, max - 1)}\u2026`;
+function shorten(text3, max) {
+  return text3.length <= max ? text3 : `${text3.slice(0, max - 1)}\u2026`;
 }
-function countLines2(text2) {
-  return splitLines(text2).length;
+function countLines2(text3) {
+  return splitLines(text3).length;
 }
-function splitLines(text2) {
-  const value = typeof text2 === "string" ? text2 : "";
+function splitLines(text3) {
+  const value = typeof text3 === "string" ? text3 : "";
   if (value.length === 0) return [];
   return (value.endsWith("\n") ? value.slice(0, -1) : value).split("\n");
 }
@@ -10389,6 +10395,8 @@ var McpTaskManager = class {
   #now;
   #newId;
   #sleep;
+  /** Configured default route, adopted live when the card saves an edit. */
+  #defaultModel;
   #tasks = /* @__PURE__ */ new Map();
   /** Insertion order, so two tasks created in one millisecond still sort newest-first. */
   #sequence = /* @__PURE__ */ new Map();
@@ -10411,6 +10419,18 @@ var McpTaskManager = class {
     this.#now = options.now ?? Date.now;
     this.#newId = options.newId ?? defaultId;
     this.#sleep = options.sleep ?? ((ms) => new Promise((resolve8) => setTimeout(resolve8, ms).unref?.()));
+    this.#defaultModel = usableSelection(options.defaultModel);
+  }
+  /** The configured default route, or `undefined` when tasks keep the Session default. */
+  get defaultModel() {
+    return this.#defaultModel === void 0 ? void 0 : { ...this.#defaultModel };
+  }
+  /**
+   * Adopt a settings edit without waiting for the plugin row to remount.
+   * @param selection the new default route; an incomplete pair means "no default".
+   */
+  setDefaultModel(selection) {
+    this.#defaultModel = usableSelection(selection);
   }
   /** Default ceiling for one synchronous `execute` call. */
   get executeTimeoutMs() {
@@ -10653,6 +10673,8 @@ var McpTaskManager = class {
           model: task.model,
           ...task.reasoningEffort === void 0 ? {} : { reasoningEffort: task.reasoningEffort }
         });
+      } else if (task.requestedSessionId === void 0) {
+        await this.#applyDefaultModel(task, sessionId);
       }
       if (task.permissionPreset !== void 0) {
         await this.#driver.setPreset(sessionId, task.permissionPreset);
@@ -10682,12 +10704,66 @@ var McpTaskManager = class {
       this.#pump();
     }
   }
+  /**
+   * Apply the configured default route to a fresh Session.
+   *
+   * The default is a convenience, not a request: an unknown route or effort
+   * falls back to the Session default with a warning, instead of failing work
+   * whose caller never asked for that model.
+   *
+   * @param task the task that will run.
+   * @param sessionId its newly created Session.
+   */
+  async #applyDefaultModel(task, sessionId) {
+    const wanted = this.#defaultModel;
+    if (wanted === void 0) return;
+    const selection = { ...wanted };
+    try {
+      const catalog = await this.#driver.modelCatalog();
+      const route = catalog.groups.find((group) => group.id === wanted.provider)?.models.find((candidate) => candidate.id === wanted.model);
+      if (catalog.groups.length > 0 && route === void 0) {
+        this.#logger.warn(
+          "mcp: the configured default model %s/%s is not in the catalog; the task runs the Session default model",
+          wanted.provider,
+          wanted.model
+        );
+        return;
+      }
+      const efforts = route?.reasoning?.efforts ?? [];
+      if (selection.reasoningEffort !== void 0 && efforts.length > 0 && !efforts.some((effort) => effort.id === selection.reasoningEffort)) {
+        this.#logger.warn(
+          `mcp: %s/%s does not offer reasoning effort "%s"; the task runs that model's default effort`,
+          wanted.provider,
+          wanted.model,
+          selection.reasoningEffort
+        );
+        delete selection.reasoningEffort;
+      }
+    } catch (error) {
+      this.#logger.warn("mcp: cannot read the model catalog to check the default model: %s", messageOf10(error));
+    }
+    try {
+      await this.#driver.selectModel({ sessionId, ...selection });
+      task.provider = selection.provider;
+      task.model = selection.model;
+      task.reasoningEffort = selection.reasoningEffort;
+      task.updatedAt = this.#now();
+      this.#notify();
+    } catch (error) {
+      this.#logger.warn(
+        "mcp: cannot select the configured default model %s/%s (%s); the task runs the Session default model",
+        selection.provider,
+        selection.model,
+        messageOf10(error)
+      );
+    }
+  }
   /** Pump `wait` until the turn settles; `needs_input` keeps the task alive. */
   async #pumpUntilSettled(task, signal) {
     for (; ; ) {
       if (signal.aborted) return;
       const wait = await this.#driver.wait(task.sessionId, task.cursor, WAIT_SLICE_MS, signal);
-      for (const record3 of wait.records) this.#digest(task, record3);
+      for (const record4 of wait.records) this.#digest(task, record4);
       if (wait.cursor > task.cursor) task.cursor = wait.cursor;
       task.pendingInput = wait.pendingInput;
       if (wait.reason === "idle") return;
@@ -10744,12 +10820,12 @@ var McpTaskManager = class {
     if (seq > 0 && seq <= task.cursor) return;
     const at = this.#now();
     if (event.type === "assistant/message" && isAppendEvent(event)) {
-      const text2 = assistantText(event);
-      if (text2.length > 0) {
+      const text3 = assistantText(event);
+      if (text3.length > 0) {
         task.assistantMessages += 1;
-        task.lastText = text2.slice(-2e3);
-        task.finalText = text2;
-        this.#pushEntry(task, { seq, type: event.type, at, summary: oneLine(text2, 200) });
+        task.lastText = text3.slice(-2e3);
+        task.finalText = text3;
+        this.#pushEntry(task, { seq, type: event.type, at, summary: oneLine(text3, 200) });
       }
     } else if (event.type === "tool/call") {
       task.toolCalls += 1;
@@ -10832,16 +10908,27 @@ var McpTaskManager = class {
 function isTerminal(status) {
   return status === "completed" || status === "failed" || status === "cancelled";
 }
-function firstLine5(text2) {
-  const line = text2.split(/\r?\n/).find((candidate) => candidate.trim().length > 0) ?? text2;
+function firstLine5(text3) {
+  const line = text3.split(/\r?\n/).find((candidate) => candidate.trim().length > 0) ?? text3;
   return line.trim();
 }
-function oneLine(text2, max) {
-  const flat = text2.replace(/\s+/g, " ").trim();
+function oneLine(text3, max) {
+  const flat = text3.replace(/\s+/g, " ").trim();
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}\u2026`;
 }
 function defaultId() {
   return `task_${globalThis.crypto.randomUUID()}`;
+}
+function usableSelection(selection) {
+  const provider = selection?.provider.trim() ?? "";
+  const model = selection?.model.trim() ?? "";
+  if (provider.length === 0 || model.length === 0) return void 0;
+  const effort = selection?.reasoningEffort?.trim() ?? "";
+  return {
+    provider,
+    model,
+    ...effort.length === 0 ? {} : { reasoningEffort: effort }
+  };
 }
 function messageOf10(error) {
   return error instanceof Error ? error.message : String(error);
@@ -10850,9 +10937,9 @@ function messageOf10(error) {
 // src/lib/mcp/result.ts
 var ToolInputError = class extends Error {
 };
-function textResult(text2, structured) {
+function textResult(text3, structured) {
   return {
-    content: [{ type: "text", text: text2 }],
+    content: [{ type: "text", text: text3 }],
     ...structured === void 0 ? {} : { structuredContent: structured }
   };
 }
@@ -10863,9 +10950,9 @@ function errorResult(message3, structured) {
     isError: true
   };
 }
-function bounded(text2, max) {
-  if (text2.length <= max) return { text: text2, truncated: false };
-  return { text: `${text2.slice(0, Math.max(0, max - 1))}\u2026`, truncated: true };
+function bounded(text3, max) {
+  if (text3.length <= max) return { text: text3, truncated: false };
+  return { text: `${text3.slice(0, Math.max(0, max - 1))}\u2026`, truncated: true };
 }
 function requiredString2(args, name2, max = 1e5) {
   const value = args[name2];
@@ -10919,7 +11006,8 @@ var MCP_INSTRUCTIONS = [
   "that the user can watch and approve in the DSH app.",
   "",
   "Pick a route with dsh_list_models and dsh_get_model_info, then call dsh_execute for work that",
-  "should finish within a couple of minutes. For anything longer, use dsh_submit_task, then",
+  "should finish within a couple of minutes. Omit provider and model to run the default route the",
+  "user configured for this server. For anything longer, use dsh_submit_task, then",
   'dsh_wait_tasks and dsh_get_result. If dsh_execute returns status "running", the task did not',
   "fail: keep its task_id and poll dsh_get_status or dsh_wait_tasks.",
   "",
@@ -10959,7 +11047,7 @@ function createMcpTools(options) {
           ...model.badge === void 0 ? {} : { badge: model.badge }
         }))
       }));
-      const failures = catalog.failures.filter((failure4) => provider === void 0 || failure4.id === provider);
+      const failures = catalog.failures.filter((failure5) => provider === void 0 || failure5.id === provider);
       const lines = providers.map((group) => {
         const models = group.models.map((model) => {
           const effort = model.reasoning?.default_effort;
@@ -10967,20 +11055,26 @@ function createMcpTools(options) {
         });
         return [`${group.name} (${group.id})`, ...models].join("\n");
       });
-      for (const failure4 of failures) lines.push(`! ${failure4.name} (${failure4.id}): ${failure4.message}`);
-      const text2 = lines.length > 0 ? lines.join("\n") : "No models are currently available.";
+      for (const failure5 of failures) lines.push(`! ${failure5.name} (${failure5.id}): ${failure5.message}`);
+      const defaultSelection = options.defaultModel?.() ?? catalog.default;
+      if (defaultSelection !== void 0) {
+        lines.unshift(
+          `default: ${defaultSelection.provider}/${defaultSelection.model}` + (defaultSelection.reasoningEffort === void 0 ? "" : ` (effort: ${defaultSelection.reasoningEffort})`)
+        );
+      }
+      const text3 = lines.length > 0 ? lines.join("\n") : "No models are currently available.";
       const structured = {
-        ...catalog.default === void 0 ? {} : {
+        ...defaultSelection === void 0 ? {} : {
           default: {
-            provider: catalog.default.provider,
-            model: catalog.default.model,
-            ...catalog.default.reasoningEffort === void 0 ? {} : { reasoning_effort: catalog.default.reasoningEffort }
+            provider: defaultSelection.provider,
+            model: defaultSelection.model,
+            ...defaultSelection.reasoningEffort === void 0 ? {} : { reasoning_effort: defaultSelection.reasoningEffort }
           }
         },
         providers,
         failures
       };
-      return textResult(text2, structured);
+      return textResult(text3, structured);
     }
   };
   const getModelInfo = {
@@ -11075,8 +11169,8 @@ function createMcpTools(options) {
           outcome.task
         );
       }
-      const text2 = await resultText(outcome.task, maxChars);
-      return textResult(text2, outcome.task);
+      const text3 = await resultText(outcome.task, maxChars);
+      return textResult(text3, outcome.task);
     }
   };
   const submit = {
@@ -11121,8 +11215,8 @@ function createMcpTools(options) {
     async call(args) {
       const ids = statusIds(args);
       const tasks = await manager.statusMany(ids);
-      const text2 = tasks.map(describeTask).join("\n");
-      return textResult(text2, { tasks });
+      const text3 = tasks.map(describeTask).join("\n");
+      return textResult(text3, { tasks });
     }
   };
   const getResult = {
@@ -11224,8 +11318,8 @@ function createMcpTools(options) {
       const limit = optionalInteger(args, "limit", { min: 1, max: 100, fallback: 20 });
       const offset = optionalInteger(args, "offset", { min: 0, max: 2147483647, fallback: 0 });
       const page = manager.list({ status, cwd, limit, offset });
-      const text2 = page.tasks.length === 0 ? "No tasks." : page.tasks.map((task) => `${task.task_id}  ${task.status.padEnd(11)}  ${task.title}`).join("\n");
-      return textResult(text2, { total: page.total, tasks: page.tasks });
+      const text3 = page.tasks.length === 0 ? "No tasks." : page.tasks.map((task) => `${task.task_id}  ${task.status.padEnd(11)}  ${task.title}`).join("\n");
+      return textResult(text3, { total: page.total, tasks: page.tasks });
     }
   };
   const cancelTask = {
@@ -11262,11 +11356,16 @@ function taskRequest(args) {
   } else {
     throw new ToolInputError('"approval" must be "never" or "ask"');
   }
+  const provider = optionalString(args, "provider", 200);
+  const model = optionalString(args, "model", 200);
+  if (provider === void 0 !== (model === void 0)) {
+    throw new ToolInputError('Pass both "provider" and "model", or neither to run the configured default route');
+  }
   return {
     prompt: requiredString2(args, "prompt", 1e5),
     cwd: optionalString(args, "cwd", 2048),
-    provider: optionalString(args, "provider", 200),
-    model: optionalString(args, "model", 200),
+    provider,
+    model,
     reasoningEffort: optionalString(args, "reasoning_effort", 100),
     agentPreset: optionalString(args, "agent_preset", 200),
     permissionPreset: optionalString(args, "permission_preset", 200),
@@ -11311,6 +11410,188 @@ function messageOf11(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+// src/features/mcp-routes.ts
+var MCP_PATH_PREFIX = "/api/personal-hub-mcp";
+var MCP_ENDPOINTS = ["state", "catalog", "settingsSet"];
+var ROW_PACKAGE2 = "@onetwoten/doct-dsh-plugin";
+var MAX_ID = 200;
+var MAX_EFFORT = 100;
+function mountMcpRoutes(ctx, deps) {
+  const connection = ctx.get("connection");
+  if (connection?.fetch !== void 0 && typeof connection.fetch.register === "function") {
+    return registerRoutes2(ctx, connection.fetch.register.bind(connection.fetch), deps);
+  }
+  if (typeof ctx.inject !== "function") {
+    deps.logger.info("mcp: the connection service is absent, so the settings card has no Host side");
+    return () => {
+    };
+  }
+  let routeDisposer;
+  let fiber;
+  try {
+    fiber = ctx.inject(["connection"], (scoped) => {
+      const scopedConnection = scoped.get("connection");
+      if (scopedConnection?.fetch === void 0 || typeof scopedConnection.fetch.register !== "function") {
+        deps.logger.warn("mcp: the connection service exposes no Fetch routes; the settings card has no Host side");
+        return;
+      }
+      routeDisposer = registerRoutes2(ctx, scopedConnection.fetch.register.bind(scopedConnection.fetch), deps);
+    });
+  } catch (error) {
+    deps.logger.warn("mcp: cannot wait for the connection service: %s", messageOf12(error));
+    return () => {
+    };
+  }
+  return () => {
+    try {
+      routeDisposer?.();
+    } catch (error) {
+      deps.logger.warn("mcp: route disposal failed: %s", messageOf12(error));
+    }
+    routeDisposer = void 0;
+    try {
+      fiber?.dispose?.();
+    } catch {
+    }
+  };
+}
+function registerRoutes2(ctx, register, deps) {
+  const disposers = [];
+  for (const endpoint of MCP_ENDPOINTS) {
+    const route = {
+      path: `${MCP_PATH_PREFIX}/${endpoint}`,
+      methods: ["POST"],
+      requestBody: "buffered",
+      fetch: async (request) => {
+        const payload = await readJsonPayload(request);
+        if (payload === void 0) {
+          return jsonResponse(failure3("input/invalid", "The request body is not valid JSON"));
+        }
+        return jsonResponse(await dispatch2(ctx, deps, endpoint, payload));
+      }
+    };
+    try {
+      disposers.push(register(route));
+    } catch (error) {
+      deps.logger.error("mcp: cannot register %s: %s", route.path, messageOf12(error));
+    }
+  }
+  if (disposers.length === 0) {
+    deps.logger.error("mcp: no card route could be registered");
+  } else {
+    deps.logger.info("mcp: %d routes are open under %s for this browser", disposers.length, MCP_PATH_PREFIX);
+  }
+  return () => {
+    for (const dispose of disposers) {
+      try {
+        dispose();
+      } catch (error) {
+        deps.logger.warn("mcp: route dispose failed: %s", messageOf12(error));
+      }
+    }
+  };
+}
+async function dispatch2(ctx, deps, endpoint, payload) {
+  try {
+    switch (endpoint) {
+      case "state":
+        return { ok: true, value: cardState2(ctx, deps) };
+      case "catalog":
+        return { ok: true, value: await catalogOf(deps) };
+      case "settingsSet":
+        return { ok: true, value: await settingsSet2(ctx, deps, payload) };
+      default:
+        return failure3("input/unknown-endpoint", `Unknown MCP route "${String(endpoint)}"`);
+    }
+  } catch (error) {
+    deps.logger.warn("mcp: %s failed: %s", endpoint, messageOf12(error));
+    return failureOf3(error);
+  }
+}
+function cardState2(ctx, deps) {
+  return {
+    writable: editorOf2(ctx) !== void 0,
+    settings: deps.settings(),
+    server: deps.server()
+  };
+}
+async function catalogOf(deps) {
+  try {
+    return await deps.catalog();
+  } catch (error) {
+    throw new ProtocolError("catalog/failed", `Cannot read the model catalog: ${messageOf12(error)}`);
+  }
+}
+async function settingsSet2(ctx, deps, payload) {
+  const editor = editorOf2(ctx);
+  if (editor === void 0) {
+    throw new ProtocolError("config/unavailable", "This build cannot edit configuration from the UI");
+  }
+  const current = deps.settings();
+  const next = mergeSettings2(current, payload);
+  if (sameSettings2(current, next)) return { settings: current };
+  const entry = editor.entries().find((row) => row?.options?.name === ROW_PACKAGE2);
+  if (entry === void 0) {
+    throw new ProtocolError("config/unknown-entry", "The plugin row is missing from this profile configuration");
+  }
+  await editor.edit(entry, (raw) => writeRow2(raw, next));
+  try {
+    deps.applySettings(next);
+  } catch (error) {
+    deps.logger.warn("mcp: the saved settings could not be adopted in place: %s", messageOf12(error));
+  }
+  return { settings: next };
+}
+function editorOf2(ctx) {
+  const service = ctx.get("configEditor");
+  return service !== void 0 && typeof service.edit === "function" && typeof service.entries === "function" ? service : void 0;
+}
+function mergeSettings2(current, payload) {
+  const provider = payload.provider === void 0 ? current.provider : text(payload.provider, "provider", MAX_ID);
+  const model = payload.model === void 0 ? current.model : text(payload.model, "model", MAX_ID);
+  const reasoningEffort = payload.reasoningEffort === void 0 ? current.reasoningEffort : text(payload.reasoningEffort, "reasoningEffort", MAX_EFFORT);
+  if (provider.length > 0 !== model.length > 0) {
+    throw new ProtocolError("input/invalid", "provider and model must be set together, or both cleared");
+  }
+  return { enabled: current.enabled, provider, model, reasoningEffort };
+}
+function text(value, name2, max) {
+  if (typeof value !== "string") throw new ProtocolError("input/invalid", `${name2} must be a string`);
+  const trimmed = value.trim();
+  if (trimmed.length > max) {
+    throw new ProtocolError("input/invalid", `${name2} is longer than ${max} characters`);
+  }
+  return trimmed;
+}
+function sameSettings2(left, right) {
+  return left.provider === right.provider && left.model === right.model && left.reasoningEffort === right.reasoningEffort;
+}
+function writeRow2(raw, settings) {
+  const row = record2(raw);
+  return {
+    ...row,
+    mcp: {
+      ...record2(row.mcp),
+      provider: settings.provider,
+      model: settings.model,
+      reasoningEffort: settings.reasoningEffort
+    }
+  };
+}
+function record2(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function failure3(code, message3) {
+  return { ok: false, error: { code, message: message3 } };
+}
+function failureOf3(error) {
+  if (error instanceof ProtocolError) return failure3(error.code, error.message);
+  return failure3("system/failed", messageOf12(error));
+}
+function messageOf12(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
 // src/features/mcp-server.ts
 var MCP_SERVER_INFO = {
   name: "dsh",
@@ -11321,16 +11602,6 @@ var MCP_SERVER_INFO = {
 var MCP_TOKEN_CREDENTIAL = "DSH_MCP_TOKEN";
 function mountMcpServer(ctx, config, deps) {
   const logger = deps.logger;
-  if (!config.enabled) {
-    logger.info("mcp: disabled by configuration");
-    return () => {
-    };
-  }
-  if (!isLoopbackHost(config.host)) {
-    logger.error('mcp: host "%s" is not a loopback address; the server stays off', config.host);
-    return () => {
-    };
-  }
   const dataDir = config.dataDir.length > 0 ? expandHome(config.dataDir) : join8(pluginDataDir("personal-hub"), "mcp");
   const endpointFile = join8(dataDir, "endpoint.json");
   const statusFile = join8(dataDir, "status.json");
@@ -11352,10 +11623,18 @@ function mountMcpServer(ctx, config, deps) {
   let disposed = false;
   const sessionDriver = createDshDriver(ctx, { logger, defaultCwd: config.defaultCwd });
   if (sessionDriver === void 0) {
-    logger.error("mcp: sessionController is absent; the server stays off");
+    if (config.enabled) logger.error("mcp: sessionController is absent; the server stays off");
+    else logger.info("mcp: sessionController is absent; the settings card has no Host side");
     return () => {
     };
   }
+  const settings = {
+    enabled: config.enabled,
+    provider: config.provider,
+    model: config.model,
+    reasoningEffort: config.reasoningEffort
+  };
+  const defaultSelection = defaultSelectionOf(settings);
   const manager = new McpTaskManager({
     driver: sessionDriver,
     logger,
@@ -11364,14 +11643,55 @@ function mountMcpServer(ctx, config, deps) {
     taskTtlHours: config.taskTtlHours,
     defaultApproval: config.approval,
     executeTimeoutMs: config.executeTimeoutMs,
-    waitTimeoutMs: config.waitTimeoutMs
+    waitTimeoutMs: config.waitTimeoutMs,
+    ...defaultSelection === void 0 ? {} : { defaultModel: defaultSelection }
   });
+  const serverView = () => ({
+    enabled: config.enabled,
+    state: config.enabled ? status.state : "disabled",
+    transport: config.enabled ? status.transport : null,
+    url: config.enabled ? status.url : null,
+    lastError: config.enabled ? status.lastError : null,
+    tasks: {
+      total: manager.list({ limit: 1, offset: 0 }).total,
+      running: manager.list({ status: "running", limit: 100, offset: 0 }).total
+    }
+  });
+  const routesDisposer = mountMcpRoutes(ctx, {
+    logger,
+    settings: () => ({ ...settings }),
+    applySettings: (next) => {
+      settings.provider = next.provider;
+      settings.model = next.model;
+      settings.reasoningEffort = next.reasoningEffort;
+      manager.setDefaultModel(defaultSelectionOf(settings));
+    },
+    catalog: () => sessionDriver.modelCatalog(),
+    server: serverView
+  });
+  if (!config.enabled) {
+    logger.info("mcp: disabled by configuration");
+    return () => {
+      routesDisposer();
+      manager.dispose();
+    };
+  }
+  if (!isLoopbackHost(config.host)) {
+    logger.error('mcp: host "%s" is not a loopback address; the server stays off', config.host);
+    status.state = "error";
+    status.lastError = `host "${config.host}" is not a loopback address`;
+    return () => {
+      routesDisposer();
+      manager.dispose();
+    };
+  }
   const tools = createMcpTools({
     driver: sessionDriver,
     manager,
     maxResultChars: config.maxResultChars,
     executeTimeoutMs: config.executeTimeoutMs,
-    waitTimeoutMs: config.waitTimeoutMs
+    waitTimeoutMs: config.waitTimeoutMs,
+    defaultModel: () => manager.defaultModel
   });
   const protocol = new McpProtocol({
     tools,
@@ -11395,7 +11715,7 @@ function mountMcpServer(ctx, config, deps) {
     try {
       await writeJsonFile(statusFile, status);
     } catch (error) {
-      logger.warn("mcp: cannot write status file: %s", messageOf12(error));
+      logger.warn("mcp: cannot write status file: %s", messageOf13(error));
     }
   };
   const initialize = async () => {
@@ -11446,7 +11766,7 @@ function mountMcpServer(ctx, config, deps) {
           if (typeof session?.id === "string") manager.onSessionEvent(session.id, event);
         });
       } catch (error) {
-        logger.warn("mcp: cannot observe session events, progress will be coarser: %s", messageOf12(error));
+        logger.warn("mcp: cannot observe session events, progress will be coarser: %s", messageOf13(error));
       }
     }
     if (disposed) await teardown();
@@ -11478,16 +11798,17 @@ function mountMcpServer(ctx, config, deps) {
   };
   const ready = initialize().catch(async (error) => {
     status.state = "error";
-    status.lastError = messageOf12(error);
-    logger.error("mcp: cannot start: %s", messageOf12(error));
-    await publish({ state: "error", lastError: messageOf12(error) }).catch(() => {
+    status.lastError = messageOf13(error);
+    logger.error("mcp: cannot start: %s", messageOf13(error));
+    await publish({ state: "error", lastError: messageOf13(error) }).catch(() => {
     });
   });
   return () => {
     if (disposed) return;
     disposed = true;
+    routesDisposer();
     void ready.then(() => teardown()).catch((error) => {
-      logger.warn("mcp: teardown failed: %s", messageOf12(error));
+      logger.warn("mcp: teardown failed: %s", messageOf13(error));
     });
   };
 }
@@ -11504,7 +11825,7 @@ async function resolveToken(ctx, tokenFile, logger) {
       const stored = await credentials.resolve(MCP_TOKEN_CREDENTIAL);
       if (typeof stored?.value === "string") token = stored.value.trim();
     } catch (error) {
-      logger.warn("mcp: cannot read the token credential: %s", messageOf12(error));
+      logger.warn("mcp: cannot read the token credential: %s", messageOf13(error));
     }
   }
   if (token.length === 0) token = randomBytes(32).toString("hex");
@@ -11512,7 +11833,7 @@ async function resolveToken(ctx, tokenFile, logger) {
     await writeFile4(tokenFile, `${token}
 `, { encoding: "utf8", mode: 384 });
   } catch (error) {
-    logger.warn("mcp: cannot write the token file: %s", messageOf12(error));
+    logger.warn("mcp: cannot write the token file: %s", messageOf13(error));
   }
   if (typeof credentials?.set === "function") {
     try {
@@ -11522,8 +11843,19 @@ async function resolveToken(ctx, tokenFile, logger) {
   }
   return token;
 }
-function messageOf12(error) {
+function messageOf13(error) {
   return error instanceof Error ? error.message : String(error);
+}
+function defaultSelectionOf(settings) {
+  const provider = settings.provider.trim();
+  const model = settings.model.trim();
+  if (provider.length === 0 || model.length === 0) return void 0;
+  const effort = settings.reasoningEffort.trim();
+  return {
+    provider,
+    model,
+    ...effort.length === 0 ? {} : { reasoningEffort: effort }
+  };
 }
 
 // src/features/opencode-subagent.ts
@@ -11706,32 +12038,32 @@ var TelegramApi = class {
       allowed_updates: allowedUpdates
     }, signal);
   }
-  sendMessage(chatId, text2, options = {}, signal) {
+  sendMessage(chatId, text3, options = {}, signal) {
     const { replyToMessageId, disablePreview = true, keyboard } = options;
     return this.#call("sendMessage", {
       chat_id: chatId,
-      text: text2,
+      text: text3,
       disable_web_page_preview: disablePreview,
       ...replyToMessageId === void 0 ? {} : { reply_to_message_id: replyToMessageId },
       ...keyboard === void 0 ? {} : { reply_markup: keyboard }
     }, signal);
   }
-  editMessageText(chatId, messageId, text2, options = {}, signal) {
+  editMessageText(chatId, messageId, text3, options = {}, signal) {
     const { disablePreview = true, keyboard } = options;
     return this.#call("editMessageText", {
       chat_id: chatId,
       message_id: messageId,
-      text: text2,
+      text: text3,
       disable_web_page_preview: disablePreview,
       ...keyboard === void 0 ? {} : { reply_markup: keyboard }
     }, signal);
   }
   /** Acknowledge a tapped inline button; the tap keeps spinning until this answers. */
   answerCallbackQuery(callbackQueryId, options = {}, signal) {
-    const { text: text2, showAlert = false } = options;
+    const { text: text3, showAlert = false } = options;
     return this.#call("answerCallbackQuery", {
       callback_query_id: callbackQueryId,
-      ...text2 === void 0 ? {} : { text: text2 },
+      ...text3 === void 0 ? {} : { text: text3 },
       ...showAlert ? { show_alert: true } : {}
     }, signal);
   }
@@ -11752,8 +12084,8 @@ var TelegramApi = class {
 
 // src/lib/text.ts
 var SAFE_MESSAGE_LIMIT = 3800;
-function chunkText(text2, limit = SAFE_MESSAGE_LIMIT) {
-  const source = typeof text2 === "string" ? text2 : String(text2 ?? "");
+function chunkText(text3, limit = SAFE_MESSAGE_LIMIT) {
+  const source = typeof text3 === "string" ? text3 : String(text3 ?? "");
   if (source.trim().length === 0) return [];
   if (limit <= 0) throw new RangeError("limit must be positive");
   const chunks = [];
@@ -11775,12 +12107,12 @@ function chunkText(text2, limit = SAFE_MESSAGE_LIMIT) {
   if (rest.length > 0) chunks.push(rest);
   return chunks.filter((chunk) => chunk.length > 0);
 }
-function safeCut(text2, limit) {
-  const code = text2.charCodeAt(limit - 1);
+function safeCut(text3, limit) {
+  const code = text3.charCodeAt(limit - 1);
   return code >= 55296 && code <= 56319 ? limit - 1 : limit;
 }
-function parseCommand(text2) {
-  const trimmed = typeof text2 === "string" ? text2.trim() : "";
+function parseCommand(text3) {
+  const trimmed = typeof text3 === "string" ? text3.trim() : "";
   const withoutSlash = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
   const space = withoutSlash.search(/\s/);
   const head = (space < 0 ? withoutSlash : withoutSlash.slice(0, space)).split("@")[0].toLowerCase();
@@ -11939,9 +12271,9 @@ function mountTelegramRemote(ctx, config, deps) {
   function canPair() {
     return staticAllowed.length === 0 && (store.state.allowedChatIds ?? []).length === 0;
   }
-  async function reply(api, chatId, text2, options = {}) {
+  async function reply(api, chatId, text3, options = {}) {
     const { keyboard, ...rest } = options;
-    const chunks = chunkText(text2);
+    const chunks = chunkText(text3);
     for (let index = 0; index < chunks.length; index += 1) {
       const isLast = index === chunks.length - 1;
       await api.sendMessage(chatId, chunks[index], isLast && keyboard ? { ...rest, keyboard } : rest);
@@ -11957,8 +12289,8 @@ function mountTelegramRemote(ctx, config, deps) {
     });
   }
   function shorten2(value, max) {
-    const text2 = String(value ?? "");
-    return text2.length <= max ? text2 : `${text2.slice(0, max - 1)}\u2026`;
+    const text3 = String(value ?? "");
+    return text3.length <= max ? text3 : `${text3.slice(0, max - 1)}\u2026`;
   }
   function workspaceKeyboard(chatId, workspaces) {
     const chosen = preferencesOf(chatId).workspaceId;
@@ -11987,9 +12319,9 @@ function mountTelegramRemote(ctx, config, deps) {
     if (row.length > 0) rows.push(row);
     return { inline_keyboard: rows };
   }
-  async function editQuietly(api, chatId, messageId, text2, options = {}) {
+  async function editQuietly(api, chatId, messageId, text3, options = {}) {
     try {
-      await api.editMessageText(chatId, messageId, text2, options);
+      await api.editMessageText(chatId, messageId, text3, options);
     } catch (error) {
       if (error instanceof TelegramError) {
         if (error.status === 400 && /not modified/i.test(error.description)) return;
@@ -12092,12 +12424,12 @@ function mountTelegramRemote(ctx, config, deps) {
     const offset = (current - 1) * SESSION_PAGE_SIZE;
     return { current, total, offset, entries: items.slice(offset, offset + SESSION_PAGE_SIZE) };
   }
-  async function sendOrEdit(api, chatId, text2, keyboard, editMessageId) {
+  async function sendOrEdit(api, chatId, text3, keyboard, editMessageId) {
     if (editMessageId !== void 0) {
-      await editQuietly(api, chatId, editMessageId, text2, { keyboard: keyboard ?? { inline_keyboard: [] } });
+      await editQuietly(api, chatId, editMessageId, text3, { keyboard: keyboard ?? { inline_keyboard: [] } });
       return;
     }
-    await reply(api, chatId, text2, keyboard ? { keyboard } : {});
+    await reply(api, chatId, text3, keyboard ? { keyboard } : {});
   }
   function sessionRowKeyboard(chatId, entries, offset) {
     const bound = store.state.bindings?.[chatId]?.sessionId;
@@ -12382,7 +12714,7 @@ function mountTelegramRemote(ctx, config, deps) {
       await sink.reporter.tick();
     }).catch((error) => logger.warn("telegram-remote: cannot report session event: %s", errorMessage3(error)));
   }
-  async function runPrompt(api, chatId, text2) {
+  async function runPrompt(api, chatId, text3) {
     let binding = store.state.bindings?.[chatId];
     if (!binding?.sessionId) {
       const created = await createSession(chatId, {});
@@ -12401,7 +12733,7 @@ function mountTelegramRemote(ctx, config, deps) {
     const placeholder = await api.sendMessage(chatId, PLACEHOLDER);
     activeTurns.set(chatId, sessionId);
     const reporter = createTurnReporter({
-      send: (text3) => reply(api, chatId, text3),
+      send: (text4) => reply(api, chatId, text4),
       updateStatus: (statusText) => editQuietly(api, chatId, placeholder.message_id, statusText),
       resolveChanges: (seq) => {
         const changes = ctx.get("workspaceChanges");
@@ -12421,7 +12753,7 @@ function mountTelegramRemote(ctx, config, deps) {
           requestId: randomUUID2(),
           sessionId,
           mode: "queue",
-          content: [{ type: "text", text: text2 }],
+          content: [{ type: "text", text: text3 }],
           clientTimeZone
         }, controller.signal);
         const outcome = await pump(sessionId, before.cursor, deadline, reporter, sink);
@@ -12449,23 +12781,23 @@ function mountTelegramRemote(ctx, config, deps) {
       }, controller.signal);
       if (observeSessionEvents) {
         await sink.chain;
-        for (const record3 of [...wait.output?.records ?? []].reverse()) {
-          if (record3?.event) enqueueSinkEvent(sink, record3.event);
+        for (const record4 of [...wait.output?.records ?? []].reverse()) {
+          if (record4?.event) enqueueSinkEvent(sink, record4.event);
         }
         await sink.chain;
       } else {
         const events = await readEventsSince(sessionId, afterSeq, wait.state?.cursor);
         if (events === void 0) {
           const records = [...wait.output?.records ?? []].reverse();
-          for (const record3 of records) {
-            const event = record3?.event;
+          for (const record4 of records) {
+            const event = record4?.event;
             if (!event || typeof event.seq !== "number" || event.seq <= afterSeq) continue;
             afterSeq = event.seq;
             await reporter.handle(event);
           }
         } else {
-          for (const record3 of events) {
-            const event = record3?.event;
+          for (const record4 of events) {
+            const event = record4?.event;
             if (!event || typeof event.seq !== "number" || event.seq <= afterSeq) continue;
             afterSeq = event.seq;
             await reporter.handle(event);
@@ -12502,9 +12834,9 @@ function mountTelegramRemote(ctx, config, deps) {
         cut = void 0;
       }
       const seen = /* @__PURE__ */ new Set();
-      return pages.flat().filter(isSequencedRecord).sort((left, right) => left.event.seq - right.event.seq).filter((record3) => {
-        if (record3.event.seq <= afterSeq || seen.has(record3.event.seq)) return false;
-        seen.add(record3.event.seq);
+      return pages.flat().filter(isSequencedRecord).sort((left, right) => left.event.seq - right.event.seq).filter((record4) => {
+        if (record4.event.seq <= afterSeq || seen.has(record4.event.seq)) return false;
+        seen.add(record4.event.seq);
         return true;
       });
     } catch (error) {
@@ -12534,8 +12866,8 @@ function mountTelegramRemote(ctx, config, deps) {
       await editQuietly(api, chatId, messageId, "\u2705 Xong");
     }
   }
-  async function handleCommand(api, chatId, text2) {
-    const { name: name2, argument } = parseCommand(text2);
+  async function handleCommand(api, chatId, text3) {
+    const { name: name2, argument } = parseCommand(text3);
     switch (name2) {
       case "start": {
         if (canPair()) {
@@ -12750,8 +13082,8 @@ ${entry.providerName} (${entry.provider})`);
           const suffix = marks.length > 0 ? `  ${marks.join(" \xB7 ")}` : "";
           lines.push(`${index + 1}. ${entry.model}${suffix}`);
         });
-        for (const failure4 of catalog.failures ?? []) {
-          lines.push(`\u26A0 ${failure4.name ?? failure4.id}: ${failure4.message}`);
+        for (const failure5 of catalog.failures ?? []) {
+          lines.push(`\u26A0 ${failure5.name ?? failure5.id}: ${failure5.message}`);
         }
         lines.push("", "Ch\u1EA1m n\xFAt b\xEAn d\u01B0\u1EDBi \u0111\u1EC3 ch\u1ECDn, ho\u1EB7c g\xF5 /model <s\u1ED1> hay /model provider/model[@effort].");
         await reply(api, chatId, lines.join("\n"), { keyboard: modelKeyboard(chatId, flat) });
@@ -12849,28 +13181,28 @@ ${entry.providerName} (${entry.provider})`);
   async function handleMessage(api, message3) {
     if (!message3?.chat) return;
     const chatId = String(message3.chat.id);
-    const text2 = typeof message3.text === "string" ? message3.text.trim() : "";
+    const text3 = typeof message3.text === "string" ? message3.text.trim() : "";
     if (message3.chat.type !== "private") {
       await api.sendMessage(chatId, "Bot n\xE0y ch\u1EC9 \u0111i\u1EC1u khi\u1EC3n DSH trong chat ri\xEAng.");
       return;
     }
-    const command = text2.startsWith("/") ? parseCommand(text2) : void 0;
+    const command = text3.startsWith("/") ? parseCommand(text3) : void 0;
     if (!isAllowed(chatId) && !(command?.name === "start" && canPair())) {
       if (!command) return;
       await reply(api, chatId, canPair() ? `\u{1F44B} G\u1EEDi /start \u0111\u1EC3 gh\xE9p n\u1ED1i chat n\xE0y v\u1EDBi DSH (chat id ${chatId}).` : `\u26D4 Chat ${chatId} kh\xF4ng n\u1EB1m trong danh s\xE1ch cho ph\xE9p.`);
       return;
     }
     if (command) {
-      await handleCommand(api, chatId, text2);
+      await handleCommand(api, chatId, text3);
       return;
     }
-    if (text2.length === 0) {
+    if (text3.length === 0) {
       await reply(api, chatId, "Hi\u1EC7n ch\u1EC9 h\u1ED7 tr\u1EE3 tin nh\u1EAFn v\u0103n b\u1EA3n.");
       return;
     }
     void enqueue(chatId, async () => {
       try {
-        await runPrompt(api, chatId, text2);
+        await runPrompt(api, chatId, text3);
       } catch (error) {
         logger.error("telegram-remote: prompt failed: %s", errorMessage3(error));
         await reply(api, chatId, `\u274C ${errorMessage3(error)}`).catch(() => {
@@ -12881,9 +13213,9 @@ ${entry.providerName} (${entry.provider})`);
   async function handleCallback(api, query) {
     const message3 = query?.message;
     const data = typeof query?.data === "string" ? query.data : "";
-    const answer = async (text2, showAlert = false) => {
+    const answer = async (text3, showAlert = false) => {
       try {
-        await api.answerCallbackQuery(query.id, text2 ? { text: text2, showAlert } : {});
+        await api.answerCallbackQuery(query.id, text3 ? { text: text3, showAlert } : {});
       } catch (error) {
         logger.warn("telegram-remote: answerCallbackQuery failed: %s", errorMessage3(error));
       }
@@ -13201,8 +13533,8 @@ ${entry.providerName} (${entry.provider})`);
     turnSinks.clear();
   };
 }
-function isSequencedRecord(record3) {
-  return record3?.event !== void 0 && typeof record3.event.seq === "number";
+function isSequencedRecord(record4) {
+  return record4?.event !== void 0 && typeof record4.event.seq === "number";
 }
 function requiredService(ctx, name2) {
   return ctx.get(name2);
@@ -13284,8 +13616,8 @@ async function loadOrCreateIdentity({ dir, keyFile = join10(dir, "device.key") }
   };
 }
 function signHello(identity, { ts = Date.now(), nonce = makeNonce(), deviceId = identity.deviceId, v = 1 } = {}) {
-  const text2 = helloSigningText({ v, deviceId, ts, nonce });
-  const sig = sign(null, Buffer.from(text2, "utf8"), identity.privateKey).toString("base64url");
+  const text3 = helloSigningText({ v, deviceId, ts, nonce });
+  const sig = sign(null, Buffer.from(text3, "utf8"), identity.privateKey).toString("base64url");
   return { v, deviceId, ts, nonce, sig };
 }
 
@@ -13332,16 +13664,16 @@ function errorCodeOf(body) {
   if (isObject2(error) && typeof error.code === "string") return error.code;
   return void 0;
 }
-function messageOf13(body, fallback) {
+function messageOf14(body, fallback) {
   const error = asRecord4(body).error;
   if (isObject2(error) && typeof error.message === "string" && error.message.length > 0) return error.message;
   return fallback;
 }
 async function readBody2(response) {
-  const text2 = await response.text();
-  if (text2.length === 0) return void 0;
+  const text3 = await response.text();
+  if (text3.length === 0) return void 0;
   try {
-    return JSON.parse(text2);
+    return JSON.parse(text3);
   } catch {
     return void 0;
   }
@@ -13440,7 +13772,7 @@ async function pairDevice(options) {
   });
   if (authorized.status !== 200 && authorized.status !== 201) {
     const code = errorCodeOf(authorized.body) ?? "pair/authorize-failed";
-    throw new PairingError(code, messageOf13(authorized.body, `relay answered HTTP ${authorized.status}`));
+    throw new PairingError(code, messageOf14(authorized.body, `relay answered HTTP ${authorized.status}`));
   }
   const authorizedBody = asRecord4(authorized.body);
   const deviceCode = authorizedBody.device_code;
@@ -13497,11 +13829,11 @@ async function pairDevice(options) {
       throw new PairingError("pair/expired", "the pairing code expired");
     }
     if (polled.status === 429) {
-      throw new PairingError("rate/limited", messageOf13(polled.body, "relay rate-limited pairing"));
+      throw new PairingError("rate/limited", messageOf14(polled.body, "relay rate-limited pairing"));
     }
     throw new PairingError(
       code ?? "pair/token-failed",
-      messageOf13(polled.body, `relay answered HTTP ${polled.status} while polling for a token`)
+      messageOf14(polled.body, `relay answered HTTP ${polled.status} while polling for a token`)
     );
   }
 }
@@ -13525,7 +13857,7 @@ async function refreshAccessToken({
   });
   if (response.status !== 200 || !hasAccessToken(response.body)) {
     const code = errorCodeOf(response.body) ?? "auth/invalid-token";
-    throw new PairingError(code, messageOf13(response.body, `token refresh failed with HTTP ${response.status}`));
+    throw new PairingError(code, messageOf14(response.body, `token refresh failed with HTTP ${response.status}`));
   }
   return response.body;
 }
@@ -13860,19 +14192,19 @@ var RemoteTransport = class {
       this.#safeSend(endFrame(frame.id, "error"));
       return;
     }
-    const record3 = {
+    const record4 = {
       id: frame.id,
       closed: false,
       cancelHandlers: /* @__PURE__ */ new Set()
     };
-    this.#streams.set(frame.id, record3);
+    this.#streams.set(frame.id, record4);
     const stream = {
       id: frame.id,
       get closed() {
-        return record3.closed;
+        return record4.closed;
       },
       push: (item, seq) => {
-        if (record3.closed) return false;
+        if (record4.closed) return false;
         try {
           this.#send(itemFrame(frame.id, item, seq));
           return true;
@@ -13885,8 +14217,8 @@ var RemoteTransport = class {
         this.#finishStream(frame.id, reason, true);
       },
       onCancel: (listener) => {
-        record3.cancelHandlers.add(listener);
-        return () => record3.cancelHandlers.delete(listener);
+        record4.cancelHandlers.add(listener);
+        return () => record4.cancelHandlers.delete(listener);
       }
     };
     try {
@@ -13900,16 +14232,16 @@ var RemoteTransport = class {
     }
   }
   #onStreamItem(frame) {
-    const record3 = this.#streams.get(frame.id);
-    if (record3 === void 0 || record3.closed) return;
+    const record4 = this.#streams.get(frame.id);
+    if (record4 === void 0 || record4.closed) return;
     this.logger.warn("web-remote: unexpected item for stream %s", frame.id);
   }
   #onStreamEnd(frame, reason) {
-    const record3 = this.#streams.get(frame.id);
-    if (record3 === void 0) return;
-    record3.closed = true;
+    const record4 = this.#streams.get(frame.id);
+    if (record4 === void 0) return;
+    record4.closed = true;
     this.#streams.delete(frame.id);
-    for (const listener of [...record3.cancelHandlers]) {
+    for (const listener of [...record4.cancelHandlers]) {
       try {
         listener(reason);
       } catch (error) {
@@ -13918,9 +14250,9 @@ var RemoteTransport = class {
     }
   }
   #finishStream(id, reason, sendEnd) {
-    const record3 = this.#streams.get(id);
-    if (record3 === void 0) return;
-    record3.closed = true;
+    const record4 = this.#streams.get(id);
+    if (record4 === void 0) return;
+    record4.closed = true;
     this.#streams.delete(id);
     if (sendEnd) this.#safeSend(endFrame(id, reason));
   }
@@ -13987,10 +14319,10 @@ var RemoteTransport = class {
     }
   }
   #closeStreams(reason) {
-    for (const [id, record3] of [...this.#streams]) {
-      record3.closed = true;
+    for (const [id, record4] of [...this.#streams]) {
+      record4.closed = true;
       this.#streams.delete(id);
-      for (const listener of [...record3.cancelHandlers]) {
+      for (const listener of [...record4.cancelHandlers]) {
         try {
           listener(reason);
         } catch {
@@ -14252,13 +14584,13 @@ var WebRemoteBridge = class {
   }
   async #prompt(args) {
     const sessionId = requireSessionId(args);
-    const text2 = requireString2(args.text, "text", 1, PROMPT_TEXT_LIMIT);
-    if (text2.trim().length === 0) throw new ProtocolError("bad-request", '"text" must not be blank');
+    const text3 = requireString2(args.text, "text", 1, PROMPT_TEXT_LIMIT);
+    if (text3.trim().length === 0) throw new ProtocolError("bad-request", '"text" must not be blank');
     const request = {
       requestId: nonEmptyString(args.requestId) ? args.requestId : randomUUID4(),
       sessionId,
       mode: args.mode === "steer" ? "steer" : "queue",
-      content: [{ type: "text", text: text2 }],
+      content: [{ type: "text", text: text3 }],
       clientTimeZone: this.clientTimeZone
     };
     return this.sessionController.prompt(request, this.#lifecycle.signal);
@@ -14425,13 +14757,13 @@ function normalizeAnswers(questions, answers) {
 // src/features/web-remote-routes.ts
 var WEB_REMOTE_PATH_PREFIX = "/api/personal-hub-web-remote";
 var WEB_REMOTE_ENDPOINTS = ["state", "settingsSet", "pair", "pairCancel", "unpair"];
-var ROW_PACKAGE2 = "@onetwoten/doct-dsh-plugin";
+var ROW_PACKAGE3 = "@onetwoten/doct-dsh-plugin";
 var MAX_DEVICE_NAME = 80;
 var MAX_RELAY_URL = 2048;
 function mountWebRemoteRoutes(ctx, deps) {
   const connection = ctx.get("connection");
   if (connection?.fetch !== void 0 && typeof connection.fetch.register === "function") {
-    return registerRoutes2(ctx, connection.fetch.register.bind(connection.fetch), deps);
+    return registerRoutes3(ctx, connection.fetch.register.bind(connection.fetch), deps);
   }
   if (typeof ctx.inject !== "function") {
     deps.logger.info("web-remote: the connection service is absent, so the settings card has no Host side");
@@ -14447,10 +14779,10 @@ function mountWebRemoteRoutes(ctx, deps) {
         deps.logger.warn("web-remote: the connection service exposes no Fetch routes; the settings card has no Host side");
         return;
       }
-      routeDisposer = registerRoutes2(ctx, scopedConnection.fetch.register.bind(scopedConnection.fetch), deps);
+      routeDisposer = registerRoutes3(ctx, scopedConnection.fetch.register.bind(scopedConnection.fetch), deps);
     });
   } catch (error) {
-    deps.logger.warn("web-remote: cannot wait for the connection service: %s", messageOf14(error));
+    deps.logger.warn("web-remote: cannot wait for the connection service: %s", messageOf15(error));
     return () => {
     };
   }
@@ -14458,7 +14790,7 @@ function mountWebRemoteRoutes(ctx, deps) {
     try {
       routeDisposer?.();
     } catch (error) {
-      deps.logger.warn("web-remote: route disposal failed: %s", messageOf14(error));
+      deps.logger.warn("web-remote: route disposal failed: %s", messageOf15(error));
     }
     routeDisposer = void 0;
     try {
@@ -14467,7 +14799,7 @@ function mountWebRemoteRoutes(ctx, deps) {
     }
   };
 }
-function registerRoutes2(ctx, register, deps) {
+function registerRoutes3(ctx, register, deps) {
   const disposers = [];
   for (const endpoint of WEB_REMOTE_ENDPOINTS) {
     const route = {
@@ -14477,15 +14809,15 @@ function registerRoutes2(ctx, register, deps) {
       fetch: async (request) => {
         const payload = await readJsonPayload(request);
         if (payload === void 0) {
-          return jsonResponse(failure3("input/invalid", "The request body is not valid JSON"));
+          return jsonResponse(failure4("input/invalid", "The request body is not valid JSON"));
         }
-        return jsonResponse(await dispatch2(ctx, deps, endpoint, payload));
+        return jsonResponse(await dispatch3(ctx, deps, endpoint, payload));
       }
     };
     try {
       disposers.push(register(route));
     } catch (error) {
-      deps.logger.error("web-remote: cannot register %s: %s", route.path, messageOf14(error));
+      deps.logger.error("web-remote: cannot register %s: %s", route.path, messageOf15(error));
     }
   }
   if (disposers.length === 0) {
@@ -14498,18 +14830,18 @@ function registerRoutes2(ctx, register, deps) {
       try {
         dispose();
       } catch (error) {
-        deps.logger.warn("web-remote: route dispose failed: %s", messageOf14(error));
+        deps.logger.warn("web-remote: route dispose failed: %s", messageOf15(error));
       }
     }
   };
 }
-async function dispatch2(ctx, deps, endpoint, payload) {
+async function dispatch3(ctx, deps, endpoint, payload) {
   try {
     switch (endpoint) {
       case "state":
-        return { ok: true, value: cardState2(ctx, deps) };
+        return { ok: true, value: cardState3(ctx, deps) };
       case "settingsSet":
-        return { ok: true, value: await settingsSet2(ctx, deps, payload) };
+        return { ok: true, value: await settingsSet3(ctx, deps, payload) };
       case "pair":
         await deps.pair();
         return { ok: true, value: actionResult(deps) };
@@ -14520,16 +14852,16 @@ async function dispatch2(ctx, deps, endpoint, payload) {
         await deps.unpair();
         return { ok: true, value: actionResult(deps) };
       default:
-        return failure3("input/unknown-endpoint", `Unknown Web Remote route "${String(endpoint)}"`);
+        return failure4("input/unknown-endpoint", `Unknown Web Remote route "${String(endpoint)}"`);
     }
   } catch (error) {
-    deps.logger.warn("web-remote: %s failed: %s", endpoint, messageOf14(error));
-    return failureOf3(error);
+    deps.logger.warn("web-remote: %s failed: %s", endpoint, messageOf15(error));
+    return failureOf4(error);
   }
 }
-function cardState2(ctx, deps) {
+function cardState3(ctx, deps) {
   return {
-    writable: editorOf2(ctx) !== void 0,
+    writable: editorOf3(ctx) !== void 0,
     settings: deps.settings(),
     status: deps.status()
   };
@@ -14537,26 +14869,26 @@ function cardState2(ctx, deps) {
 function actionResult(deps) {
   return { state: deps.status().state };
 }
-async function settingsSet2(ctx, deps, payload) {
-  const editor = editorOf2(ctx);
+async function settingsSet3(ctx, deps, payload) {
+  const editor = editorOf3(ctx);
   if (editor === void 0) {
     throw new ProtocolError("config/unavailable", "This build cannot edit configuration from the UI");
   }
   const current = deps.settings();
-  const next = mergeSettings2(current, payload);
-  if (sameSettings2(current, next)) return { settings: current };
-  const entry = editor.entries().find((row) => row?.options?.name === ROW_PACKAGE2);
+  const next = mergeSettings3(current, payload);
+  if (sameSettings3(current, next)) return { settings: current };
+  const entry = editor.entries().find((row) => row?.options?.name === ROW_PACKAGE3);
   if (entry === void 0) {
     throw new ProtocolError("config/unknown-entry", "The plugin row is missing from this profile configuration");
   }
-  await editor.edit(entry, (raw) => writeRow2(raw, next));
+  await editor.edit(entry, (raw) => writeRow3(raw, next));
   return { settings: next };
 }
-function editorOf2(ctx) {
+function editorOf3(ctx) {
   const service = ctx.get("configEditor");
   return service !== void 0 && typeof service.edit === "function" && typeof service.entries === "function" ? service : void 0;
 }
-function mergeSettings2(current, payload) {
+function mergeSettings3(current, payload) {
   let enabled = current.enabled;
   if (payload.enabled !== void 0) {
     if (typeof payload.enabled !== "boolean") {
@@ -14564,9 +14896,9 @@ function mergeSettings2(current, payload) {
     }
     enabled = payload.enabled;
   }
-  const relayUrl = payload.relayUrl === void 0 ? current.relayUrl : text(payload.relayUrl, "relayUrl", MAX_RELAY_URL);
+  const relayUrl = payload.relayUrl === void 0 ? current.relayUrl : text2(payload.relayUrl, "relayUrl", MAX_RELAY_URL);
   if (relayUrl.length > 0) relayEndpoints(relayUrl);
-  const rawName = payload.deviceName === void 0 ? current.deviceName : text(payload.deviceName, "deviceName", MAX_DEVICE_NAME);
+  const rawName = payload.deviceName === void 0 ? current.deviceName : text2(payload.deviceName, "deviceName", MAX_DEVICE_NAME);
   const deviceName = rawName.trim();
   let autoPair = current.autoPair;
   if (payload.autoPair !== void 0) {
@@ -14583,7 +14915,7 @@ function mergeSettings2(current, payload) {
     autoPair
   };
 }
-function text(value, name2, max) {
+function text2(value, name2, max) {
   if (typeof value !== "string") throw new ProtocolError("input/invalid", `${name2} must be a string`);
   const trimmed = value.trim();
   if (trimmed.length > max) {
@@ -14591,15 +14923,15 @@ function text(value, name2, max) {
   }
   return trimmed;
 }
-function sameSettings2(left, right) {
+function sameSettings3(left, right) {
   return left.enabled === right.enabled && left.relayUrl === right.relayUrl && left.deviceName === right.deviceName && left.autoPair === right.autoPair;
 }
-function writeRow2(raw, settings) {
-  const row = record2(raw);
+function writeRow3(raw, settings) {
+  const row = record3(raw);
   return {
     ...row,
     webRemote: {
-      ...record2(row.webRemote),
+      ...record3(row.webRemote),
       enabled: settings.enabled,
       relayUrl: settings.relayUrl,
       deviceName: settings.deviceName,
@@ -14607,19 +14939,19 @@ function writeRow2(raw, settings) {
     }
   };
 }
-function record2(value) {
+function record3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
-function failure3(code, message3) {
+function failure4(code, message3) {
   return { ok: false, error: { code, message: message3 } };
 }
-function failureOf3(error) {
+function failureOf4(error) {
   if (error instanceof ProtocolError || error instanceof PairingError) {
-    return failure3(error.code, error.message);
+    return failure4(error.code, error.message);
   }
-  return failure3("system/failed", messageOf14(error));
+  return failure4("system/failed", messageOf15(error));
 }
-function messageOf14(error) {
+function messageOf15(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -14683,9 +15015,9 @@ function mountWebRemote(ctx, config, deps = {}) {
   function publish(patch) {
     published = { ...published, ...patch, updatedAt: new Date(now()).toISOString() };
     const snapshot = { ...published };
-    const text2 = JSON.stringify(snapshot);
-    if (text2 === lastPublished) return;
-    lastPublished = text2;
+    const text3 = JSON.stringify(snapshot);
+    if (text3 === lastPublished) return;
+    lastPublished = text3;
     writeChain = writeChain.then(() => writeJsonFile(statusFile, snapshot)).then(() => {
       rewriteAttempts = 0;
     }).catch((error) => {
@@ -15015,7 +15347,7 @@ function mountWebRemote(ctx, config, deps = {}) {
     const attempt = pairingAttempt;
     setTimeout(() => {
       if (stopped) return;
-      void pair().then((paired) => paired ? connect() : void 0).catch((failure4) => reportError("re-pairing failed", failure4));
+      void pair().then((paired) => paired ? connect() : void 0).catch((failure5) => reportError("re-pairing failed", failure5));
     }, Math.min(3e4, 1500 * Math.max(1, attempt))).unref?.();
   }
   async function getAccessToken() {
@@ -15090,9 +15422,9 @@ function mountWebRemote(ctx, config, deps = {}) {
     }
   }
   function reportError(context, error) {
-    const text2 = message(error);
-    publish({ state: "error", lastError: `${context}: ${text2}` });
-    logger.error("web-remote: %s: %s", context, text2);
+    const text3 = message(error);
+    publish({ state: "error", lastError: `${context}: ${text3}` });
+    logger.error("web-remote: %s: %s", context, text3);
   }
   function dispose() {
     if (stopped) return;
@@ -15145,7 +15477,7 @@ var FEATURES = [
   { key: "webRemote", label: "Web Remote", mountWhenDisabled: true },
   { key: "autoArchive", label: "Automatic archive", mountWhenDisabled: true },
   { key: "opencodeSubagent", label: "Live OpenCode Go subagent models" },
-  { key: "mcp", label: "MCP server" }
+  { key: "mcp", label: "MCP server", mountWhenDisabled: true }
 ];
 function mountFeature(ctx, settings, key, deps) {
   switch (key) {

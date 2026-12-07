@@ -545,6 +545,33 @@
     webRemoteStateError: "Error",
     webRemoteStateStopped: "Stopped",
     webRemoteStateDisconnected: "Disconnected",
+    /* MCP server */
+    mcpTitle: "MCP server",
+    mcpSummary: "Other coding agents call this DSH through a local MCP server; pick the model their tasks run.",
+    mcpStateDisabled: "MCP server is off. Turn it on in the plugin configuration, then reload.",
+    mcpStateStarting: "Starting\u2026",
+    mcpStateListening: "Listening at {url}",
+    mcpStateError: "Failed to start: {message}",
+    mcpStateStopped: "Stopped",
+    mcpDisabledHint: "The model below is saved now and used as soon as the server is turned on.",
+    mcpModelLabel: "Default model for MCP tasks",
+    mcpModelHint: "A task that names no model runs this route; a caller can still override it per task. Choose the first entry to keep the Session default model.",
+    mcpModelSessionDefault: "Session default model",
+    mcpModelMissing: "{route} (not in the catalog)",
+    mcpEffortLabel: "Reasoning effort",
+    mcpEffortModelDefault: "Model default",
+    mcpEffortUnknown: "{effort} (configured)",
+    mcpEffortNone: "This model advertises no reasoning efforts.",
+    mcpCatalogEmpty: "The model catalog is empty; check that a provider is signed in.",
+    mcpCatalogFailed: "Cannot read the model catalog: {message}",
+    mcpRefreshCatalog: "Refresh models",
+    mcpLoading: "Loading MCP settings\u2026",
+    mcpUnavailable: "The MCP settings route is unavailable in this build.",
+    mcpReadOnly: "This profile cannot be edited from the UI.",
+    mcpStale: "The last refresh failed; the status line may be out of date.",
+    mcpSave: "Save MCP settings",
+    mcpSaved: "MCP settings saved.",
+    mcpSaveFailed: "Cannot save MCP settings: {message}",
     /* Automatic archive */
     aaTitle: "Automatic archive",
     aaSummary: "Archive chats nobody has written to for a while",
@@ -1071,6 +1098,33 @@
     webRemoteStateError: "L\u1ED7i",
     webRemoteStateStopped: "\u0110\xE3 d\u1EEBng",
     webRemoteStateDisconnected: "\u0110\xE3 ng\u1EAFt k\u1EBFt n\u1ED1i",
+    /* MCP server */
+    mcpTitle: "MCP server",
+    mcpSummary: "Agent coding kh\xE1c g\u1ECDi v\xE0o DSH qua MCP server n\u1ED9i b\u1ED9; ch\u1ECDn model cho c\xE1c task c\u1EE7a h\u1ECD.",
+    mcpStateDisabled: "MCP server \u0111ang t\u1EAFt. B\u1EADt trong c\u1EA5u h\xECnh plugin r\u1ED3i t\u1EA3i l\u1EA1i.",
+    mcpStateStarting: "\u0110ang kh\u1EDFi \u0111\u1ED9ng\u2026",
+    mcpStateListening: "\u0110ang nghe t\u1EA1i {url}",
+    mcpStateError: "Kh\xF4ng kh\u1EDFi \u0111\u1ED9ng \u0111\u01B0\u1EE3c: {message}",
+    mcpStateStopped: "\u0110\xE3 d\u1EEBng",
+    mcpDisabledHint: "Model b\xEAn d\u01B0\u1EDBi \u0111\u01B0\u1EE3c l\u01B0u ngay v\xE0 d\xF9ng ngay khi server \u0111\u01B0\u1EE3c b\u1EADt.",
+    mcpModelLabel: "Model m\u1EB7c \u0111\u1ECBnh cho task MCP",
+    mcpModelHint: "Task kh\xF4ng t\u1EF1 ch\u1ECDn model s\u1EBD ch\u1EA1y route n\xE0y; ng\u01B0\u1EDDi g\u1ECDi v\u1EABn ghi \u0111\xE8 \u0111\u01B0\u1EE3c cho t\u1EEBng task. Ch\u1ECDn m\u1EE5c \u0111\u1EA7u ti\xEAn \u0111\u1EC3 gi\u1EEF model m\u1EB7c \u0111\u1ECBnh c\u1EE7a phi\xEAn.",
+    mcpModelSessionDefault: "Model m\u1EB7c \u0111\u1ECBnh c\u1EE7a phi\xEAn",
+    mcpModelMissing: "{route} (kh\xF4ng c\xF3 trong catalog)",
+    mcpEffortLabel: "M\u1EE9c suy lu\u1EADn",
+    mcpEffortModelDefault: "M\u1EB7c \u0111\u1ECBnh c\u1EE7a model",
+    mcpEffortUnknown: "{effort} (\u0111ang c\u1EA5u h\xECnh)",
+    mcpEffortNone: "Model n\xE0y kh\xF4ng c\xF4ng b\u1ED1 m\u1EE9c suy lu\u1EADn n\xE0o.",
+    mcpCatalogEmpty: "Catalog model \u0111ang r\u1ED7ng; ki\u1EC3m tra xem \u0111\xE3 \u0111\u0103ng nh\u1EADp provider ch\u01B0a.",
+    mcpCatalogFailed: "Kh\xF4ng \u0111\u1ECDc \u0111\u01B0\u1EE3c catalog model: {message}",
+    mcpRefreshCatalog: "L\xE0m m\u1EDBi model",
+    mcpLoading: "\u0110ang t\u1EA3i c\u1EA5u h\xECnh MCP\u2026",
+    mcpUnavailable: "B\u1EA3n d\u1EF1ng n\xE0y kh\xF4ng c\xF3 route c\u1EA5u h\xECnh MCP.",
+    mcpReadOnly: "Profile n\xE0y kh\xF4ng s\u1EEDa \u0111\u01B0\u1EE3c t\u1EEB giao di\u1EC7n.",
+    mcpStale: "L\u1EA7n l\xE0m m\u1EDBi v\u1EEBa r\u1ED3i th\u1EA5t b\u1EA1i; d\xF2ng tr\u1EA1ng th\xE1i c\xF3 th\u1EC3 \u0111\xE3 c\u0169.",
+    mcpSave: "L\u01B0u c\u1EA5u h\xECnh MCP",
+    mcpSaved: "\u0110\xE3 l\u01B0u c\u1EA5u h\xECnh MCP.",
+    mcpSaveFailed: "Kh\xF4ng l\u01B0u \u0111\u01B0\u1EE3c c\u1EA5u h\xECnh MCP: {message}",
     /* Tự động lưu trữ */
     aaTitle: "T\u1EF1 \u0111\u1ED9ng l\u01B0u tr\u1EEF",
     aaSummary: "L\u01B0u tr\u1EEF chat l\xE2u ng\xE0y kh\xF4ng c\xF3 tin nh\u1EAFn m\u1EDBi",
@@ -1106,6 +1160,7 @@
   var GIT_PATH = "api/personal-hub-git";
   var WEB_REMOTE_PATH = "api/personal-hub-web-remote";
   var AUTO_ARCHIVE_PATH = "api/personal-hub-auto-archive";
+  var MCP_PATH = "api/personal-hub-mcp";
   var GitRequestError = class extends Error {
     code;
     details;
@@ -1171,6 +1226,13 @@
       state: (payload) => call("state", payload),
       settingsSet: (payload) => call("settingsSet", payload),
       runNow: (payload) => call("runNow", payload)
+    };
+  }
+  function createMcpApi(call = createCaller(MCP_PATH)) {
+    return {
+      state: (payload) => call("state", payload),
+      catalog: (payload) => call("catalog", payload),
+      settingsSet: (payload) => call("settingsSet", payload)
     };
   }
   function createGitApi(call) {
@@ -3029,6 +3091,288 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
       props.error.length > 0 ? h("p", { className: "ph-error-text" }, props.error) : null,
       props.notice.length > 0 ? h("p", { className: "ph-ok" }, props.notice) : null
     );
+  }
+
+  // src/client/mcp.tsx
+  function emptyMcpCardState() {
+    return {
+      writable: false,
+      settings: { enabled: false, provider: "", model: "", reasoningEffort: "" },
+      server: {
+        enabled: false,
+        state: "disabled",
+        transport: null,
+        url: null,
+        lastError: null,
+        tasks: { total: 0, running: 0 }
+      }
+    };
+  }
+  function draftOf2(settings) {
+    return {
+      provider: settings.provider,
+      model: settings.model,
+      reasoningEffort: settings.reasoningEffort
+    };
+  }
+  function modelValue(provider, model) {
+    return `${provider}/${model}`;
+  }
+  function splitModelValue(value) {
+    const slash = value.indexOf("/");
+    if (slash <= 0 || slash === value.length - 1) return void 0;
+    return { provider: value.slice(0, slash), model: value.slice(slash + 1) };
+  }
+  function findModel(groups, provider, model) {
+    return groups.find((group) => group.id === provider)?.models.find((candidate) => candidate.id === model);
+  }
+  function McpCard(props) {
+    const { t, api } = props;
+    const [loaded, setLoaded] = useState(void 0);
+    const [catalog, setCatalog] = useState(void 0);
+    const [catalogError, setCatalogError] = useState("");
+    const [draft, setDraft] = useState(void 0);
+    const [dirty, setDirty] = useState(false);
+    const [busy, setBusy] = useState("");
+    const [error, setError] = useState("");
+    const [notice, setNotice] = useState("");
+    const [loadError, setLoadError] = useState("");
+    const visible = useDocumentVisible();
+    const reload = useCallback(async () => {
+      try {
+        const snapshot = await api.state({});
+        setLoaded(snapshot);
+        setLoadError("");
+      } catch (failure) {
+        setLoadError(messageOf(failure));
+      }
+    }, [api]);
+    const reloadCatalog = useCallback(async () => {
+      try {
+        const answer = await api.catalog({});
+        setCatalog(answer);
+        setCatalogError("");
+      } catch (failure) {
+        setCatalogError(messageOf(failure));
+      }
+    }, [api]);
+    useEffect(() => {
+      void reloadCatalog();
+    }, [reloadCatalog]);
+    useEffect(() => {
+      let alive = true;
+      const load = async () => {
+        await reload();
+        if (!alive) return;
+      };
+      void load();
+      if (!visible) {
+        return () => {
+          alive = false;
+        };
+      }
+      const timer = setInterval(() => void load(), 5e3);
+      return () => {
+        alive = false;
+        clearInterval(timer);
+      };
+    }, [reload, visible]);
+    useEffect(() => {
+      if (loaded === void 0 || dirty) return;
+      setDraft(draftOf2(loaded.settings));
+    }, [loaded, dirty]);
+    const changeDraft = (patch) => {
+      setDraft((current) => ({ ...current ?? draftOf2(emptyMcpCardState().settings), ...patch }));
+      setDirty(true);
+      setNotice("");
+      setError("");
+    };
+    const save = () => {
+      const value = draft ?? draftOf2(emptyMcpCardState().settings);
+      setBusy("save");
+      setError("");
+      setNotice("");
+      void (async () => {
+        try {
+          const answer = await api.settingsSet(value);
+          setLoaded((current) => current === void 0 ? current : { ...current, settings: { ...current.settings, ...answer.settings } });
+          setDraft(draftOf2(answer.settings));
+          setNotice(t("mcpSaved"));
+          setDirty(false);
+        } catch (failure) {
+          const code = codeOf(failure);
+          if (code === "connection/failed" || code === "connection/empty") {
+            setDirty(false);
+            setNotice(t("mcpSaved"));
+          } else {
+            setError(t("mcpSaveFailed", { message: messageOf(failure) }));
+          }
+        } finally {
+          setBusy("");
+        }
+      })();
+    };
+    if (props.view === "summary") return h("span", null, t("mcpSummary"));
+    if (loaded === void 0) {
+      return h(
+        "div",
+        { "data-personal-hub-mcp": true, style: { display: "flex", flexDirection: "column", gap: "6px" } },
+        h("div", { className: "ph-setting-head" }, t("mcpTitle")),
+        h("p", { className: "ph-hint" }, loadError.length > 0 ? t("mcpUnavailable") : t("mcpLoading"))
+      );
+    }
+    return h(McpSettingsForm, {
+      t,
+      state: loaded,
+      catalog,
+      catalogError,
+      draft: draft ?? draftOf2(loaded.settings),
+      dirty,
+      busy,
+      error,
+      notice,
+      stale: loadError.length > 0,
+      onDraft: changeDraft,
+      onSave: save,
+      onReloadCatalog: () => void reloadCatalog()
+    });
+  }
+  function McpSettingsForm(props) {
+    const { t, state, catalog, draft } = props;
+    const groups = catalog?.groups ?? [];
+    const configured = draft.provider.length > 0 && draft.model.length > 0;
+    const selectedValue = configured ? modelValue(draft.provider, draft.model) : "";
+    const selectedModel = configured ? findModel(groups, draft.provider, draft.model) : void 0;
+    const knownRoute = selectedModel !== void 0;
+    const efforts = selectedModel?.reasoning?.efforts ?? [];
+    const effortKnown = draft.reasoningEffort.length === 0 || efforts.some((effort) => effort.id === draft.reasoningEffort);
+    const disabled = !state.writable || props.busy.length > 0;
+    const status = describeServer(state, t);
+    const chooseModel = (event) => {
+      const route = splitModelValue(String(event?.target?.value ?? ""));
+      if (route === void 0) {
+        props.onDraft({ provider: "", model: "", reasoningEffort: "" });
+        return;
+      }
+      props.onDraft({ provider: route.provider, model: route.model, reasoningEffort: "" });
+    };
+    const chooseEffort = (event) => {
+      props.onDraft({ reasoningEffort: String(event?.target?.value ?? "") });
+    };
+    return h(
+      "div",
+      {
+        "data-personal-hub-mcp": true,
+        className: "ph-setting",
+        style: { display: "flex", flexDirection: "column", gap: "8px" }
+      },
+      h("div", { className: "ph-setting-head" }, t("mcpTitle")),
+      h("p", { className: "ph-hint" }, status),
+      state.server.enabled ? null : h("p", { className: "ph-hint" }, t("mcpDisabledHint")),
+      h(
+        "label",
+        { className: "ph-field" },
+        h("span", { className: "ph-field-label" }, t("mcpModelLabel")),
+        h(
+          "select",
+          {
+            className: "ph-select",
+            value: selectedValue,
+            disabled,
+            "aria-label": t("mcpModelLabel"),
+            onChange: (event) => {
+              if (!disabled) chooseModel(event);
+            }
+          },
+          h("option", { value: "" }, t("mcpModelSessionDefault")),
+          ...groups.map((group) => h(
+            "optgroup",
+            { label: group.name },
+            ...group.models.map((model) => h("option", {
+              value: modelValue(group.id, model.id),
+              title: model.description ?? model.name
+            }, model.name))
+          )),
+          configured && !knownRoute ? h(
+            "option",
+            { value: selectedValue },
+            catalog === void 0 ? selectedValue : t("mcpModelMissing", { route: selectedValue })
+          ) : null
+        )
+      ),
+      h("p", { className: "ph-hint" }, t("mcpModelHint")),
+      h(
+        "label",
+        { className: "ph-field" },
+        h("span", { className: "ph-field-label" }, t("mcpEffortLabel")),
+        h(
+          "select",
+          {
+            className: "ph-select",
+            value: draft.reasoningEffort,
+            disabled: disabled || !configured || efforts.length === 0 && draft.reasoningEffort.length === 0,
+            "aria-label": t("mcpEffortLabel"),
+            onChange: (event) => {
+              if (!disabled) chooseEffort(event);
+            }
+          },
+          h("option", { value: "" }, t("mcpEffortModelDefault")),
+          ...efforts.map((effort) => h("option", {
+            value: effort.id,
+            title: effort.description ?? effort.name
+          }, effort.name)),
+          draft.reasoningEffort.length > 0 && !effortKnown ? h("option", { value: draft.reasoningEffort }, t("mcpEffortUnknown", { effort: draft.reasoningEffort })) : null
+        ),
+        knownRoute && efforts.length === 0 && catalog !== void 0 ? h("p", { className: "ph-hint" }, t("mcpEffortNone")) : null
+      ),
+      props.catalogError.length > 0 ? h("p", { className: "ph-hint" }, t("mcpCatalogFailed", { message: props.catalogError })) : null,
+      ...(catalog?.failures ?? []).map((failure) => h(
+        "p",
+        { className: "ph-hint" },
+        `${failure.name}: ${failure.message}`
+      )),
+      catalog === void 0 || groups.length > 0 ? null : h("p", { className: "ph-hint" }, t("mcpCatalogEmpty")),
+      h(
+        "div",
+        { className: "ph-row" },
+        h("button", {
+          className: "ph-primary",
+          type: "button",
+          disabled: disabled || !props.dirty,
+          onClick: () => {
+            if (!disabled) props.onSave();
+          }
+        }, props.busy === "save" ? t("saving") : t("mcpSave")),
+        h("button", {
+          className: "ph-button",
+          type: "button",
+          disabled,
+          onClick: () => {
+            if (!disabled) props.onReloadCatalog();
+          }
+        }, t("mcpRefreshCatalog"))
+      ),
+      props.notice.length > 0 ? h("p", { className: "ph-ok" }, props.notice) : null,
+      props.error.length > 0 ? h("p", { className: "ph-error-text" }, props.error) : null,
+      !state.writable ? h("p", { className: "ph-hint" }, t("mcpReadOnly")) : null,
+      props.stale ? h("p", { className: "ph-hint" }, t("mcpStale")) : null
+    );
+  }
+  function describeServer(state, t) {
+    const server = state.server;
+    if (!server.enabled) return t("mcpStateDisabled");
+    switch (server.state) {
+      case "listening":
+        return t("mcpStateListening", { url: server.url ?? "\u2014" });
+      case "error":
+        return t("mcpStateError", { message: server.lastError ?? "" });
+      case "starting":
+        return t("mcpStateStarting");
+      case "stopped":
+        return t("mcpStateStopped");
+      default:
+        return t("mcpStateDisabled");
+    }
   }
 
   // src/client/worktree.tsx
@@ -12135,6 +12479,8 @@ ${repo.description}`}${error}`,
         MergeSettingsCard,
         AutoArchiveCard,
         AutoArchiveForm,
+        McpCard,
+        McpSettingsForm,
         WorktreeHero,
         WorktreeOption,
         WorktreeDock,
@@ -12176,6 +12522,7 @@ ${repo.description}`}${error}`,
         const api = createGitApi(createGitCaller());
         const webRemote = createWebRemoteApi();
         const autoArchive = createAutoArchiveApi();
+        const mcp = createMcpApi();
         ctx.effect(() => installStyles(), "personal-hub: styles");
         ctx.effect(
           () => ctx.slots.inject("plugins.row.config", () => registerSlot(ctx, {
@@ -12193,7 +12540,8 @@ ${repo.description}`}${error}`,
               clear: controller.clear,
               api,
               webRemote,
-              autoArchive
+              autoArchive,
+              mcp
             })
           }, PersonalHubCard)),
           "personal-hub: row config card"
@@ -12294,6 +12642,7 @@ ${repo.description}`}${error}`,
         { style: { display: "flex", flexDirection: "column", gap: "4px" } },
         h("span", null, t("summary")),
         h("span", { className: "ph-hint" }, t("webRemoteSummary")),
+        h("span", { className: "ph-hint" }, t("mcpSummary")),
         h("span", { className: "ph-hint" }, t("gitSettingsSummary")),
         h("span", { className: "ph-hint" }, t("aaSummary"))
       );
@@ -12304,6 +12653,8 @@ ${repo.description}`}${error}`,
       h(TelegramCard, props),
       h("div", { style: { borderTop: "1px solid var(--dsw-alias-border-l3)" } }),
       h(WebRemoteCard, { api: props.webRemote, t }),
+      h("div", { style: { borderTop: "1px solid var(--dsw-alias-border-l3)" } }),
+      h(McpCard, { api: props.mcp, t }),
       h("div", { style: { borderTop: "1px solid var(--dsw-alias-border-l3)" } }),
       h(MergeSettingsCard, { api: props.api, t }),
       h("div", { style: { borderTop: "1px solid var(--dsw-alias-border-l3)" } }),
