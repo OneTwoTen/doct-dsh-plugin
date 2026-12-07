@@ -1,0 +1,49 @@
+# Kiểm tra plugin trên mọi pull request và trên main.
+#
+# Trước đây kết quả `npm run check` trong mô tả PR là chạy tay: repo không có
+# workflow nào, nên một PR có thể được gộp mà không ai biết typecheck/build/test
+# còn xanh hay không. Workflow này lặp lại đúng lệnh đó (`npm run check` = tsc +
+# node scripts/build.mjs + node --test "test/*.test.ts") trên Node 22 — cùng dòng
+# Node mà plugin được chạy tại máy — với cache npm theo plugin/package-lock.json.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Một nhánh mới đẩy lên huỷ lượt chạy cũ của chính nó, để kết quả trên PR luôn
+# phản ánh commit mới nhất thay vì xếp hàng sau các lượt đã lỗi thời.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plugin:
+    name: plugin — typecheck, build, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: plugin
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: plugin/package-lock.json
+
+      # `npm ci` cài đúng theo lockfile và fail nếu lockfile lệch package.json,
+      # nên bước này cũng chặn luôn lockfile bị quên cập nhật.
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck, build, test
+        run: npm run check
