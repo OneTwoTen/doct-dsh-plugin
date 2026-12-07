@@ -1,9 +1,31 @@
 {
-  "name": "@local/personal-hub",
+  "name": "@onetwenten/personal-hub",
   "version": "0.12.0",
-  "private": true,
   "type": "module",
   "description": "Personal DeepSeek Harness plugin: remote control from Telegram or the phone-first Web Remote bridge, a Git panel with diffs, pull requests, issues, AI-drafted change requests, per-Session worktrees, and merge cleanup, plus automatic archiving of chats nobody has touched for a while.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OneTwoTen/doct-dsh-plugin.git",
+    "directory": "plugin"
+  },
+  "homepage": "https://github.com/OneTwoTen/doct-dsh-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/OneTwoTen/doct-dsh-plugin/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "dsh-plugin",
+    "dsh-bundle",
+    "telegram",
+    "git",
+    "worktree",
+    "web-remote"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.1 <0.3.0"
+  },
   "exports": {
     ".": "./dist/index.js",
     "./client": "./dist/client.js",
@@ -30,12 +52,17 @@
       ]
     }
   },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "node scripts/build.mjs && node --test \"test/*.test.ts\"",
     "test:unit": "node --test \"test/*.test.ts\"",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "prepublishOnly": "npm run build"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

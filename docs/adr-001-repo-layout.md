@@ -33,7 +33,7 @@ Lý do:
 
 ```
 doct-dsh-plugin/                 # repo root (không publish)
-├── plugin/                      # giữ nguyên: @local/personal-hub
+├── plugin/                      # giữ nguyên: @onetwenten/personal-hub
 │   ├── src/index.ts
 │   ├── src/features/telegram-remote.ts
 │   ├── src/features/web-remote.ts        # mới
