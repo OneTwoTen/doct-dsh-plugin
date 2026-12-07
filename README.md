@@ -1,5 +1,7 @@
 # doct-dsh-plugin
 
+[![CI](https://github.com/OneTwoTen/doct-dsh-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/OneTwoTen/doct-dsh-plugin/actions/workflows/ci.yml)
+
 Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
 
 - **Telegram** — điều khiển DSH từ xa: tin nhắn trong chat đã ghép nối trở thành prompt cho một
