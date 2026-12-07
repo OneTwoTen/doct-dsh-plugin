@@ -12120,8 +12120,8 @@ ${repo.description}`}${error}`,
   }
 
   // src/client/client.ts
-  var ROW_KEY = "@onetwenten/personal-hub#personal-hub";
-  var GIT_ID = "@onetwenten/personal-hub/git";
+  var ROW_KEY = "@onetwoten/personal-hub#personal-hub";
+  var GIT_ID = "@onetwoten/personal-hub/git";
   var GIT_KIND = "personal-hub-git";
   function createClient() {
     return {
@@ -12337,7 +12337,7 @@ ${repo.description}`}${error}`,
 
   // src/client/entry.ts
   window.__ModuleLoader__.load({
-    id: "@onetwenten/personal-hub",
+    id: "@onetwoten/personal-hub",
     factory(require2) {
       installReact(require2);
       return createClient();

@@ -88,7 +88,7 @@ function fakeConnection() {
 function fakeConfigEditor(row = {}) {
   let current = row
   return {
-    entries: () => [{ options: { name: '@onetwenten/personal-hub' } }],
+    entries: () => [{ options: { name: '@onetwoten/personal-hub' } }],
     edit: async (_entry, change) => {
       current = change(current)
     },

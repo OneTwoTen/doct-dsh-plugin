@@ -2893,7 +2893,7 @@ function mountRoutes(
       if (editor === undefined || typeof editor.edit !== 'function' || typeof editor.entries !== 'function') {
         throw new CommandError('config/unavailable', 'This build cannot edit configuration from the UI')
       }
-      const entry = editor.entries().find((item: ConfigEditorEntry) => item?.options?.name === '@onetwenten/personal-hub')
+      const entry = editor.entries().find((item: ConfigEditorEntry) => item?.options?.name === '@onetwoten/personal-hub')
       if (entry === undefined) {
         throw new CommandError('config/unknown-entry', 'The plugin row is missing from this profile configuration')
       }

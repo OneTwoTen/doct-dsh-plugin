@@ -18,7 +18,7 @@ declare const window: {
 }
 
 window.__ModuleLoader__.load({
-  id: '@onetwenten/personal-hub',
+  id: '@onetwoten/personal-hub',
   factory(require: ModuleRequire) {
     installReact(require)
     return createClient()

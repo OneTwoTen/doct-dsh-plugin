@@ -69,7 +69,7 @@ async function mountFeature(options: {
   let row: Record<string, unknown> = options.row ?? { git: { enabled: true }, autoArchive: { enabled: true, inactiveDays: 2 } }
 
   const configEditor = {
-    entries: () => [{ options: { name: '@onetwenten/personal-hub' } }],
+    entries: () => [{ options: { name: '@onetwoten/personal-hub' } }],
     edit: async (_entry: unknown, change: (raw: unknown) => unknown) => {
       row = change(row) as Record<string, unknown>
     },
