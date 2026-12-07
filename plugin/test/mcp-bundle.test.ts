@@ -13,8 +13,12 @@ const quietLogger = { info() {}, warn() {}, error() {}, debug() {} }
 /** A session controller good enough for the protocol surface. */
 function fakeSessionController() {
   const sessions = new Map<string, { running: boolean; cursor: number }>()
+  /** Every prompt this controller admitted, in order. */
+  const prompts: Array<{ sessionId: string; text: string }> = []
   let created = 0
   return {
+    /** The prompts admitted through `dsh_execute`/`dsh_submit_task`. */
+    prompts,
     async modelCatalog() {
       return {
         default: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
@@ -31,7 +35,15 @@ function fakeSessionController() {
       created += 1
       return { sessionId: `session-${created}` }
     },
-    async prompt(request: { sessionId: string }) {
+    async prompt(request: { sessionId: string; content: Array<{ type: string; text?: string }> }, signal: AbortSignal) {
+      // The real Host `SessionController.prompt` dereferences this signal on
+      // entry, so a caller that omits it fails before any prompt is admitted.
+      signal.throwIfAborted()
+      const text = request.content
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text ?? '')
+        .join('')
+      prompts.push({ sessionId: request.sessionId, text })
       sessions.set(request.sessionId, { running: true, cursor: 0 })
       return { accepted: true }
     },
@@ -157,6 +169,28 @@ test('the built bundle serves MCP on a loopback listener and cleans up', async (
     const tools = await listed.json() as { result: { tools: Array<{ name: string }> } }
     assert.equal(tools.result.tools.length, 9)
     assert.ok(tools.result.tools.some((tool) => tool.name === 'dsh_execute'))
+
+    // The whole caller prompt must reach the Session behind a cancellation
+    // signal: a task used to fail on admission (`throwIfAborted` of an absent
+    // signal) and, once admitted, to deliver only the 500-character preview.
+    const longPrompt = `delegate:${'x'.repeat(600)}:tail-marker`
+    const executed = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'dsh_execute', arguments: { prompt: longPrompt, timeout_ms: 5000 } },
+      }),
+    })
+    assert.equal(executed.status, 200)
+    const outcome = await executed.json() as {
+      result: { structuredContent: { status: string; error?: string } }
+    }
+    assert.equal(outcome.result.structuredContent.status, 'completed', outcome.result.structuredContent.error)
+    assert.equal(controller.prompts.length, 1, 'the task admitted exactly one prompt')
+    assert.equal(controller.prompts[0]?.text, longPrompt)
 
     const anonymous = await fetch(baseUrl, {
       method: 'POST',
