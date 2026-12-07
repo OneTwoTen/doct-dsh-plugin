@@ -34,6 +34,31 @@
 
   // src/client/i18n.ts
   var NS = "personalHub";
+  function isLocaleConflict(error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return /^locale namespace ".+" already has locale ".+"$/.test(message) || /^locale ".+" is already registered$/.test(message);
+  }
+  function registerDictionaries(ctx) {
+    ctx.effect(() => {
+      const disposers = [];
+      try {
+        for (const [locale, dictionary] of Object.entries(dictionaries)) {
+          try {
+            disposers.push(ctx.locale.register(NS, locale, dictionary));
+          } catch (error) {
+            if (!isLocaleConflict(error)) throw error;
+            console.warn(`[personal-hub] locale ${locale} of "${NS}" is already registered; reusing it`);
+          }
+        }
+      } catch (error) {
+        for (const dispose of disposers.reverse()) dispose();
+        throw error;
+      }
+      return () => {
+        for (const dispose of disposers.reverse()) dispose();
+      };
+    }, "personal-hub: dictionaries");
+  }
   function currentLocale(t) {
     const marker = t("gitActions");
     if (marker === en.gitActions) return "en";
@@ -12442,11 +12467,17 @@ ${repo.description}`}${error}`,
   var VI_LOCALE_LABEL = "Ti\u1EBFng Vi\u1EC7t";
   var VI_LOCALE_FALLBACK = "en";
   function mountVietnamese(ctx) {
+    let conflicts = 0;
     const guarded = (label, register) => {
       ctx.effect(() => {
         try {
           return register();
         } catch (error) {
+          if (isLocaleConflict(error)) {
+            conflicts += 1;
+            return () => {
+            };
+          }
           console.warn(`[personal-hub] cannot register ${label}:`, error instanceof Error ? error.message : String(error));
           return () => {
           };
@@ -12460,6 +12491,9 @@ ${repo.description}`}${error}`,
     }));
     for (const [namespace, dictionary] of Object.entries(VI_DICTIONARIES)) {
       guarded(`personal-hub: Vietnamese ${namespace}`, () => ctx.locale.register(namespace, VI_LOCALE_ID, dictionary));
+    }
+    if (conflicts > 0) {
+      console.warn(`[personal-hub] Vietnamese was already registered by an earlier load; reusing ${String(conflicts)} registration(s)`);
     }
   }
 
@@ -12506,8 +12540,6 @@ ${repo.description}`}${error}`,
       },
       apply(ctx) {
         const t = ctx.locale.bind(NS);
-        ctx.effect(() => ctx.locale.register(NS, dictionaries), "personal-hub: dictionaries");
-        mountVietnamese(ctx);
         const controller = createController(ctx, t);
         ctx.effect(() => {
           void controller.refresh();
@@ -12568,69 +12600,72 @@ ${repo.description}`}${error}`,
           }, WorktreeDock)),
           "personal-hub: worktree status"
         );
-        if (typeof ctx.inject !== "function") return;
-        ctx.inject(["sidebarRightTabs", "sidebarRight"], (scoped) => {
-          const gitCtx = scoped;
-          const tabs = gitCtx.get("sidebarRightTabs");
-          if (tabs === void 0) return;
-          gitCtx.effect(() => tabs.register({
-            id: GIT_ID,
-            kind: GIT_KIND,
-            priority: "extension",
-            keepMounted: true,
-            title: () => t("gitTab"),
-            guide: [{
-              id: "git",
-              order: 20,
-              icon: (props) => h(Icon, { name: "git", size: props.size ?? 22, className: props.className }),
-              title: () => t("gitGuide"),
-              description: () => t("gitGuideHint")
-            }]
-          }), "personal-hub: git tab type");
-          gitCtx.effect(() => gitCtx.slots.inject("sidebar.right.pane.tab", () => registerSlot(gitCtx, {
-            name: "sidebar.right.pane.tab",
-            key: GIT_ID,
-            locale: NS,
-            inject: () => ({
-              api,
-              t,
-              /**
-               * Start a new chat whose working directory is an existing checkout,
-               * so two chats can share one worktree.
-               * @param path absolute checkout directory.
-               */
-              newChat: async (path) => {
-                const remoteSession = ctx.remote?.session;
-                if (typeof remoteSession?.create !== "function") {
-                  throw new Error("This build exposes no session creator");
+        if (typeof ctx.inject === "function") {
+          ctx.inject(["sidebarRightTabs", "sidebarRight"], (scoped) => {
+            const gitCtx = scoped;
+            const tabs = gitCtx.get("sidebarRightTabs");
+            if (tabs === void 0) return;
+            gitCtx.effect(() => tabs.register({
+              id: GIT_ID,
+              kind: GIT_KIND,
+              priority: "extension",
+              keepMounted: true,
+              title: () => t("gitTab"),
+              guide: [{
+                id: "git",
+                order: 20,
+                icon: (props) => h(Icon, { name: "git", size: props.size ?? 22, className: props.className }),
+                title: () => t("gitGuide"),
+                description: () => t("gitGuideHint")
+              }]
+            }), "personal-hub: git tab type");
+            gitCtx.effect(() => gitCtx.slots.inject("sidebar.right.pane.tab", () => registerSlot(gitCtx, {
+              name: "sidebar.right.pane.tab",
+              key: GIT_ID,
+              locale: NS,
+              inject: () => ({
+                api,
+                t,
+                /**
+                 * Start a new chat whose working directory is an existing checkout,
+                 * so two chats can share one worktree.
+                 * @param path absolute checkout directory.
+                 */
+                newChat: async (path) => {
+                  const remoteSession = ctx.remote?.session;
+                  if (typeof remoteSession?.create !== "function") {
+                    throw new Error("This build exposes no session creator");
+                  }
+                  const response = await remoteSession.create({ cwd: path });
+                  if (response === null || typeof response !== "object" || response.ok !== true) {
+                    throw new Error(response?.error?.message ?? "The Host could not create a chat");
+                  }
+                  return response.value;
                 }
-                const response = await remoteSession.create({ cwd: path });
-                if (response === null || typeof response !== "object" || response.ok !== true) {
-                  throw new Error(response?.error?.message ?? "The Host could not create a chat");
+              })
+            }, GitPanel)), "personal-hub: git tab body");
+            gitCtx.effect(() => gitCtx.slots.inject("conversation.session.header.utilities", () => registerSlot(gitCtx, {
+              name: "conversation.session.header.utilities",
+              id: "personal-hub-git",
+              order: 40,
+              label: () => t("gitOpen"),
+              locale: NS,
+              inject: () => ({
+                t,
+                open: () => {
+                  try {
+                    const sidebar = gitCtx.get("sidebarRight");
+                    sidebar?.openTab(GIT_KIND);
+                  } catch (error) {
+                    console.warn("[personal-hub] cannot open the Git tab:", messageOf(error));
+                  }
                 }
-                return response.value;
-              }
-            })
-          }, GitPanel)), "personal-hub: git tab body");
-          gitCtx.effect(() => gitCtx.slots.inject("conversation.session.header.utilities", () => registerSlot(gitCtx, {
-            name: "conversation.session.header.utilities",
-            id: "personal-hub-git",
-            order: 40,
-            label: () => t("gitOpen"),
-            locale: NS,
-            inject: () => ({
-              t,
-              open: () => {
-                try {
-                  const sidebar = gitCtx.get("sidebarRight");
-                  sidebar?.openTab(GIT_KIND);
-                } catch (error) {
-                  console.warn("[personal-hub] cannot open the Git tab:", messageOf(error));
-                }
-              }
-            })
-          }, GitHeaderButton)), "personal-hub: git header button");
-        });
+              })
+            }, GitHeaderButton)), "personal-hub: git header button");
+          });
+        }
+        registerDictionaries(ctx);
+        mountVietnamese(ctx);
       }
     };
   }

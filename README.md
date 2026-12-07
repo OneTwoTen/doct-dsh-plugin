@@ -93,7 +93,7 @@ Bundle được phát hành lên npm với tên **`@onetwoten/doct-dsh-plugin`**
 chỉ cần bấm cập nhật trong DSH:
 
 ```text
-plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.13.0
+plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.13.1
 ```
 
 Hoặc trong giao diện: **Plugins → Thêm plugin → dán `@onetwoten/doct-dsh-plugin` → Cài**.
@@ -108,6 +108,11 @@ cài đường dẫn tuyệt đối tới `plugin/`; profile sẽ `link:` tới 
 Cài xong, hàng `personal-hub` xuất hiện trong profile và các tính năng tự chạy
 (Telegram ở trạng thái chờ token cho tới khi bạn cấu hình; bảng Git đọc kho mã của phiên đang mở;
 Web Remote chờ `relayUrl`).
+
+> **Nâng cấp từ tên gói cũ:** gói từng có tên `@onetwoten/personal-hub`. Nếu `cordis.patch.yml` của
+> profile còn khối `- id: personal-hub` với `name: "@onetwoten/personal-hub"`, Harness coi tên đó là
+> sai và bỏ qua cả khối (có cảnh báo `name mismatch`), nên cấu hình bạn đã lưu không được áp dụng.
+> Đổi đúng thành `name: "@onetwoten/doct-dsh-plugin"` rồi mở lại Harness.
 
 Bật tiếng Việt: **Settings → General → Language → Tiếng Việt**. Ngôn ngữ đổi ngay và được lưu cho
 lần mở sau; không cần cấu hình gì thêm. Chi tiết và cách cập nhật bản dịch sau khi nâng cấp DSH:
