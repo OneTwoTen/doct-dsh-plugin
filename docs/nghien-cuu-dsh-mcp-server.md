@@ -25,7 +25,7 @@ Kết luận khả thi: **làm được, và phần lớn nguyên liệu đã c�
 3. Thiếu đúng ba thứ: **transport MCP**, **sổ nhiệm vụ bất đồng bộ** (task registry), và **cổng
    xác thực cho tiến trình ngoài**. Cả ba đều gói gọn trong một feature mới của plugin.
 
-Đề xuất (chi tiết ở §5): thêm feature `mcpServer` vào bundle `@local/personal-hub`, chạy một
+Đề xuất (chi tiết ở §5): thêm feature `mcpServer` vào bundle `@onetwenten/personal-hub`, chạy một
 **MCP server dual-era** (legacy `initialize` + modern stateless) trên loopback, gọi thẳng service
 Host trong tiến trình (không qua RPC/peer), kèm **stdio shim** nhỏ để mọi client đều cắm được.
 Mỗi task = một Session DSH, nên task hiện trong GUI, xem/sửa/huỷ được bằng tay.
@@ -1014,7 +1014,7 @@ Tránh `$ref` chéo vì Gemini CLI strip `$schema`/`additionalProperties` và nh
 
 ## 10. Trạng thái triển khai (P0 + P1 in-memory)
 
-Đã viết trong bundle `@local/personal-hub`:
+Đã viết trong bundle `@onetwenten/personal-hub`:
 
 | Tệp | Nội dung |
 |---|---|
@@ -1036,7 +1036,7 @@ plugin), rồi reload/khởi động lại DSH:
 
 ```yaml
 - id: personal-hub
-  name: "@local/personal-hub"
+  name: "@onetwenten/personal-hub"
   config:
     mcp:
       enabled: true

@@ -17,6 +17,21 @@ Settings → General → Language, và 76 namespace giao diện (hơn 4.200 chu�
 
 Toàn bộ mã là TypeScript trong `src/`; `npm run build` tạo `dist/` mà Host và trình duyệt nạp.
 
+## 0. Cài đặt và cập nhật
+
+Bundle phát hành trên npm với tên **`@onetwenten/personal-hub`**, gói đã kèm `dist/` nên máy cài không
+cần build:
+
+- **Cài** — **Plugins → Thêm plugin** → dán `@onetwenten/personal-hub`, hoặc
+  `plugin_manager` với target `@onetwenten/personal-hub@0.12.0`.
+- **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
+  bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
+- **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
+  [CI publish](../.github/workflows/publish.yml) tự chạy `npm run check` rồi `npm publish`
+  (cần secret `NPM_TOKEN` của repo).
+- **Phát triển plugin** — cài bằng đường dẫn tới thư mục này để profile `link:` vào đây, rồi
+  `npm run build` sau mỗi lần sửa (xem §10).
+
 Gửi tin nhắn trong chat Telegram đã ghép nối → tin nhắn thành prompt cho một phiên DSH →
 câu trả lời được đẩy về chat thành các tin riêng: phản hồi trung gian, tóm tắt thay đổi chính,
 rồi phản hồi cuối.
@@ -893,7 +908,7 @@ Thêm vào hàng `personal-hub` trong `$DSH_HOME/profiles/desktop/cordis.patch.y
 
 ```yaml
 - id: personal-hub
-  name: "@local/personal-hub"
+  name: "@onetwenten/personal-hub"
   config:
     mcp:
       enabled: true

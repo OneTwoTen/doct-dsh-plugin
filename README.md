@@ -41,7 +41,7 @@ Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
 
 | Đường dẫn | Nội dung |
 |---|---|
-| [`plugin/`](plugin/) | Package cài được: `@local/personal-hub` (Host + Client + bundle patch + locale + icon + test); mã TypeScript trong `src/`, sản phẩm build trong `dist/` |
+| [`plugin/`](plugin/) | Package cài được: `@onetwenten/personal-hub` (Host + Client + bundle patch + locale + icon + test); mã TypeScript trong `src/`, sản phẩm build trong `dist/` |
 | [`protocol/`](protocol/) | Giao thức Web Remote v1: schema, fixture dùng chung, đặc tả frame/thao tác/lỗi |
 | [`tools/`](tools/) | Hai script đọc thông tin nội bộ của DSH, **dev relay** Web Remote (`tools/dev-relay/`), và **công cụ gói tiếng Việt** (`tools/vi-locale/`) |
 | [`docs/`](docs/) | Nghiên cứu kiến trúc, đặc tả ghép cặp/xác thực, ADR bố trí repo |
@@ -88,13 +88,21 @@ Chi tiết dev relay: [`tools/dev-relay/README.md`](tools/dev-relay/README.md).
 
 ## Cài đặt
 
-Bundle được cài vào một profile của DSH bằng Plugin Manager với đường dẫn tuyệt đối tới `plugin/`.
-Chạy `cd plugin && npm install && npm run build` trước, vì profile nạp `dist/index.js` và
-`dist/client.js`.
+Bundle được phát hành lên npm với tên **`@onetwenten/personal-hub`**. Cài một lần, sau đó mỗi bản mới
+chỉ cần bấm cập nhật trong DSH:
 
 ```text
-plugin_manager install_bundle  →  <đường dẫn tuyệt đối>/plugin
+plugin_manager install_bundle  →  @onetwenten/personal-hub@0.12.0
 ```
+
+Hoặc trong giao diện: **Plugins → Thêm plugin → dán `@onetwenten/personal-hub` → Cài**.
+
+Khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**; bấm **Cập nhật** là
+xong — không phải `git pull`, `npm run build` hay cài lại trên máy. Máy khác cũng cài được bằng tên gói,
+không cần repo này.
+
+Cài từ mã nguồn vẫn dùng được khi phát triển plugin: `cd plugin && npm install && npm run build` rồi
+cài đường dẫn tuyệt đối tới `plugin/`; profile sẽ `link:` tới thư mục đó thay vì tải từ npm.
 
 Cài xong, hàng `personal-hub` xuất hiện trong profile và các tính năng tự chạy
 (Telegram ở trạng thái chờ token cho tới khi bạn cấu hình; bảng Git đọc kho mã của phiên đang mở;
@@ -201,6 +209,22 @@ hay mạng thật. Khi đổi frame, sửa đồng thời `protocol/schema`, `pr
 Thêm tính năng mới: tạo `plugin/src/features/<tên>.ts` export `mount(ctx, config, deps)` trả về hàm
 dọn dẹp, thêm một mục vào `FEATURES` trong `plugin/src/index.ts` và khoá cấu hình tương ứng trong
 `plugin/src/lib/config.ts`. Nhớ chạy `npm run build` trước khi cài lại bundle.
+
+### Phát hành bản mới
+
+Bản cài trên mọi máy lấy từ npm, nên chỉ cần một tag — không publish tay:
+
+1. Gộp PR vào `main`.
+2. Tăng `plugin/package.json` version và đồng bộ lockfile: `cd plugin && npm install --package-lock-only`.
+3. Đẩy tag: `git tag v0.12.1 && git push origin v0.12.1`.
+
+[`publish.yml`](.github/workflows/publish.yml) kiểm tra tag khớp version, chạy `npm run check` rồi
+`npm publish`. Cần secret **`NPM_TOKEN`** (npm automation token có quyền publish scope
+`@onetwenten`) trong **Settings → Secrets and variables → Actions** của repo. Không có token thì
+workflow dừng ở bước publish và không đẩy gói nào.
+
+Đã cài từ npm rồi thì bản mới hiện trong **Plugins** dưới dạng **Có bản cập nhật**; bấm là DSH
+tự tải, cài và nạp lại plugin.
 
 ### `tools/`
 

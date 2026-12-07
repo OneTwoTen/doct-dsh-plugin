@@ -1,0 +1,73 @@
+# Publish the bundle to npm when a version tag is pushed.
+#
+# Flow: merge to main -> bump plugin/package.json version -> push tag vX.Y.Z.
+# This workflow checks the tag matches the manifest, runs the same gate as CI,
+# then publishes the built package to npm. DSH then offers "Update available"
+# in Plugins, so no local build or reinstall is needed.
+name: Publish
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: 'Chạy npm publish --dry-run, không đẩy gói lên npm'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write # npm provenance (OIDC), không cần token riêng cho bước này
+
+jobs:
+  publish:
+    name: npm publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: plugin
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node 22 + npm registry
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: plugin/package-lock.json
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install
+        run: npm ci
+
+      # Tag và version phải khớp nhau, để một tag cũ không publish đè bản mới.
+      - name: Check tag matches package version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          node -e '
+            const version = require("./package.json").version
+            const tag = process.env.GITHUB_REF_NAME.replace(/^v/, "")
+            if (version !== tag) {
+              console.error(`tag ${process.env.GITHUB_REF_NAME} does not match package version ${version}`)
+              process.exit(1)
+            }
+          '
+
+      # Cùng cổng kiểm tra với CI: typecheck, build, test.
+      - name: Typecheck, build, test
+        run: npm run check
+
+      - name: Publish
+        if: ${{ github.event_name == 'push' || inputs.dry-run == false }}
+        run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Publish (dry run)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run == true }}
+        run: npm publish --access public --dry-run
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -77,9 +77,9 @@ function mountFeature(options: {
     },
   }
   const configEditor = {
-    entries: () => [{ options: { name: '@local/personal-hub' } }] as FakeEntry[],
+    entries: () => [{ options: { name: '@onetwenten/personal-hub' } }] as FakeEntry[],
     edit: async (entry: FakeEntry, change: (raw: unknown) => unknown) => {
-      assert.equal(entry.options.name, '@local/personal-hub')
+      assert.equal(entry.options.name, '@onetwenten/personal-hub')
       const next = change(row)
       edits.push({ raw: row, next })
       row = next as Record<string, unknown>

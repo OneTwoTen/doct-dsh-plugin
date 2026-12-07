@@ -1,6 +1,6 @@
 - insert:
     - id: personal-hub
-      name: '@local/personal-hub'
+      name: '@onetwenten/personal-hub'
       config:
         telegram:
           enabled: true
