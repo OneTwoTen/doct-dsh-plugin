@@ -4,9 +4,62 @@
  * Every visible string goes through the Client locale service, so a profile
  * that switches language also switches this panel.
  */
+import type { ClientContext } from '../host/dsh.ts'
 
 /** The dictionary namespace this plugin owns. */
 export const NS = 'personalHub'
+
+/**
+ * Whether the locale service rejected a registration because that exact
+ * namespace/locale (or language id) already has an owner.
+ *
+ * The service treats a namespace's texts as single-owner, so a replacement
+ * fiber that starts before the previous one finished unloading can see the
+ * previous registration. That is a recoverable state for a client bundle: the
+ * already-present dictionaries are its own, so it reuses them instead of
+ * taking the whole plugin down.
+ *
+ * @param error the value the registration threw.
+ */
+export function isLocaleConflict(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /^locale namespace ".+" already has locale ".+"$/.test(message)
+    || /^locale ".+" is already registered$/.test(message)
+}
+
+/**
+ * Register this bundle's dictionaries through one owned effect.
+ *
+ * Each language registers separately: a language whose registration conflicts
+ * with an earlier load of this same bundle is logged and skipped instead of
+ * failing the plugin, while every language this call did register is withdrawn
+ * when the effect is disposed. Duplicate ownership is what the locale service
+ * guards against, and a failed earlier fiber can leave its registration in
+ * place; a reloaded page starts clean.
+ *
+ * @param ctx client context carrying the `locale` service and effect ownership.
+ */
+export function registerDictionaries(ctx: Pick<ClientContext, 'locale' | 'effect'>): void {
+  ctx.effect(() => {
+    const disposers: Array<() => void> = []
+    try {
+      for (const [locale, dictionary] of Object.entries(dictionaries)) {
+        try {
+          disposers.push(ctx.locale.register(NS, locale, dictionary))
+        } catch (error) {
+          if (!isLocaleConflict(error)) throw error
+          console.warn(`[personal-hub] locale ${locale} of "${NS}" is already registered; reusing it`)
+        }
+      }
+    } catch (error) {
+      for (const dispose of disposers.reverse()) dispose()
+      throw error
+    }
+    return () => {
+      for (const dispose of disposers.reverse()) dispose()
+    }
+  }, 'personal-hub: dictionaries')
+}
 
 /** A reader for one namespace, with `{name}` interpolation. */
 export type Translate = (key: string, values?: Record<string, string | number>) => string

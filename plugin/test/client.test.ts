@@ -1414,3 +1414,65 @@ test('the MCP form keeps a configured route that the catalog lost', async () => 
   const selects = findAll(form, (element) => element.type === 'select')
   assert.equal(selects[0].props?.disabled, true)
 })
+
+test('applying the bundle twice reuses the dictionaries an earlier apply registered', async () => {
+  const module = await loadClient()
+  const owned = new Set<string>()
+  const locale = {
+    bind: () => (key: string) => key,
+    register: (namespace: string, localeOrDicts: string | Record<string, unknown>, dict?: unknown) => {
+      const ids = typeof localeOrDicts === 'string' ? [localeOrDicts] : Object.keys(localeOrDicts)
+      for (const id of ids) {
+        const key = `${namespace}/${id}`
+        if (owned.has(key)) throw new Error(`locale namespace "${namespace}" already has locale "${id}"`)
+        owned.add(key)
+      }
+      return () => { for (const id of ids) owned.delete(`${namespace}/${id}`) }
+    },
+    addLanguage: (input: { id: string }) => {
+      const key = `locale/${input.id}`
+      if (owned.has(key)) throw new Error(`locale "${input.id}" is already registered`)
+      owned.add(key)
+      return () => { owned.delete(key) }
+    },
+  }
+  const slots = {
+    inject: (_key: string, callback: () => unknown) => {
+      callback()
+      return () => {}
+    },
+    register: () => () => {},
+  }
+  const gitContext = {
+    get: (name: string) => name === 'sidebarRightTabs'
+      ? { register: () => () => {} }
+      : name === 'sidebarRight'
+        ? { openTab: () => {} }
+        : undefined,
+    slots,
+    locale,
+    effect: (fn: () => unknown) => fn(),
+  }
+  const ctx = {
+    remote: {
+      credentials: { describe: async () => ({ ok: true, value: {} }), set: async () => {}, unset: async () => {} },
+      $on: () => () => {},
+    },
+    locale,
+    slots,
+    effect: (fn: () => unknown) => fn(),
+    inject: (_deps: string[], callback: (scoped: unknown) => void) => { callback(gitContext) },
+  }
+
+  const warnings: string[] = []
+  const previous = console.warn
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(value => String(value)).join(' ')) }
+  try {
+    ;(module.apply as (value: unknown) => void)(ctx)
+    assert.doesNotThrow(() => { (module.apply as (value: unknown) => void)(ctx) })
+  } finally {
+    console.warn = previous
+  }
+  assert.equal(owned.size > 0, true, 'the first apply registered dictionaries')
+  assert.equal(warnings.filter(line => line.includes('already registered by an earlier load')).length, 1)
+})
