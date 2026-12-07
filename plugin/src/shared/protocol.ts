@@ -1216,6 +1216,107 @@ export type WebRemoteRequest<K extends WebRemoteEndpoint> = Parameters<WebRemote
 export type WebRemoteResponse<K extends WebRemoteEndpoint> = Awaited<ReturnType<WebRemoteApi[K]>>
 
 /* ------------------------------------------------------------------ */
+/* MCP server                                                          */
+/* ------------------------------------------------------------------ */
+
+/** One reasoning effort a model route advertises. */
+export interface McpReasoningEffort {
+  id: string
+  name: string
+  description?: string
+}
+
+/** One provider/model route tasks can run. */
+export interface McpModelRef {
+  provider: string
+  model: string
+  /** Reasoning effort the route runs with; absent uses the model default. */
+  reasoningEffort?: string
+}
+
+/** One model as the Host catalog advertises it. */
+export interface McpCatalogModel {
+  id: string
+  name: string
+  description?: string
+  reasoning?: { efforts: McpReasoningEffort[]; defaultEffort?: string }
+  badge?: unknown
+}
+
+/** One provider group of the catalog. */
+export interface McpCatalogGroup {
+  id: string
+  name: string
+  models: McpCatalogModel[]
+}
+
+/** One provider whose catalog failed to load. */
+export interface McpCatalogFailure {
+  id: string
+  name: string
+  message: string
+}
+
+/** The Host model catalog, as the MCP card renders it. */
+export interface McpCatalogView {
+  /** The deployment's current default selection, when the Host publishes one. */
+  default?: McpModelRef
+  groups: McpCatalogGroup[]
+  failures: McpCatalogFailure[]
+}
+
+/** The model settings the MCP card shows and edits. */
+export interface McpSettingsView {
+  /** Whether the server is switched on in the profile row. */
+  enabled: boolean
+  /** Default route for tasks whose caller names none; both empty means Session default. */
+  provider: string
+  model: string
+  /** Reasoning effort applied with the default route; empty uses the model default. */
+  reasoningEffort: string
+}
+
+/** One settings edit from the MCP card. */
+export interface McpSettingsPatch {
+  provider?: string
+  model?: string
+  reasoningEffort?: string
+}
+
+/** The runtime state of the MCP server, for the card's status line. */
+export interface McpServerStatusView {
+  enabled: boolean
+  state: 'disabled' | 'starting' | 'listening' | 'error' | 'stopped'
+  transport: 'web-server' | 'listener' | null
+  url: string | null
+  lastError: string | null
+  tasks: { total: number; running: number }
+}
+
+/** What the MCP card reads: settings, server status, and whether it may edit. */
+export interface McpCardState {
+  writable: boolean
+  settings: McpSettingsView
+  server: McpServerStatusView
+}
+
+/** Every route the MCP card may call. */
+export interface McpApi {
+  state(payload?: Record<string, never>): Promise<McpCardState>
+  catalog(payload?: Record<string, never>): Promise<McpCatalogView>
+  settingsSet(payload: McpSettingsPatch): Promise<{ settings: McpSettingsView }>
+}
+
+/** The name of one callable MCP route. */
+export type McpEndpoint = keyof McpApi
+
+/** The payload of one MCP route. */
+export type McpRequest<K extends McpEndpoint> = Parameters<McpApi[K]>[0]
+
+/** What one MCP route answers when it succeeds. */
+export type McpResponse<K extends McpEndpoint> = Awaited<ReturnType<McpApi[K]>>
+
+/* ------------------------------------------------------------------ */
 /* Automatic archive                                                   */
 /* ------------------------------------------------------------------ */
 

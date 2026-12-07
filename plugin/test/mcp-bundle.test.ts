@@ -174,3 +174,75 @@ test('the built bundle serves MCP on a loopback listener and cleans up', async (
     await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 })
+
+test('a disabled MCP server still serves its settings card routes', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'personal-hub-mcp-off-'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  const disposers: Array<() => void> = []
+  const routes = new Map<string, { fetch(request: Request): Promise<Response> }>()
+  const controller = fakeSessionController()
+
+  const ctx = {
+    get(name: string): unknown {
+      if (name === 'sessionController') return controller
+      if (name === 'connection') {
+        return {
+          fetch: {
+            register(route: { path: string; fetch(request: Request): Promise<Response> }) {
+              routes.set(route.path, route)
+              return () => routes.delete(route.path)
+            },
+          },
+        }
+      }
+      if (name === 'configEditor') {
+        return { entries: () => [], edit: async () => {} }
+      }
+      return undefined
+    },
+    logger() {
+      return quietLogger
+    },
+    effect(fn: () => (() => void) | void) {
+      const dispose = fn()
+      if (typeof dispose === 'function') disposers.push(dispose)
+    },
+    on() {
+      return () => {}
+    },
+  }
+
+  try {
+    const { apply } = await import('../dist/index.js') as {
+      apply(value: unknown, config: unknown): void
+    }
+    apply(ctx, {
+      telegram: { enabled: false },
+      git: { enabled: false },
+      webRemote: { enabled: false },
+      autoArchive: { enabled: false },
+      mcp: { enabled: false, provider: '', model: '', reasoningEffort: '' },
+    })
+
+    const stateRoute = routes.get('/api/personal-hub-mcp/state')
+    assert.ok(stateRoute, 'the card has a Host side while the server is off')
+    const response = await stateRoute.fetch(new Request('http://dsh.internal/api/personal-hub-mcp/state', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }))
+    const answer = await response.json() as {
+      ok: boolean
+      value: { settings: { enabled: boolean }; server: { enabled: boolean; state: string } }
+    }
+    assert.equal(answer.ok, true)
+    assert.equal(answer.value.settings.enabled, false)
+    assert.equal(answer.value.server.enabled, false)
+    assert.equal(answer.value.server.state, 'disabled')
+  } finally {
+    for (const dispose of disposers.splice(0)) dispose()
+    process.env.DSH_HOME = previousHome
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})

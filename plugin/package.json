@@ -1,9 +1,9 @@
 {
   "name": "@local/personal-hub",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "type": "module",
-  "description": "Personal DeepSeek Harness plugin: remote control from Telegram or the phone-first Web Remote bridge, a Git panel with diffs, pull requests, issues, AI-drafted change requests, per-Session worktrees, and merge cleanup, plus automatic archiving of chats nobody has touched for a while.",
+  "description": "Personal DeepSeek Harness plugin: remote control from Telegram or the phone-first Web Remote bridge, a Git panel with diffs, pull requests, issues, AI-drafted change requests, per-Session worktrees, and merge cleanup, plus automatic archiving of chats nobody has touched for a while, and a loopback MCP server other coding agents call into with a configurable default model.",
   "exports": {
     ".": "./dist/index.js",
     "./client": "./dist/client.js",

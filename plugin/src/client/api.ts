@@ -25,6 +25,10 @@ import type {
   GitRequest,
   GitResponse,
   GitTarget,
+  McpApi,
+  McpCardState,
+  McpCatalogView,
+  McpSettingsView,
   PathsRequest,
   PublishRequest,
   PullRequest,
@@ -38,7 +42,7 @@ import type {
   WorkspaceChangesRequest,
 } from '../shared/protocol.ts'
 
-export type { AutoArchiveApi, GitApi, GitRequest, GitResponse, WebRemoteApi } from '../shared/protocol.ts'
+export type { AutoArchiveApi, GitApi, GitRequest, GitResponse, McpApi, WebRemoteApi } from '../shared/protocol.ts'
 
 /** The Host route prefix, relative to the page. */
 export const GIT_PATH = 'api/personal-hub-git'
@@ -48,6 +52,9 @@ export const WEB_REMOTE_PATH = 'api/personal-hub-web-remote'
 
 /** The automatic-archive card's Host route prefix, relative to the page. */
 export const AUTO_ARCHIVE_PATH = 'api/personal-hub-auto-archive'
+
+/** The MCP card's Host route prefix, relative to the page. */
+export const MCP_PATH = 'api/personal-hub-mcp'
 
 /** One raw route call, before the envelope is unwrapped. */
 export type RawCall = (endpoint: string, payload?: unknown) => Promise<unknown>
@@ -150,6 +157,18 @@ export function createAutoArchiveApi(call: RawCall = createCaller(AUTO_ARCHIVE_P
     state: (payload) => call('state', payload) as Promise<AutoArchiveCardState>,
     settingsSet: (payload) => call('settingsSet', payload) as Promise<{ settings: AutoArchiveSettings }>,
     runNow: (payload) => call('runNow', payload) as Promise<AutoArchiveRunResult>,
+  }
+}
+
+/**
+ * The MCP card's caller and typed API.
+ * @param call one raw route call; defaults to its own prefix.
+ */
+export function createMcpApi(call: RawCall = createCaller(MCP_PATH)): McpApi {
+  return {
+    state: (payload) => call('state', payload) as Promise<McpCardState>,
+    catalog: (payload) => call('catalog', payload) as Promise<McpCatalogView>,
+    settingsSet: (payload) => call('settingsSet', payload) as Promise<{ settings: McpSettingsView }>,
   }
 }
 

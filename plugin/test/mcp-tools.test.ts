@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { normalizeConfig } from '../src/lib/config.ts'
-import type { McpSessionDriver } from '../src/lib/mcp/driver.ts'
+import type { McpModelSelection, McpSessionDriver } from '../src/lib/mcp/driver.ts'
 import { McpTaskManager } from '../src/lib/mcp/tasks.ts'
 import { createMcpTools } from '../src/lib/mcp/tools.ts'
 import type { McpTool } from '../src/lib/mcp/protocol.ts'
@@ -109,7 +109,11 @@ function createFakeDriver(options: { idleAfterMs?: number; hang?: boolean } = {}
 }
 
 /** A manager over the fake driver with instant timers. */
-function createManager(options: { driver?: McpSessionDriver; maxConcurrent?: number } = {}): McpTaskManager {
+function createManager(options: {
+  driver?: McpSessionDriver
+  maxConcurrent?: number
+  defaultModel?: McpModelSelection
+} = {}): McpTaskManager {
   const { driver } = createFakeDriver()
   return new McpTaskManager({
     driver: options.driver ?? driver,
@@ -121,6 +125,7 @@ function createManager(options: { driver?: McpSessionDriver; maxConcurrent?: num
     executeTimeoutMs: 1000,
     waitTimeoutMs: 500,
     sleep: async () => {},
+    ...(options.defaultModel === undefined ? {} : { defaultModel: options.defaultModel }),
   })
 }
 
@@ -132,7 +137,7 @@ function toolByName(tools: readonly McpTool[], name: string): McpTool {
 }
 
 /** Everything one snapshot of the tool set needs. */
-function createTools() {
+function createTools(options: { defaultModel?: () => McpModelSelection | undefined } = {}) {
   const { driver, calls } = createFakeDriver()
   const manager = createManager({ driver })
   const tools = createMcpTools({
@@ -141,6 +146,7 @@ function createTools() {
     maxResultChars: 4096,
     executeTimeoutMs: 1000,
     waitTimeoutMs: 500,
+    ...(options.defaultModel === undefined ? {} : { defaultModel: options.defaultModel }),
   })
   return { tools, manager, driver, calls }
 }
@@ -378,4 +384,132 @@ test('the mcp config slice normalizes and defaults', () => {
   assert.equal(fallback.mcp.enabled, false)
   assert.equal(fallback.mcp.path, '/mcp')
   assert.deepEqual(fallback.mcp.allowedOrigins, [])
+  assert.equal(fallback.mcp.provider, '')
+  assert.equal(fallback.mcp.model, '')
+  assert.equal(fallback.mcp.reasoningEffort, '')
+
+  const withModel = normalizeConfig({
+    mcp: { provider: ' deepseek-official ', model: 'deepseek-v4-flash', reasoningEffort: ' low ' },
+  })
+  assert.equal(withModel.mcp.provider, 'deepseek-official')
+  assert.equal(withModel.mcp.model, 'deepseek-v4-flash')
+  assert.equal(withModel.mcp.reasoningEffort, 'low')
+})
+
+test('a task that names no model runs the configured default route', async () => {
+  const { driver, calls } = createFakeDriver()
+  const manager = createManager({
+    driver,
+    defaultModel: { provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'high' },
+  })
+  const outcome = await manager.execute({ prompt: 'run the default' }, 2000)
+  assert.equal(outcome.task.status, 'completed')
+  assert.deepEqual(calls.selected, [{
+    sessionId: 'session-1',
+    provider: 'deepseek-official',
+    model: 'deepseek-v4-pro',
+    reasoningEffort: 'high',
+  }])
+  assert.equal(outcome.task.provider, 'deepseek-official')
+  assert.equal(outcome.task.model, 'deepseek-v4-pro')
+  assert.equal(outcome.task.reasoning_effort, 'high')
+  manager.dispose()
+})
+
+test('an explicit task route wins over the configured default', async () => {
+  const { driver, calls } = createFakeDriver()
+  const manager = createManager({
+    driver,
+    defaultModel: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
+  })
+  await manager.execute({
+    prompt: 'use the caller route',
+    provider: 'other-provider',
+    model: 'other-model',
+    reasoningEffort: 'low',
+  }, 2000)
+  assert.deepEqual(calls.selected, [{
+    sessionId: 'session-1',
+    provider: 'other-provider',
+    model: 'other-model',
+    reasoningEffort: 'low',
+  }])
+  manager.dispose()
+})
+
+test('an unknown configured route falls back to the Session default model', async () => {
+  const warnings: string[] = []
+  const { driver, calls } = createFakeDriver()
+  const manager = new McpTaskManager({
+    driver,
+    logger: { info() {}, warn: (message: string) => warnings.push(message), error() {} },
+    maxConcurrent: 3,
+    maxTasks: 50,
+    taskTtlHours: 1,
+    defaultApproval: 'never',
+    executeTimeoutMs: 1000,
+    waitTimeoutMs: 500,
+    sleep: async () => {},
+    defaultModel: { provider: 'missing-provider', model: 'missing-model' },
+  })
+  const outcome = await manager.execute({ prompt: 'stay on the Session default' }, 2000)
+  assert.equal(outcome.task.status, 'completed')
+  assert.deepEqual(calls.selected, [])
+  assert.equal(outcome.task.provider, undefined)
+  assert.ok(warnings.some((line) => /not in the catalog/.test(line)))
+  manager.dispose()
+})
+
+test('an unknown configured effort falls back to the model default effort', async () => {
+  const { driver, calls } = createFakeDriver()
+  const manager = createManager({
+    driver,
+    defaultModel: { provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'turbo' },
+  })
+  await manager.execute({ prompt: 'run the route' }, 2000)
+  assert.deepEqual(calls.selected, [{
+    sessionId: 'session-1',
+    provider: 'deepseek-official',
+    model: 'deepseek-v4-pro',
+  }])
+  manager.dispose()
+})
+
+test('a continued Session keeps its model instead of the configured default', async () => {
+  const { driver, calls } = createFakeDriver()
+  const manager = createManager({
+    driver,
+    defaultModel: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
+  })
+  await manager.execute({ prompt: 'keep going', sessionId: 'session-existing' }, 2000)
+  assert.deepEqual(calls.selected, [])
+  manager.dispose()
+})
+
+test('dsh_list_models reports the configured default route', async () => {
+  const { tools } = createTools({
+    defaultModel: () => ({ provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: 'low' }),
+  })
+  const result = await toolByName(tools, 'dsh_list_models').call(
+    {},
+    { signal: new AbortController().signal, requestId: 12 },
+  )
+  const structured = result.structuredContent as {
+    default: { provider: string; model: string; reasoning_effort?: string }
+  }
+  assert.equal(structured.default.provider, 'deepseek-official')
+  assert.equal(structured.default.model, 'deepseek-v4-flash')
+  assert.equal(structured.default.reasoning_effort, 'low')
+  assert.match(result.content[0]?.text ?? '', /^default: deepseek-official\/deepseek-v4-flash/)
+})
+
+test('task arguments reject half a model route', async () => {
+  const { tools } = createTools()
+  await assert.rejects(
+    () => toolByName(tools, 'dsh_submit_task').call(
+      { prompt: 'x', provider: 'deepseek-official' },
+      { signal: new AbortController().signal, requestId: 13 },
+    ),
+    /both "provider" and "model"/,
+  )
 })

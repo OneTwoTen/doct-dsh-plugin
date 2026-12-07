@@ -523,7 +523,7 @@ resolve lỗi. **Không** trả giá (không tồn tại trong DSH).
 |---|---|---|---|
 | `prompt` | string | — | bắt buộc, ≤ 100 KB |
 | `cwd` | string? | `defaultCwd` | kiểm `allowedRoots` |
-| `provider`,`model`,`reasoning_effort` | string? | model mặc định của profile | |
+| `provider`,`model`,`reasoning_effort` | string? | model mặc định của profile, hoặc route đã cấu hình ở `mcp.provider`/`mcp.model` | phải truyền đủ cặp provider+model |
 | `agent_preset` | string? | preset mặc định | |
 | `permission_preset` | string? | trần `maxPreset` | `read-only`… |
 | `approval` | `'never'|'ask'` | `never` | ghi đè policy của session |
@@ -532,7 +532,9 @@ resolve lỗi. **Không** trả giá (không tồn tại trong DSH).
 | `title` | string? | cắt từ prompt | hiện trong GUI |
 
 Hành vi: tạo session (hoặc resume) → `selectModel` → preset/approval → `prompt` → pump tới
-`idle`/`input-required`/trần. Kết quả:
+`idle`/`input-required`/trần. Task không truyền route dùng model đã cấu hình cho MCP; route không
+còn trong catalog hoặc effort không được model hỗ trợ thì cảnh báo rồi chạy model mặc định của
+phiên/effort mặc định của model, không làm gãy task. Kết quả:
 
 ```json
 {

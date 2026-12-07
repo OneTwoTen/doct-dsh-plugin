@@ -24,11 +24,14 @@ import {
 import type { FetchHandler } from '../lib/mcp/http.ts'
 import { McpProtocol, SUPPORTED_PROTOCOL_VERSIONS } from '../lib/mcp/protocol.ts'
 import { createDshDriver } from '../lib/mcp/driver.ts'
+import type { McpModelSelection } from '../lib/mcp/driver.ts'
 import { MCP_INSTRUCTIONS, createMcpTools } from '../lib/mcp/tools.ts'
 import { McpTaskManager } from '../lib/mcp/tasks.ts'
 import type { SessionEvent } from '../lib/turn-report.ts'
 import { expandHome, pluginDataDir } from '../lib/paths.ts'
 import { writeJsonFile } from '../lib/state-store.ts'
+import type { McpServerStatusView, McpSettingsView } from '../shared/protocol.ts'
+import { mountMcpRoutes } from './mcp-routes.ts'
 
 /** Identity this server publishes in `initialize` and `server/discover`. */
 export const MCP_SERVER_INFO = {
@@ -67,18 +70,10 @@ interface McpStatus {
  * @param ctx harness plugin context.
  * @param config the normalized `mcp` slice.
  * @param deps logger.
- * @returns disposer that withdraws the route, stops the listener, and aborts tasks.
+ * @returns disposer that withdraws the route and the settings card, stops the listener, and aborts tasks.
  */
 export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServerDeps): Disposer {
   const logger = deps.logger
-  if (!config.enabled) {
-    logger.info('mcp: disabled by configuration')
-    return () => {}
-  }
-  if (!isLoopbackHost(config.host)) {
-    logger.error('mcp: host "%s" is not a loopback address; the server stays off', config.host)
-    return () => {}
-  }
   const dataDir = config.dataDir.length > 0
     ? expandHome(config.dataDir)
     : join(pluginDataDir('personal-hub'), 'mcp')
@@ -104,10 +99,19 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
   let disposed = false
   const sessionDriver = createDshDriver(ctx, { logger, defaultCwd: config.defaultCwd })
   if (sessionDriver === undefined) {
-    logger.error('mcp: sessionController is absent; the server stays off')
+    if (config.enabled) logger.error('mcp: sessionController is absent; the server stays off')
+    else logger.info('mcp: sessionController is absent; the settings card has no Host side')
     return () => {}
   }
 
+  /** The live model settings; the card may rewrite them without a remount. */
+  const settings: McpSettingsView = {
+    enabled: config.enabled,
+    provider: config.provider,
+    model: config.model,
+    reasoningEffort: config.reasoningEffort,
+  }
+  const defaultSelection = defaultSelectionOf(settings)
   const manager = new McpTaskManager({
     driver: sessionDriver,
     logger,
@@ -117,13 +121,59 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
     defaultApproval: config.approval,
     executeTimeoutMs: config.executeTimeoutMs,
     waitTimeoutMs: config.waitTimeoutMs,
+    ...(defaultSelection === undefined ? {} : { defaultModel: defaultSelection }),
   })
+
+  const serverView = (): McpServerStatusView => ({
+    enabled: config.enabled,
+    state: config.enabled ? status.state : 'disabled',
+    transport: config.enabled ? status.transport : null,
+    url: config.enabled ? status.url : null,
+    lastError: config.enabled ? status.lastError : null,
+    tasks: {
+      total: manager.list({ limit: 1, offset: 0 }).total,
+      running: manager.list({ status: 'running', limit: 100, offset: 0 }).total,
+    },
+  })
+
+  // The card exists even while the server is off: it is how the user picks a
+  // default model before opening the loopback door.
+  const routesDisposer = mountMcpRoutes(ctx, {
+    logger,
+    settings: () => ({ ...settings }),
+    applySettings: (next) => {
+      settings.provider = next.provider
+      settings.model = next.model
+      settings.reasoningEffort = next.reasoningEffort
+      manager.setDefaultModel(defaultSelectionOf(settings))
+    },
+    catalog: () => sessionDriver.modelCatalog(),
+    server: serverView,
+  })
+  if (!config.enabled) {
+    logger.info('mcp: disabled by configuration')
+    return () => {
+      routesDisposer()
+      manager.dispose()
+    }
+  }
+  if (!isLoopbackHost(config.host)) {
+    logger.error('mcp: host "%s" is not a loopback address; the server stays off', config.host)
+    status.state = 'error'
+    status.lastError = `host "${config.host}" is not a loopback address`
+    return () => {
+      routesDisposer()
+      manager.dispose()
+    }
+  }
+
   const tools = createMcpTools({
     driver: sessionDriver,
     manager,
     maxResultChars: config.maxResultChars,
     executeTimeoutMs: config.executeTimeoutMs,
     waitTimeoutMs: config.waitTimeoutMs,
+    defaultModel: () => manager.defaultModel,
   })
   const protocol = new McpProtocol({
     tools,
@@ -252,6 +302,7 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
   return () => {
     if (disposed) return
     disposed = true
+    routesDisposer()
     void ready.then(() => teardown()).catch((error: unknown) => {
       logger.warn('mcp: teardown failed: %s', messageOf(error))
     })
@@ -302,4 +353,20 @@ async function resolveToken(ctx: DshContext, tokenFile: string, logger: Logger):
 /** The message of an unknown thrown value. */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Turn the model settings into the selection the runner understands.
+ * @param settings the live card settings.
+ */
+function defaultSelectionOf(settings: McpSettingsView): McpModelSelection | undefined {
+  const provider = settings.provider.trim()
+  const model = settings.model.trim()
+  if (provider.length === 0 || model.length === 0) return undefined
+  const effort = settings.reasoningEffort.trim()
+  return {
+    provider,
+    model,
+    ...(effort.length === 0 ? {} : { reasoningEffort: effort }),
+  }
 }

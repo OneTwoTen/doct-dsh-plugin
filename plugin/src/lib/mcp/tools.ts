@@ -6,7 +6,7 @@
  * import and stays cheap to test.
  */
 import type { McpTool, McpToolResult } from './protocol.ts'
-import type { McpSessionDriver } from './driver.ts'
+import type { McpModelSelection, McpSessionDriver } from './driver.ts'
 import type { McpTaskManager, McpTaskRequest, McpTaskView } from './tasks.ts'
 import { isTerminal } from './tasks.ts'
 import {
@@ -31,6 +31,8 @@ export interface McpToolsOptions {
   executeTimeoutMs: number
   /** Default `dsh_wait_tasks` ceiling. */
   waitTimeoutMs: number
+  /** The default route tasks run, so `dsh_list_models` reports what a caller actually gets. */
+  defaultModel?(): McpModelSelection | undefined
 }
 
 /** Server-wide guidance clients hand their model. */
@@ -39,7 +41,8 @@ export const MCP_INSTRUCTIONS = [
   'that the user can watch and approve in the DSH app.',
   '',
   'Pick a route with dsh_list_models and dsh_get_model_info, then call dsh_execute for work that',
-  'should finish within a couple of minutes. For anything longer, use dsh_submit_task, then',
+  'should finish within a couple of minutes. Omit provider and model to run the default route the',
+  'user configured for this server. For anything longer, use dsh_submit_task, then',
   'dsh_wait_tasks and dsh_get_result. If dsh_execute returns status "running", the task did not',
   'fail: keep its task_id and poll dsh_get_status or dsh_wait_tasks.',
   '',
@@ -100,15 +103,22 @@ export function createMcpTools(options: McpToolsOptions): McpTool[] {
         return [`${group.name} (${group.id})`, ...models].join('\n')
       })
       for (const failure of failures) lines.push(`! ${failure.name} (${failure.id}): ${failure.message}`)
+      const defaultSelection = options.defaultModel?.() ?? catalog.default
+      if (defaultSelection !== undefined) {
+        lines.unshift(
+          `default: ${defaultSelection.provider}/${defaultSelection.model}`
+          + (defaultSelection.reasoningEffort === undefined ? '' : ` (effort: ${defaultSelection.reasoningEffort})`),
+        )
+      }
       const text = lines.length > 0 ? lines.join('\n') : 'No models are currently available.'
       const structured = {
-        ...(catalog.default === undefined ? {} : {
+        ...(defaultSelection === undefined ? {} : {
           default: {
-            provider: catalog.default.provider,
-            model: catalog.default.model,
-            ...(catalog.default.reasoningEffort === undefined
+            provider: defaultSelection.provider,
+            model: defaultSelection.model,
+            ...(defaultSelection.reasoningEffort === undefined
               ? {}
-              : { reasoning_effort: catalog.default.reasoningEffort }),
+              : { reasoning_effort: defaultSelection.reasoningEffort }),
           },
         }),
         providers,
@@ -426,11 +436,16 @@ function taskRequest(args: Record<string, unknown>): McpTaskRequest {
   } else {
     throw new ToolInputError('"approval" must be "never" or "ask"')
   }
+  const provider = optionalString(args, 'provider', 200)
+  const model = optionalString(args, 'model', 200)
+  if ((provider === undefined) !== (model === undefined)) {
+    throw new ToolInputError('Pass both "provider" and "model", or neither to run the configured default route')
+  }
   return {
     prompt: requiredString(args, 'prompt', 100_000),
     cwd: optionalString(args, 'cwd', 2048),
-    provider: optionalString(args, 'provider', 200),
-    model: optionalString(args, 'model', 200),
+    provider,
+    model,
     reasoningEffort: optionalString(args, 'reasoning_effort', 100),
     agentPreset: optionalString(args, 'agent_preset', 200),
     permissionPreset: optionalString(args, 'permission_preset', 200),

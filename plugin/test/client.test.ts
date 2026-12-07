@@ -1264,3 +1264,153 @@ test('the change-set and checkout-mode labels are translated in both languages',
   assert.equal(en.wtModeLazy, 'Lazy')
   assert.equal(en.wtModeEager, 'Eager')
 })
+
+test('the MCP form draws the model picker, the effort picker, and the catalog warnings', async () => {
+  const module = await loadClient()
+  const view = module.__internal as Record<string, unknown>
+  const McpSettingsForm = view.McpSettingsForm as (props: Record<string, unknown>) => unknown
+  const changes: Array<Record<string, unknown>> = []
+  let saved = 0
+  let refreshed = 0
+  const form = McpSettingsForm({
+    t: (key: string, values?: Record<string, string | number>) =>
+      values === undefined ? key : `${key}:${Object.values(values).join(',')}`,
+    state: {
+      writable: true,
+      settings: {
+        enabled: true,
+        provider: 'deepseek-official',
+        model: 'deepseek-v4-flash',
+        reasoningEffort: 'low',
+      },
+      server: {
+        enabled: true,
+        state: 'listening',
+        transport: 'web-server',
+        url: 'http://127.0.0.1:1/mcp',
+        lastError: null,
+        tasks: { total: 2, running: 1 },
+      },
+    },
+    catalog: {
+      groups: [{
+        id: 'deepseek-official',
+        name: 'DeepSeek',
+        models: [
+          {
+            id: 'deepseek-v4-flash',
+            name: 'DeepSeek v4 Flash',
+            reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+          },
+          { id: 'deepseek-v4-pro', name: 'DeepSeek v4 Pro' },
+        ],
+      }],
+      failures: [{ id: 'broken', name: 'Broken provider', message: 'no key' }],
+    },
+    catalogError: '',
+    draft: {
+      provider: 'deepseek-official',
+      model: 'deepseek-v4-flash',
+      reasoningEffort: 'low',
+    },
+    dirty: true,
+    busy: '',
+    error: '',
+    notice: 'mcpSaved',
+    stale: false,
+    onDraft: (patch: Record<string, unknown>) => {
+      changes.push(patch)
+    },
+    onSave: () => {
+      saved += 1
+    },
+    onReloadCatalog: () => {
+      refreshed += 1
+    },
+  })
+
+  assert.match(textOf(form), /mcpTitle/)
+  assert.match(textOf(form), /mcpStateListening:http:\/\/127.0.0.1:1\/mcp/)
+  assert.match(textOf(form), /Broken provider: no key/)
+  assert.match(textOf(form), /mcpSaved/)
+
+  const selects = findAll(form, (element) => element.type === 'select')
+  assert.equal(selects.length, 2)
+  assert.equal(selects[0].props?.value, 'deepseek-official/deepseek-v4-flash')
+  assert.equal(selects[1].props?.value, 'low')
+
+  ;(selects[0].props?.onChange as (event: { target: { value: string } }) => void)({ target: { value: '' } })
+  assert.deepEqual(changes[0], { provider: '', model: '', reasoningEffort: '' })
+  ;(selects[0].props?.onChange as (event: { target: { value: string } }) => void)({
+    target: { value: 'deepseek-official/deepseek-v4-pro' },
+  })
+  assert.deepEqual(changes[1], {
+    provider: 'deepseek-official',
+    model: 'deepseek-v4-pro',
+    reasoningEffort: '',
+  })
+  ;(selects[1].props?.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'high' } })
+  assert.deepEqual(changes[2], { reasoningEffort: 'high' })
+
+  const buttons = findAll(form, (element) => element.type === 'button')
+  const save = buttons.find((element) => textOf(element) === 'mcpSave')
+  assert.ok(save, 'the save button is drawn')
+  ;(save.props?.onClick as () => void)()
+  assert.equal(saved, 1)
+  const refresh = buttons.find((element) => textOf(element) === 'mcpRefreshCatalog')
+  assert.ok(refresh, 'the refresh button is drawn')
+  ;(refresh.props?.onClick as () => void)()
+  assert.equal(refreshed, 1)
+})
+
+test('the MCP form keeps a configured route that the catalog lost', async () => {
+  const module = await loadClient()
+  const view = module.__internal as Record<string, unknown>
+  const McpSettingsForm = view.McpSettingsForm as (props: Record<string, unknown>) => unknown
+  const form = McpSettingsForm({
+    t: (key: string, values?: Record<string, string | number>) =>
+      values === undefined ? key : `${key}:${Object.values(values).join(',')}`,
+    state: {
+      writable: false,
+      settings: {
+        enabled: true,
+        provider: 'gone-provider',
+        model: 'gone-model',
+        reasoningEffort: 'turbo',
+      },
+      server: {
+        enabled: true,
+        state: 'error',
+        transport: null,
+        url: null,
+        lastError: 'boom',
+        tasks: { total: 0, running: 0 },
+      },
+    },
+    catalog: {
+      groups: [{ id: 'deepseek-official', name: 'DeepSeek', models: [{ id: 'deepseek-v4-pro', name: 'DeepSeek v4 Pro' }] }],
+      failures: [],
+    },
+    catalogError: '',
+    draft: {
+      provider: 'gone-provider',
+      model: 'gone-model',
+      reasoningEffort: 'turbo',
+    },
+    dirty: false,
+    busy: '',
+    error: '',
+    notice: '',
+    stale: false,
+    onDraft: () => {},
+    onSave: () => {},
+    onReloadCatalog: () => {},
+  })
+
+  assert.match(textOf(form), /mcpStateError:boom/)
+  assert.match(textOf(form), /mcpModelMissing:gone-provider\/gone-model/)
+  assert.match(textOf(form), /mcpEffortUnknown:turbo/)
+  assert.match(textOf(form), /mcpReadOnly/)
+  const selects = findAll(form, (element) => element.type === 'select')
+  assert.equal(selects[0].props?.disabled, true)
+})

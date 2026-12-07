@@ -8,7 +8,7 @@
  */
 import type { ChangeSummary, SessionEvent } from '../turn-report.ts'
 import { assistantText, isAppendEvent } from '../turn-report.ts'
-import type { McpSessionDriver } from './driver.ts'
+import type { McpModelSelection, McpSessionDriver } from './driver.ts'
 import type { Logger } from '../../host/dsh.ts'
 
 /** Every state a task may be in. */
@@ -128,6 +128,8 @@ export interface McpTaskManagerOptions {
   defaultApproval: 'never' | 'ask'
   executeTimeoutMs: number
   waitTimeoutMs: number
+  /** Route new Sessions run when the caller names none; absent keeps the Session default. */
+  defaultModel?: McpModelSelection
   now?: () => number
   newId?: () => string
   /** Pause used between `needs_input` polls; injected so tests stay instant. */
@@ -153,6 +155,8 @@ export class McpTaskManager {
   readonly #now: () => number
   readonly #newId: () => string
   readonly #sleep: (ms: number) => Promise<void>
+  /** Configured default route, adopted live when the card saves an edit. */
+  #defaultModel: McpModelSelection | undefined
 
   readonly #tasks = new Map<string, McpTask>()
   /** Insertion order, so two tasks created in one millisecond still sort newest-first. */
@@ -177,6 +181,20 @@ export class McpTaskManager {
     this.#now = options.now ?? Date.now
     this.#newId = options.newId ?? defaultId
     this.#sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms).unref?.()))
+    this.#defaultModel = usableSelection(options.defaultModel)
+  }
+
+  /** The configured default route, or `undefined` when tasks keep the Session default. */
+  get defaultModel(): McpModelSelection | undefined {
+    return this.#defaultModel === undefined ? undefined : { ...this.#defaultModel }
+  }
+
+  /**
+   * Adopt a settings edit without waiting for the plugin row to remount.
+   * @param selection the new default route; an incomplete pair means "no default".
+   */
+  setDefaultModel(selection: McpModelSelection | undefined): void {
+    this.#defaultModel = usableSelection(selection)
   }
 
   /** Default ceiling for one synchronous `execute` call. */
@@ -446,6 +464,10 @@ export class McpTaskManager {
           model: task.model,
           ...(task.reasoningEffort === undefined ? {} : { reasoningEffort: task.reasoningEffort }),
         })
+      } else if (task.requestedSessionId === undefined) {
+        // A fresh Session gets the configured default; a continued one keeps
+        // whatever model it already runs, so a user's manual switch survives.
+        await this.#applyDefaultModel(task, sessionId)
       }
       if (task.permissionPreset !== undefined) {
         await this.#driver.setPreset(sessionId, task.permissionPreset)
@@ -473,6 +495,66 @@ export class McpTaskManager {
       if (task.sessionId.length > 0) this.#bySession.delete(task.sessionId)
       this.#notify()
       this.#pump()
+    }
+  }
+
+  /**
+   * Apply the configured default route to a fresh Session.
+   *
+   * The default is a convenience, not a request: an unknown route or effort
+   * falls back to the Session default with a warning, instead of failing work
+   * whose caller never asked for that model.
+   *
+   * @param task the task that will run.
+   * @param sessionId its newly created Session.
+   */
+  async #applyDefaultModel(task: McpTask, sessionId: string): Promise<void> {
+    const wanted = this.#defaultModel
+    if (wanted === undefined) return
+    const selection: McpModelSelection = { ...wanted }
+    try {
+      const catalog = await this.#driver.modelCatalog()
+      const route = catalog.groups
+        .find((group) => group.id === wanted.provider)?.models
+        .find((candidate) => candidate.id === wanted.model)
+      if (catalog.groups.length > 0 && route === undefined) {
+        this.#logger.warn(
+          'mcp: the configured default model %s/%s is not in the catalog; the task runs the Session default model',
+          wanted.provider,
+          wanted.model,
+        )
+        return
+      }
+      const efforts = route?.reasoning?.efforts ?? []
+      if (selection.reasoningEffort !== undefined && efforts.length > 0
+        && !efforts.some((effort) => effort.id === selection.reasoningEffort)) {
+        this.#logger.warn(
+          'mcp: %s/%s does not offer reasoning effort "%s"; the task runs that model\'s default effort',
+          wanted.provider,
+          wanted.model,
+          selection.reasoningEffort,
+        )
+        delete selection.reasoningEffort
+      }
+    } catch (error) {
+      // An unreadable catalog is no reason to skip the model: attempting the
+      // selection lets the real problem surface in the warning below.
+      this.#logger.warn('mcp: cannot read the model catalog to check the default model: %s', messageOf(error))
+    }
+    try {
+      await this.#driver.selectModel({ sessionId, ...selection })
+      task.provider = selection.provider
+      task.model = selection.model
+      task.reasoningEffort = selection.reasoningEffort
+      task.updatedAt = this.#now()
+      this.#notify()
+    } catch (error) {
+      this.#logger.warn(
+        'mcp: cannot select the configured default model %s/%s (%s); the task runs the Session default model',
+        selection.provider,
+        selection.model,
+        messageOf(error),
+      )
     }
   }
 
@@ -663,6 +745,26 @@ function oneLine(text: string, max: number): string {
 /** One unique task id. */
 function defaultId(): string {
   return `task_${globalThis.crypto.randomUUID()}`
+}
+
+/**
+ * Keep only a complete configured route.
+ *
+ * A half-filled pair is a typo, not a default: it would silently pin an
+ * unrelated model, so it means "no default" instead.
+ *
+ * @param selection the configured selection, if any.
+ */
+function usableSelection(selection: McpModelSelection | undefined): McpModelSelection | undefined {
+  const provider = selection?.provider.trim() ?? ''
+  const model = selection?.model.trim() ?? ''
+  if (provider.length === 0 || model.length === 0) return undefined
+  const effort = selection?.reasoningEffort?.trim() ?? ''
+  return {
+    provider,
+    model,
+    ...(effort.length === 0 ? {} : { reasoningEffort: effort }),
+  }
 }
 
 /** The message of an unknown thrown value. */
