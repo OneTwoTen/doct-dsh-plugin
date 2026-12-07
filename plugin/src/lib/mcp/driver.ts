@@ -72,7 +72,7 @@ export interface McpSessionDriver {
   /** Give the Session a title the GUI shows. */
   rename(sessionId: string, title: string): Promise<void>
   /** Queue one user prompt; resolves on acceptance, not completion. */
-  prompt(request: { requestId: string; sessionId: string; text: string }): Promise<void>
+  prompt(request: { requestId: string; sessionId: string; text: string; signal: AbortSignal }): Promise<void>
   /** Read the passive state. */
   state(sessionId: string, signal?: AbortSignal): Promise<McpSessionState>
   /** Wait for a stopping state, bounded by `timeoutMs`. */
@@ -209,13 +209,17 @@ export function createDshDriver(
     },
 
     async prompt(request) {
+      // The Host dereferences the cancellation signal on entry
+      // (`signal.throwIfAborted()`), so this call must always carry one: an
+      // omitted signal fails the task with a TypeError before the prompt is
+      // ever admitted.
       await sessionControl.prompt!({
         requestId: request.requestId,
         sessionId: request.sessionId,
         mode: 'queue',
         content: [{ type: 'text', text: request.text }],
         clientTimeZone: clientTimeZone(),
-      })
+      }, request.signal)
     },
 
     async state(sessionId, signal) {

@@ -9942,7 +9942,7 @@ function createDshDriver(ctx, options) {
         mode: "queue",
         content: [{ type: "text", text: request.text }],
         clientTimeZone: clientTimeZone()
-      });
+      }, request.signal);
     },
     async state(sessionId, signal) {
       if (typeof sessionControl.state !== "function") return { running: false, active: false, cursor: 0, pendingInput: [] };
@@ -10460,6 +10460,7 @@ var McpTaskManager = class {
       sessionId: "",
       status: "queued",
       title,
+      prompt,
       promptPreview: prompt.slice(0, 500),
       cwd: request.cwd ?? this.#driver.defaultCwd(),
       ...request.provider === void 0 ? {} : { provider: request.provider },
@@ -10688,7 +10689,8 @@ var McpTaskManager = class {
       await this.#driver.prompt({
         requestId: task.id,
         sessionId,
-        text: task.promptPreview
+        text: task.prompt,
+        signal
       });
       await this.#pumpUntilSettled(task, signal);
       if (signal.aborted) return;

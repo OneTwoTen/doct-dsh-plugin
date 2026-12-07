@@ -56,6 +56,8 @@ export interface McpTask {
   sessionId: string
   status: McpTaskStatus
   title: string
+  /** The caller's prompt exactly as submitted; this is what the Session receives. */
+  prompt: string
   promptPreview: string
   cwd: string
   provider?: string
@@ -227,6 +229,7 @@ export class McpTaskManager {
       sessionId: '',
       status: 'queued',
       title,
+      prompt,
       promptPreview: prompt.slice(0, 500),
       cwd: request.cwd ?? this.#driver.defaultCwd(),
       ...(request.provider === undefined ? {} : { provider: request.provider }),
@@ -481,7 +484,8 @@ export class McpTaskManager {
       await this.#driver.prompt({
         requestId: task.id,
         sessionId,
-        text: task.promptPreview,
+        text: task.prompt,
+        signal,
       })
       await this.#pumpUntilSettled(task, signal)
       if (signal.aborted) return

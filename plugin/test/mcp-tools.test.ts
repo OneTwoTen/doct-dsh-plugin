@@ -234,6 +234,17 @@ test('dsh_execute creates a Session, applies the task knobs, and answers the res
   assert.deepEqual(calls.renamed, [{ sessionId: 'session-1', title: 'Parser fix' }])
 })
 
+test('dsh_execute hands the Session the whole prompt, not the truncated preview', async () => {
+  const { tools, calls } = createTools()
+  const prompt = `head:${'p'.repeat(700)}:tail-marker`
+  const result = await toolByName(tools, 'dsh_execute').call({ prompt }, {
+    signal: new AbortController().signal,
+    requestId: 4,
+  })
+  assert.equal((result.structuredContent as { status: string }).status, 'completed')
+  assert.deepEqual(calls.prompts, [prompt])
+})
+
 test('dsh_execute returns a running task instead of hanging when the call times out', async () => {
   const { driver } = createFakeDriver({ hang: true })
   const manager = createManager({ driver })
