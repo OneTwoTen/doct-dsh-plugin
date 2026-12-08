@@ -93,3 +93,17 @@
           model: ''
           # Mức suy luận đi kèm model mặc định; để trống = mặc định của model.
           reasoningEffort: ''
+          # Dọn dẹp chat/worktree/nhánh do MCP tạo. Mặc định tắt; agent vẫn gọi
+          # dsh_cleanup và thẻ cấu hình vẫn có nút "Dọn dẹp ngay".
+          cleanup:
+            enabled: false
+            # Số giờ sau khi task xong thì dọn; 0 = dọn ngay.
+            afterHours: 24
+            checkMs: 600000
+            # Lưu trữ chat (khôi phục được) thay vì xoá — DSH chưa có API xoá session.
+            archiveSession: true
+            # Xoá worktree của chat và nhánh local khi nhánh không còn commit chưa gộp.
+            removeWorktree: true
+            deleteBranch: true
+            # false = bỏ qua chat còn việc chạy thay vì dừng nó.
+            stopActivity: false

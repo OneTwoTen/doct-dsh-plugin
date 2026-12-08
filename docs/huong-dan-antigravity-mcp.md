@@ -20,7 +20,7 @@ cho DSH, và các lỗi thường gặp. Bộ quy tắc sẵn dán nằm ở
 
 ## 1. Lấy URL và token
 
-Khi server chạy, plugin ghi ba tệp vào `$DSH_HOME/personal-hub/mcp/` (mặc định `~/.dsh/...`,
+Khi server chạy, plugin ghi bốn tệp vào `$DSH_HOME/personal-hub/mcp/` (mặc định `~/.dsh/...`,
 Windows là `%USERPROFILE%\.dsh\...`):
 
 | Tệp | Nội dung |
@@ -28,6 +28,7 @@ Windows là `%USERPROFILE%\.dsh\...`):
 | `endpoint.json` | `url` đầy đủ tới `/mcp`, `transport` (`web-server` hoặc `listener`), `tokenFile`, phiên bản giao thức |
 | `token` | Bearer token sinh ở lần mount đầu (quyền `0600`) |
 | `status.json` | `state`, lỗi gần nhất, số task đang chạy |
+| `sessions.json` | Chat do server tạo, trạng thái task, lần dọn gần nhất — dùng cho `dsh_cleanup` |
 
 ```bash
 # macOS / Linux
@@ -178,7 +179,7 @@ Cảnh báo của Antigravity:
 
 ## 6. Liên quan
 
-- Bật server, 9 tool, an toàn, giới hạn: [`plugin/README.md` §13](../plugin/README.md#13-mcp-server--agent-khác-gọi-vào-dsh).
+- Bật server, 10 tool (kèm `dsh_cleanup`), an toàn, giới hạn: [`plugin/README.md` §13](../plugin/README.md#13-mcp-server--agent-khác-gọi-vào-dsh).
 - Thiết kế, giao thức, task registry: [`nghien-cuu-dsh-mcp-server.md`](nghien-cuu-dsh-mcp-server.md).
 - Bộ quy tắc sẵn dán: [`antigravity-global-rules.md`](antigravity-global-rules.md).
 - Tài liệu Antigravity: [MCP](https://antigravity.google/docs/mcp/),

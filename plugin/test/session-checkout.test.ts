@@ -289,3 +289,34 @@ test('a context record keeps its folder and rewrites the manifest after its repo
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('keeping the branch removes only the checkout even when it has commits', async () => {
+  const { root, git } = await makeRepository()
+  try {
+    const created = await createWorktree(runner(), {
+      repoRoot: root,
+      name: 'dsh-e-5555',
+      base: 'main',
+      config,
+    })
+    const commit = (...args: string[]) => execFileSync('git', args, { cwd: created.path, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    await writeFile(join(created.path, 'c.txt'), 'three\n', 'utf8')
+    commit('add', '-A')
+    commit('commit', '-qm', 'work kept on the branch')
+    const record = { ...singleRecord(root, created), start: 'refs/heads/main' }
+
+    const removals = await removeSessionCheckouts(runner(), {
+      checkouts: sessionCheckouts(record),
+      timeoutMs: 30000,
+      deleteBranch: false,
+    })
+    assert.equal(removals[0].removed, true)
+    assert.equal(removals[0].branchDeleted, false)
+    assert.equal(removals[0].reason, undefined)
+    assert.match(git('branch', '--list', created.branch), new RegExp(created.branch))
+    assert.equal(await stat(created.path).catch(() => undefined), undefined)
+    assert.equal(pruneSessionCheckouts(record, removals), undefined)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

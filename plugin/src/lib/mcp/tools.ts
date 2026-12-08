@@ -1,5 +1,5 @@
 /**
- * The nine MCP tools.
+ * The ten MCP tools.
  *
  * Each tool validates its own arguments and shapes one result; the task runner
  * and the harness live behind `McpSessionDriver`, so this file has no Harness
@@ -7,7 +7,9 @@
  */
 import type { McpTool, McpToolResult } from './protocol.ts'
 import type { McpModelSelection, McpSessionDriver } from './driver.ts'
+import type { McpCleanup, McpCleanupRequest } from './cleanup.ts'
 import type { McpTaskManager, McpTaskRequest, McpTaskView } from './tasks.ts'
+import type { McpCleanupReport } from '../../shared/protocol.ts'
 import { isTerminal } from './tasks.ts'
 import {
   ToolInputError,
@@ -33,6 +35,8 @@ export interface McpToolsOptions {
   waitTimeoutMs: number
   /** The default route tasks run, so `dsh_list_models` reports what a caller actually gets. */
   defaultModel?(): McpModelSelection | undefined
+  /** Cleanup of the chats, checkouts, and branches this server created. */
+  cleanup?: McpCleanup
 }
 
 /** Server-wide guidance clients hand their model. */
@@ -48,11 +52,17 @@ export const MCP_INSTRUCTIONS = [
   '',
   'Pass session_id to continue an earlier task conversation. dsh_get_result with',
   'include_transcript=true pages long output; do not ask for whole transcripts.',
+  '',
+  'Each task leaves a DSH chat behind, and often a worktree and a branch. Call dsh_cleanup with',
+  'your task_ids when you are done, so those artifacts do not pile up. It archives the chat,',
+  'removes the worktree, and deletes the branch only when that branch holds no unmerged commits;',
+  'a branch with uncommitted work is kept. Cleanup is irreversible for removed worktrees, and',
+  'the archived chat stays restorable in the DSH app.',
 ].join('\n')
 
 /**
- * Build the nine tools.
- * @param options driver, runner, and result budgets.
+ * Build the ten tools.
+ * @param options driver, runner, cleanup, and result budgets.
  */
 export function createMcpTools(options: McpToolsOptions): McpTool[] {
   const { driver, manager } = options
@@ -422,7 +432,60 @@ export function createMcpTools(options: McpToolsOptions): McpTool[] {
     },
   }
 
-  return [listModels, getModelInfo, execute, submit, getStatus, getResult, waitTasks, listTasks, cancelTask]
+  const cleanupTask: McpTool = {
+    name: 'dsh_cleanup',
+    description: 'Clean up the chats, worktrees, and local branches MCP tasks created. Archives the chat (restorable), removes its worktree, and deletes the branch only when it holds no unmerged commits. Select task_ids, session_ids, or all=true.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        task_ids: { type: 'array', maxItems: 50, items: { type: 'string' }, description: 'Tasks whose chat, worktree, and branch should be cleaned' },
+        session_ids: { type: 'array', maxItems: 50, items: { type: 'string' }, description: 'Sessions this server created, when the task id is not at hand' },
+        all: { type: 'boolean', default: false, description: 'Clean every finished MCP chat that was not cleaned yet' },
+        dry_run: { type: 'boolean', default: false, description: 'Report what would be cleaned without changing anything' },
+        archive_session: { type: 'boolean', default: true, description: 'Archive the chat; DSH keeps it restorable' },
+        remove_worktree: { type: 'boolean', default: true, description: 'Remove the checkout the chat owns' },
+        delete_branch: { type: 'boolean', default: true, description: 'Delete the local branch when it holds no unmerged commits' },
+        force: { type: 'boolean', default: false, description: 'Allow cleaning a chat whose task has not settled, and a checkout with uncommitted work' },
+      },
+    },
+    async call(args): Promise<McpToolResult> {
+      if (options.cleanup === undefined) {
+        throw new ToolInputError('cleanup is not available in this build')
+      }
+      const taskIds = optionalStringList(args, 'task_ids', { max: 50, fallback: [] })
+      const sessionIds = optionalStringList(args, 'session_ids', { max: 50, fallback: [] })
+      const all = optionalBoolean(args, 'all', false)
+      if (!all && taskIds.length === 0 && sessionIds.length === 0) {
+        throw new ToolInputError('Pass "task_ids", "session_ids", or "all": true')
+      }
+      const request: McpCleanupRequest = {
+        ...(taskIds.length === 0 ? {} : { taskIds }),
+        ...(sessionIds.length === 0 ? {} : { sessionIds }),
+        ...(all ? { all: true } : {}),
+        dryRun: optionalBoolean(args, 'dry_run', false),
+        archiveSession: optionalBoolean(args, 'archive_session', true),
+        removeWorktree: optionalBoolean(args, 'remove_worktree', true),
+        deleteBranch: optionalBoolean(args, 'delete_branch', true),
+        force: optionalBoolean(args, 'force', false),
+      }
+      const report = await options.cleanup.run(request)
+      return textResult(describeCleanup(report), report)
+    },
+  }
+
+  return [
+    listModels,
+    getModelInfo,
+    execute,
+    submit,
+    getStatus,
+    getResult,
+    waitTasks,
+    listTasks,
+    cancelTask,
+    cleanupTask,
+  ]
 }
 
 /** Read the shared task arguments from one tool call. */
@@ -490,6 +553,30 @@ function describeTask(task: McpTaskView): string {
   if (task.pending_input.length > 0) parts.push(`waiting for ${task.pending_input.join(', ')} in the DSH app`)
   if (task.error !== undefined) parts.push(`error: ${task.error}`)
   return parts.join(' · ')
+}
+
+/** The answer of one cleanup selection: one line per chat plus a summary. */
+function describeCleanup(report: McpCleanupReport): string {
+  const lines = report.items.map((item) => {
+    const parts = [`session ${item.session_id}`]
+    if (item.title !== undefined && item.title.length > 0) parts.push(item.title)
+    if (item.skipped !== undefined) {
+      parts.push(`skipped: ${item.skipped}`)
+    } else {
+      parts.push(item.archived ? 'archived' : 'not archived')
+      if (item.worktree_removed > 0) parts.push(`${item.worktree_removed} worktree(s) removed`)
+      if (item.branches_deleted.length > 0) parts.push(`branches deleted: ${item.branches_deleted.join(', ')}`)
+      for (const kept of item.kept) {
+        parts.push(`kept ${kept.branch === undefined ? 'a branch' : kept.branch}: ${kept.reason}`)
+      }
+    }
+    if (item.error !== undefined) parts.push(`error: ${item.error}`)
+    return parts.join(' · ')
+  })
+  const summary = report.dry_run
+    ? `dry run: ${report.skipped} chat(s) would be cleaned`
+    : `cleaned ${report.cleaned}, skipped ${report.skipped}, failed ${report.failed}`
+  return [...lines, summary].join('\n')
 }
 
 /** Whether one unknown value is a plain object. */

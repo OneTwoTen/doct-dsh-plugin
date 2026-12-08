@@ -1324,6 +1324,7 @@ test('the MCP form draws the model picker, the effort picker, and the catalog wa
   const changes: Array<Record<string, unknown>> = []
   let saved = 0
   let refreshed = 0
+  let cleaned = 0
   const form = McpSettingsForm({
     t: (key: string, values?: Record<string, string | number>) =>
       values === undefined ? key : `${key}:${Object.values(values).join(',')}`,
@@ -1342,6 +1343,17 @@ test('the MCP form draws the model picker, the effort picker, and the catalog wa
         url: 'http://127.0.0.1:1/mcp',
         lastError: null,
         tasks: { total: 2, running: 1 },
+      },
+      cleanup: {
+        pending: 2,
+        settings: {
+          enabled: true,
+          afterHours: 24,
+          archiveSession: true,
+          removeWorktree: true,
+          deleteBranch: true,
+        },
+        last: { at: 1, dry_run: false, items: [], cleaned: 1, skipped: 0, failed: 0 },
       },
     },
     catalog: {
@@ -1379,12 +1391,17 @@ test('the MCP form draws the model picker, the effort picker, and the catalog wa
     onReloadCatalog: () => {
       refreshed += 1
     },
+    onCleanup: () => {
+      cleaned += 1
+    },
   })
 
   assert.match(textOf(form), /mcpTitle/)
   assert.match(textOf(form), /mcpStateListening:http:\/\/127.0.0.1:1\/mcp/)
   assert.match(textOf(form), /Broken provider: no key/)
   assert.match(textOf(form), /mcpSaved/)
+  assert.match(textOf(form), /mcpCleanupPending:2/)
+  assert.match(textOf(form), /mcpCleanupLast:1,0,0/)
 
   const selects = findAll(form, (element) => element.type === 'select')
   assert.equal(selects.length, 2)
@@ -1413,6 +1430,10 @@ test('the MCP form draws the model picker, the effort picker, and the catalog wa
   assert.ok(refresh, 'the refresh button is drawn')
   ;(refresh.props?.onClick as () => void)()
   assert.equal(refreshed, 1)
+  const cleanup = buttons.find((element) => textOf(element) === 'mcpCleanupRun')
+  assert.ok(cleanup, 'the cleanup button is drawn')
+  ;(cleanup.props?.onClick as () => void)()
+  assert.equal(cleaned, 1)
 })
 
 test('the MCP form keeps a configured route that the catalog lost', async () => {

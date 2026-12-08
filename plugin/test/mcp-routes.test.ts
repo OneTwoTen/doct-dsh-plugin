@@ -5,6 +5,8 @@ import { MCP_ENDPOINTS, MCP_PATH_PREFIX, mountMcpRoutes } from '../src/features/
 import type { McpRouteDeps } from '../src/features/mcp-routes.ts'
 import type {
   McpCatalogView,
+  McpCleanupReport,
+  McpCleanupStateView,
   McpServerStatusView,
   McpSettingsView,
 } from '../src/shared/protocol.ts'
@@ -98,6 +100,18 @@ function mountFeature(options: {
       return undefined
     },
   }
+  const cleanupState: McpCleanupStateView = {
+    pending: 2,
+    settings: {
+      enabled: true,
+      afterHours: 24,
+      archiveSession: true,
+      removeWorktree: true,
+      deleteBranch: true,
+    },
+    last: null,
+  }
+  const cleanupRuns: Array<{ dryRun?: boolean; sessionIds?: string[] }> = []
   const deps: McpRouteDeps = {
     logger: quietLogger,
     settings: () => settings,
@@ -110,6 +124,21 @@ function mountFeature(options: {
       return options.catalog ?? CATALOG
     },
     server: () => server,
+    cleanup: {
+      state: async () => cleanupState,
+      run: async (request) => {
+        cleanupRuns.push(request)
+        const report: McpCleanupReport = {
+          at: 1,
+          dry_run: request.dryRun === true,
+          items: [],
+          cleaned: 2,
+          skipped: 0,
+          failed: 0,
+        }
+        return report
+      },
+    },
   }
 
   const dispose = mountMcpRoutes(ctx as never, deps)
@@ -118,6 +147,7 @@ function mountFeature(options: {
     routes,
     edits,
     applied,
+    cleanupRuns,
     dispose,
     row: () => row,
     async call(endpoint: string, payload?: unknown): Promise<Answer> {
@@ -152,6 +182,8 @@ test('state publishes the settings, the server status, and writability', async (
   assert.equal(answer.value.server.state, 'listening')
   assert.equal(answer.value.server.url, 'http://127.0.0.1:1234/mcp')
   assert.deepEqual(answer.value.server.tasks, { total: 2, running: 1 })
+  assert.equal(answer.value.cleanup.pending, 2)
+  assert.equal(answer.value.cleanup.settings.afterHours, 24)
   feature.dispose()
 })
 
@@ -248,5 +280,36 @@ test('an effort-only edit keeps the configured route', async () => {
     model: 'deepseek-v4-flash',
     reasoningEffort: 'low',
   }])
+  feature.dispose()
+})
+
+test('cleanup runs the pass the card asked for and reports its outcome', async () => {
+  const feature = mountFeature()
+  const answer = await feature.call('cleanup', {})
+  assert.equal(answer.ok, true)
+  assert.equal(answer.value.cleaned, 2)
+  assert.equal(answer.value.dry_run, false)
+  assert.deepEqual(feature.cleanupRuns, [{ dryRun: false }])
+  feature.dispose()
+})
+
+test('cleanup forwards a dry run and a Session selection', async () => {
+  const feature = mountFeature()
+  const answer = await feature.call('cleanup', { dryRun: true, sessionIds: ['session-a'] })
+  assert.equal(answer.ok, true)
+  assert.equal(answer.value.dry_run, true)
+  assert.deepEqual(feature.cleanupRuns, [{ dryRun: true, sessionIds: ['session-a'] }])
+  feature.dispose()
+})
+
+test('cleanup refuses a payload the Host cannot read', async () => {
+  const feature = mountFeature()
+  const notArray = await feature.call('cleanup', { sessionIds: 'session-a' })
+  assert.equal(notArray.ok, false)
+  assert.equal(notArray.error?.code, 'input/invalid')
+  const wrongBoolean = await feature.call('cleanup', { dryRun: 'yes' })
+  assert.equal(wrongBoolean.ok, false)
+  assert.equal(wrongBoolean.error?.code, 'input/invalid')
+  assert.equal(feature.cleanupRuns.length, 0)
   feature.dispose()
 })

@@ -9,8 +9,10 @@
 ## 0. Tóm tắt điều hành
 
 Mục tiêu: DSH trở thành **MCP server** để Claude Code, Codex, Cursor, Gemini CLI, Cline, VS Code…
-gọi vào, với 9 tool `dsh_list_models`, `dsh_get_model_info`, `dsh_execute`, `dsh_submit_task`,
-`dsh_get_status`, `dsh_get_result`, `dsh_wait_tasks`, `dsh_list_tasks`, `dsh_cancel_task`.
+gọi vào. Thiết kế gốc gồm 9 tool `dsh_list_models`, `dsh_get_model_info`, `dsh_execute`,
+`dsh_submit_task`, `dsh_get_status`, `dsh_get_result`, `dsh_wait_tasks`, `dsh_list_tasks`,
+`dsh_cancel_task`; bản triển khai bổ sung `dsh_cleanup` (lưu trữ chat, xoá worktree/nhánh do task
+MCP tạo) — xem mục 5.5.
 
 Kết luận khả thi: **làm được, và phần lớn nguyên liệu đã có trong DSH**. Cụ thể:
 
@@ -51,7 +53,7 @@ chưa client coding-agent nào hỗ trợ).
 DSH ở đây là **bên thực thi** (worker): nhận nhiệm vụ, chạy bằng model + tool + sandbox + subagent
 của chính nó, trả kết quả. Agent gọi vào vẫn giữ vai trò điều phối.
 
-### 1.2 Hợp đồng 9 tool (giữ nguyên tên người dùng yêu cầu)
+### 1.2 Hợp đồng 9 tool gốc (bản triển khai thêm `dsh_cleanup`)
 
 | Tool | Chức năng | Đồng bộ? |
 |---|---|---|
@@ -64,6 +66,7 @@ của chính nó, trả kết quả. Agent gọi vào vẫn giữ vai trò đi�
 | `dsh_wait_tasks` | Chờ một/nhiều task, long-poll có trần | sync |
 | `dsh_list_tasks` | Liệt kê task đã giao | sync |
 | `dsh_cancel_task` | Huỷ task | sync |
+| `dsh_cleanup` | Lưu trữ chat + xoá worktree/nhánh do task MCP tạo (bổ sung khi triển khai) | sync |
 
 Tên thoả giới hạn MCP: ≤ 128 ký tự, chỉ `[A-Za-z0-9_-]`; thực tế nên giữ ≤ 64 để an toàn với
 Claude Code (`mcp__<server>__<tool>`) và Gemini CLI (cắt tên ở 63 ký tự).
@@ -659,9 +662,11 @@ try {
 - **Session đang bận**: nếu `state.running` hoặc đã có task khác giữ session → `queue:true` thì xếp
   hàng, ngược lại `isError` với `session-busy` + gợi ý `session_id` khác.
 - **Dọn dẹp**: task terminal giữ registry (mặc định 24h hoặc 200 task gần nhất); session DSH vẫn còn
-  trong lịch sử GUI (không xoá — DSH chưa có API xoá session). Không cần dispose Agent: để DSH tự
-  quản theo vòng đời session; nếu API `AgentHandle.dispose` khả dụng qua `agents`/`agentLoop` thì
-  thêm TTL "đóng agent sau N phút idle" ở P2.
+  trong lịch sử GUI (không xoá — DSH chưa có API xoá session). Bản triển khai lưu **record bền vững**
+  (`sessions.json`) cho các chat server tự tạo, rồi `dsh_cleanup` / nút trong thẻ / lịch `mcp.cleanup`
+  lưu trữ chat, xoá worktree và xoá nhánh local khi nhánh không còn commit chưa gộp. Không cần
+  dispose Agent: để DSH tự quản theo vòng đời session; nếu API `AgentHandle.dispose` khả dụng qua
+  `agents`/`agentLoop` thì thêm TTL "đóng agent sau N phút idle" ở P2.
 - **Bền**: `tasks.json` qua `JsonStateStore` (đã có sẵn, ghi atomic chịu Windows EBUSY). Khi plugin
   load lại: task `running` được đánh dấu `interrupted` và được đối chiếu với `sessionController.state`
   để hoặc resume pump, hoặc kết thúc `failed` với `reason:'host-restart'`.

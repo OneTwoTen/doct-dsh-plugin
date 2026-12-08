@@ -30,10 +30,12 @@ Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
   mở port trên máy. Phase 1 (bridge Host + giao thức v1 + thẻ cấu hình/ghép cặp trong DSH), dev
   relay và **relay production bằng Zig (`server/`)** đã có; web client SvelteKit là Phase 3.
 - **MCP server** — agent coding khác (Claude Code, Codex, Cursor, Gemini CLI, Google Antigravity…)
-  giao việc cho DSH qua 9 tool `dsh_*`: xem model và năng lực, chạy đồng bộ hoặc nộp task bất đồng
-  bộ, theo dõi, lấy kết quả, huỷ. Mỗi task là một phiên DSH nên hiện và tiếp quản được trong GUI;
-  server chỉ loopback, mặc định tắt, có token riêng. **Model mặc định cho task MCP** chọn được
-  trong thẻ cấu hình của plugin (hoặc `mcp.provider`/`mcp.model` trong YAML). Nghiên cứu/thiết kế:
+  giao việc cho DSH qua 10 tool `dsh_*`: xem model và năng lực, chạy đồng bộ hoặc nộp task bất đồng
+  bộ, theo dõi, lấy kết quả, huỷ, và **dọn dẹp** chat/worktree/nhánh do MCP tạo. Mỗi task là một
+  phiên DSH nên hiện và tiếp quản được trong GUI; server chỉ loopback, mặc định tắt, có token riêng.
+  **Model mặc định cho task MCP** chọn được trong thẻ cấu hình của plugin (hoặc
+  `mcp.provider`/`mcp.model` trong YAML); thẻ có nút dọn dẹp và YAML có `mcp.cleanup` để dọn tự
+  động. Nghiên cứu/thiết kế:
   [`docs/nghien-cuu-dsh-mcp-server.md`](docs/nghien-cuu-dsh-mcp-server.md); hướng dẫn Antigravity:
   [`docs/huong-dan-antigravity-mcp.md`](docs/huong-dan-antigravity-mcp.md).
 - **Tiếng Việt cho giao diện DSH** — thêm ngôn ngữ `vi` vào Settings → General → Language và đăng
@@ -95,7 +97,7 @@ Bundle được phát hành lên npm với tên **`@onetwoten/doct-dsh-plugin`**
 chỉ cần bấm cập nhật trong DSH:
 
 ```text
-plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.14.0
+plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.15.0
 ```
 
 Hoặc trong giao diện: **Plugins → Thêm plugin → dán `@onetwoten/doct-dsh-plugin` → Cài**.
@@ -277,9 +279,9 @@ node tools/schema.mjs C:\tmp\dsh-asar\dsh\node_modules\@deepseek-ai\dsh-api-sess
 - Web Remote có bridge Host, giao thức v1, thẻ cấu hình/ghép cặp trong DSH UI và **relay production
   bằng Zig** (`server/`); web client SvelteKit chưa có (dev relay có WebChat tối giản). Chỉ nhận prompt
   văn bản; relay thấy plaintext nên production cần TLS và relay tự quản.
-- MCP server đã có đủ 9 tool và task registry in-memory
-  ([`plugin/README.md#13`](plugin/README.md#13-mcp-server--agent-khác-gọi-vào-dsh)); chưa persist task
-  qua lần khởi động lại, chưa có stdio shim, card cấu hình riêng hay tool trả lời approval.
+- MCP server đã có đủ 10 tool, record `sessions.json` bền vững cho dọn dẹp, và task registry
+  in-memory ([`plugin/README.md#13`](plugin/README.md#13-mcp-server--agent-khác-gọi-vào-dsh)); task
+  chưa persist qua lần khởi động lại, chưa có stdio shim hay tool trả lời approval.
 
 ## Giấy phép
 

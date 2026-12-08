@@ -40,6 +40,17 @@ export function emptyMcpCardState(): McpCardState {
       lastError: null,
       tasks: { total: 0, running: 0 },
     },
+    cleanup: {
+      pending: 0,
+      settings: {
+        enabled: false,
+        afterHours: 0,
+        archiveSession: true,
+        removeWorktree: true,
+        deleteBranch: true,
+      },
+      last: null,
+    },
   }
 }
 
@@ -175,6 +186,23 @@ export function McpCard(props: McpCardProps): ReturnType<typeof h> {
     })()
   }
 
+  const runCleanup = (): void => {
+    setBusy('cleanup')
+    setError('')
+    setNotice('')
+    void (async () => {
+      try {
+        const report = await api.cleanup({})
+        setNotice(t('mcpCleanupDone', { count: report.cleaned }))
+        await reload()
+      } catch (failure) {
+        setError(t('mcpCleanupFailed', { message: messageOf(failure) }))
+      } finally {
+        setBusy('')
+      }
+    })()
+  }
+
   if (props.view === 'summary') return h('span', null, t('mcpSummary'))
 
   if (loaded === undefined) {
@@ -197,6 +225,7 @@ export function McpCard(props: McpCardProps): ReturnType<typeof h> {
     onDraft: changeDraft,
     onSave: save,
     onReloadCatalog: () => void reloadCatalog(),
+    onCleanup: runCleanup,
   })
 }
 
@@ -224,6 +253,7 @@ export interface McpSettingsFormProps {
   onDraft(patch: Partial<McpDraft>): void
   onSave(): void
   onReloadCatalog(): void
+  onCleanup(): void
 }
 
 /** The card's whole visible surface, pure so tests can render it directly. */
@@ -238,6 +268,8 @@ export function McpSettingsForm(props: McpSettingsFormProps): ReturnType<typeof 
   const effortKnown = draft.reasoningEffort.length === 0
     || efforts.some((effort) => effort.id === draft.reasoningEffort)
   const disabled = !state.writable || props.busy.length > 0
+  const cleanup = state.cleanup ?? emptyMcpCardState().cleanup
+  const cleanupBusy = props.busy === 'cleanup'
 
   const status = describeServer(state, t)
 
@@ -337,6 +369,33 @@ export function McpSettingsForm(props: McpSettingsFormProps): ReturnType<typeof 
         if (!disabled) props.onReloadCatalog()
       },
     }, t('mcpRefreshCatalog'))),
+
+  h('div', { className: 'ph-setting-head' }, t('mcpCleanupTitle')),
+  h('p', { className: 'ph-hint' },
+    cleanup.pending === 0
+      ? t('mcpCleanupEmpty')
+      : t('mcpCleanupPending', { count: cleanup.pending })),
+  h('p', { className: 'ph-hint' },
+    cleanup.settings.enabled
+      ? t('mcpCleanupAuto', { hours: cleanup.settings.afterHours })
+      : t('mcpCleanupAutoOff')),
+  h('p', { className: 'ph-hint' }, t('mcpCleanupHint')),
+  h('div', { className: 'ph-row' },
+    h('button', {
+      className: 'ph-button',
+      type: 'button',
+      disabled: cleanup.pending === 0 || props.busy.length > 0,
+      onClick: () => {
+        if (cleanup.pending > 0 && props.busy.length === 0) props.onCleanup()
+      },
+    }, cleanupBusy ? t('mcpCleanupRunning') : t('mcpCleanupRun'))),
+  cleanup.last !== null && cleanup.last.dry_run !== true
+    ? h('p', { className: 'ph-hint' }, t('mcpCleanupLast', {
+      cleaned: cleanup.last.cleaned,
+      skipped: cleanup.last.skipped,
+      failed: cleanup.last.failed,
+    }))
+    : null,
 
   props.notice.length > 0 ? h('p', { className: 'ph-ok' }, props.notice) : null,
   props.error.length > 0 ? h('p', { className: 'ph-error-text' }, props.error) : null,

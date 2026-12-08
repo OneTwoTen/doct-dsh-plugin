@@ -17,7 +17,16 @@ var MCP_DEFAULTS = Object.freeze({
   executeTimeoutMs: 12e4,
   waitTimeoutMs: 3e4,
   maxResultChars: 49152,
-  allowedOrigins: []
+  allowedOrigins: [],
+  cleanup: Object.freeze({
+    enabled: false,
+    afterHours: 24,
+    checkMs: 6e5,
+    archiveSession: true,
+    removeWorktree: true,
+    deleteBranch: true,
+    stopActivity: false
+  })
 });
 var OPENCODE_SUBAGENT_DEFAULTS = Object.freeze({
   enabled: true,
@@ -279,6 +288,7 @@ function normalizeConfig(raw) {
   const autoArchive = asRecord(root.autoArchive);
   const opencodeSubagent = asRecord(root.opencodeSubagent);
   const mcp = asRecord(root.mcp);
+  const mcpCleanup = asRecord(mcp.cleanup);
   const reconnectMinMs = asPositiveInteger(webRemote.reconnectMinMs, WEB_REMOTE_DEFAULTS.reconnectMinMs, { min: 250, max: 6e4 });
   const reconnectMaxMs = asPositiveInteger(webRemote.reconnectMaxMs, WEB_REMOTE_DEFAULTS.reconnectMaxMs, { min: reconnectMinMs, max: 3e5 });
   return {
@@ -431,7 +441,16 @@ function normalizeConfig(raw) {
       executeTimeoutMs: asPositiveInteger(mcp.executeTimeoutMs, MCP_DEFAULTS.executeTimeoutMs, { min: 5e3, max: 6e5 }),
       waitTimeoutMs: asPositiveInteger(mcp.waitTimeoutMs, MCP_DEFAULTS.waitTimeoutMs, { min: 1e3, max: 3e5 }),
       maxResultChars: asPositiveInteger(mcp.maxResultChars, MCP_DEFAULTS.maxResultChars, { min: 2048, max: 1048576 }),
-      allowedOrigins: asStringList(mcp.allowedOrigins, MCP_DEFAULTS.allowedOrigins)
+      allowedOrigins: asStringList(mcp.allowedOrigins, MCP_DEFAULTS.allowedOrigins),
+      cleanup: {
+        enabled: asBoolean(mcpCleanup.enabled, MCP_DEFAULTS.cleanup.enabled),
+        afterHours: asWholeNumber(mcpCleanup.afterHours, MCP_DEFAULTS.cleanup.afterHours, { min: 0, max: 8760 }),
+        checkMs: asPositiveInteger(mcpCleanup.checkMs, MCP_DEFAULTS.cleanup.checkMs, { min: 6e4, max: 864e5 }),
+        archiveSession: asBoolean(mcpCleanup.archiveSession, MCP_DEFAULTS.cleanup.archiveSession),
+        removeWorktree: asBoolean(mcpCleanup.removeWorktree, MCP_DEFAULTS.cleanup.removeWorktree),
+        deleteBranch: asBoolean(mcpCleanup.deleteBranch, MCP_DEFAULTS.cleanup.deleteBranch),
+        stopActivity: asBoolean(mcpCleanup.stopActivity, MCP_DEFAULTS.cleanup.stopActivity)
+      }
     }
   };
 }
@@ -2906,7 +2925,7 @@ function sessionCheckouts(record4) {
     ...typeof record4.start === "string" && record4.start.length > 0 ? { start: record4.start } : {}
   }];
 }
-async function removeSessionCheckouts(runner, { checkouts, timeoutMs, force = false, protectCommits = true, signal }) {
+async function removeSessionCheckouts(runner, { checkouts, timeoutMs, force = false, protectCommits = true, deleteBranch = true, signal }) {
   const results = [];
   for (const checkout of checkouts) {
     if (checkout.repositoryRoot.length === 0) {
@@ -2918,7 +2937,7 @@ async function removeSessionCheckouts(runner, { checkouts, timeoutMs, force = fa
       });
       continue;
     }
-    const ahead = protectCommits ? await commitsAhead(runner, checkout, timeoutMs, signal) : 0;
+    const ahead = protectCommits && deleteBranch ? await commitsAhead(runner, checkout, timeoutMs, signal) : 0;
     if (ahead > 0) {
       results.push({
         ...checkout,
@@ -2933,19 +2952,19 @@ async function removeSessionCheckouts(runner, { checkouts, timeoutMs, force = fa
         repoRoot: checkout.repositoryRoot,
         path: checkout.path,
         branch: checkout.branch,
-        deleteBranch: true,
+        deleteBranch,
         force,
         timeoutMs,
         signal
       });
       const named = checkout.branch.length > 0;
-      const branchDeleted = removal.branchDeleted || named && !await branchExists(runner, checkout, timeoutMs, signal);
+      const branchDeleted = deleteBranch && (removal.branchDeleted || named && !await branchExists(runner, checkout, timeoutMs, signal));
       results.push({
         ...checkout,
         removed: removal.removed,
         branchDeleted,
         // A record that names no branch kept nothing: there was nothing to delete.
-        ...named && !branchDeleted ? { reason: "Git refused to delete the branch" } : {}
+        ...deleteBranch && named && !branchDeleted ? { reason: "Git refused to delete the branch" } : {}
       });
     } catch (error) {
       const failure5 = error instanceof Error ? error : new Error(String(error));
@@ -10279,6 +10298,324 @@ function isRecord2(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+// src/lib/mcp/sessions.ts
+var DEFAULT_MAX_ENTRIES = 500;
+var McpSessionRegistry = class {
+  #store;
+  #maxEntries;
+  constructor(file, options = {}) {
+    this.#store = new JsonStateStore(file, {
+      version: 1,
+      last: null,
+      sessions: {}
+    });
+    this.#maxEntries = Math.max(10, options.maxEntries ?? DEFAULT_MAX_ENTRIES);
+  }
+  /** Load the file once; later reads reuse it. */
+  async load() {
+    return await this.#store.load();
+  }
+  /** Record a Session this server just created. */
+  async record(input) {
+    const at = input.createdAt;
+    await this.#store.update((state) => {
+      state.sessions[input.sessionId] = {
+        sessionId: input.sessionId,
+        taskId: input.taskId,
+        title: input.title,
+        cwd: input.cwd,
+        status: "running",
+        createdAt: at,
+        updatedAt: at
+      };
+      this.#prune(state);
+    });
+  }
+  /** Record the terminal status of one Session, when it is known. */
+  async finish(sessionId, status, at) {
+    await this.#store.update((state) => {
+      const entry = state.sessions[sessionId];
+      if (entry === void 0) return;
+      entry.status = status;
+      entry.updatedAt = at;
+      if (isTerminalStatus(status)) entry.finishedAt = at;
+    });
+  }
+  /** Record a cleanup outcome and mark the Session handled. */
+  async markCleaned(sessionId, outcome) {
+    await this.#store.update((state) => {
+      const entry = state.sessions[sessionId];
+      if (entry === void 0) return;
+      entry.cleanedAt = outcome.at;
+      entry.updatedAt = outcome.at;
+      entry.cleanup = outcome;
+    });
+  }
+  /**
+   * Settle Sessions a previous process left running.
+   *
+   * The task runner is in-memory, so a Session still marked `running` when this
+   * process mounts cannot be running any more: its task died with the old
+   * process. Marking it `cancelled` lets cleanup find it instead of treating it
+   * as forever active.
+   *
+   * @param at the mount time, stored as the update time.
+   * @returns how many Sessions were settled.
+   */
+  async reconcileRunning(at) {
+    let settled = 0;
+    await this.#store.update((state) => {
+      for (const entry of Object.values(state.sessions)) {
+        if (entry.status !== "running") continue;
+        entry.status = "cancelled";
+        entry.finishedAt = entry.updatedAt || at;
+        entry.updatedAt = at;
+        settled += 1;
+      }
+    });
+    return settled;
+  }
+  /** Persist the last report so the card can show it after a restart. */
+  async setLast(report) {
+    await this.#store.update((state) => {
+      state.last = report;
+    });
+  }
+  /** Every recorded Session, oldest first. */
+  async entries() {
+    const state = await this.#store.load();
+    return Object.values(state.sessions).sort((left, right) => left.createdAt - right.createdAt);
+  }
+  /** The last cleanup report, when one ran. */
+  async last() {
+    const state = await this.#store.load();
+    return state.last;
+  }
+  /** Find one Session by id. */
+  async findSession(sessionId) {
+    const state = await this.#store.load();
+    return state.sessions[sessionId];
+  }
+  /** Find the Session one task id created. */
+  async findTask(taskId) {
+    const state = await this.#store.load();
+    return Object.values(state.sessions).find((entry) => entry.taskId === taskId);
+  }
+  /** Finished Sessions a cleanup pass has not handled yet. */
+  async pending() {
+    const entries = await this.entries();
+    return entries.filter((entry) => entry.cleanedAt === void 0 && isTerminalStatus(entry.status));
+  }
+  /** Keep the record bounded, dropping handled entries first. */
+  #prune(state) {
+    const entries = Object.values(state.sessions);
+    if (entries.length <= this.#maxEntries) return;
+    const removable = entries.filter((entry) => entry.cleanedAt !== void 0).sort((left, right) => (left.cleanedAt ?? 0) - (right.cleanedAt ?? 0));
+    let excess = entries.length - this.#maxEntries;
+    for (const entry of removable) {
+      if (excess <= 0) break;
+      delete state.sessions[entry.sessionId];
+      excess -= 1;
+    }
+    if (excess <= 0) return;
+    const oldest = entries.filter((entry) => state.sessions[entry.sessionId] !== void 0).sort((left, right) => left.createdAt - right.createdAt);
+    for (const entry of oldest) {
+      if (excess <= 0) break;
+      delete state.sessions[entry.sessionId];
+      excess -= 1;
+    }
+  }
+};
+function isTerminalStatus(status) {
+  return status === "completed" || status === "failed" || status === "cancelled";
+}
+
+// src/lib/mcp/cleanup.ts
+var HOUR_MS2 = 36e5;
+var MAX_ITEMS_PER_RUN = 200;
+function createMcpCleanup({ registry, runtime, settings, logger, now = Date.now }) {
+  let timer;
+  let disposed = false;
+  let running = false;
+  function due(entry, at) {
+    if (entry.cleanedAt !== void 0) return false;
+    if (!isTerminalStatus(entry.status)) return false;
+    if (entry.finishedAt === void 0) return false;
+    return at - entry.finishedAt >= Math.max(0, settings.afterHours) * HOUR_MS2;
+  }
+  async function targetsOf(request) {
+    const entries = await registry.entries();
+    const bySession = new Map(entries.map((entry) => [entry.sessionId, entry]));
+    const byTask = new Map(entries.map((entry) => [entry.taskId, entry]));
+    const targets = [];
+    const seen = /* @__PURE__ */ new Set();
+    const push = (target) => {
+      if (seen.has(target.sessionId)) return;
+      seen.add(target.sessionId);
+      targets.push(target);
+    };
+    for (const sessionId of request.sessionIds ?? []) {
+      push({ sessionId, entry: bySession.get(sessionId), explicit: true });
+    }
+    for (const taskId of request.taskIds ?? []) {
+      const entry = byTask.get(taskId);
+      push({ sessionId: entry?.sessionId ?? `task:${taskId}`, entry, explicit: true });
+    }
+    if (request.all === true) {
+      for (const entry of entries) {
+        if (entry.cleanedAt === void 0 && isTerminalStatus(entry.status)) {
+          push({ sessionId: entry.sessionId, entry, explicit: false });
+        }
+      }
+    }
+    if (targets.length === 0) {
+      if (request.all === true) return [];
+      throw new Error('Pass "task_ids", "session_ids", or "all": true; there is nothing to clean');
+    }
+    return targets.slice(0, MAX_ITEMS_PER_RUN);
+  }
+  async function run(request) {
+    const at = now();
+    const archiveSession = request.archiveSession ?? settings.archiveSession;
+    const removeWorktree2 = request.removeWorktree ?? settings.removeWorktree;
+    const deleteBranch = removeWorktree2 && (request.deleteBranch ?? settings.deleteBranch);
+    const force = request.force === true;
+    const stopActivity = request.stopActivity ?? (force || settings.stopActivity);
+    const items = [];
+    for (const target of await targetsOf(request)) {
+      const entry = target.entry;
+      const item = {
+        session_id: target.sessionId,
+        ...entry === void 0 ? {} : { title: entry.title, status: entry.status },
+        archived: false,
+        worktree_removed: 0,
+        branches_deleted: [],
+        kept: []
+      };
+      items.push(item);
+      if (entry === void 0) {
+        item.skipped = "not-created-by-mcp";
+        continue;
+      }
+      if (entry.cleanedAt !== void 0 && !target.explicit) {
+        item.skipped = "already-cleaned";
+        continue;
+      }
+      if (!isTerminalStatus(entry.status) && !force) {
+        item.skipped = "task-active";
+        continue;
+      }
+      if (request.dryRun === true) {
+        item.skipped = "dry-run";
+        continue;
+      }
+      if (!archiveSession && !removeWorktree2) {
+        item.skipped = "nothing-to-do";
+        continue;
+      }
+      if (archiveSession) {
+        try {
+          const result = await runtime.archive(target.sessionId, { stopActivity });
+          item.archived = result.archived;
+          if (result.error !== void 0) item.error = result.error;
+        } catch (error) {
+          item.error = messageOf10(error);
+        }
+      }
+      if (removeWorktree2 && item.error === void 0) {
+        try {
+          const result = await runtime.removeCheckouts(target.sessionId, { deleteBranch, force });
+          item.worktree_removed = result.removed;
+          item.branches_deleted = result.branchesDeleted;
+          item.kept = result.kept;
+          if (result.error !== void 0) item.error ??= result.error;
+        } catch (error) {
+          item.error ??= messageOf10(error);
+        }
+      }
+      if (item.error === void 0) {
+        await registry.markCleaned(entry.sessionId, {
+          at,
+          archived: item.archived,
+          worktreeRemoved: item.worktree_removed,
+          branchesDeleted: item.branches_deleted,
+          kept: item.kept
+        }).catch((error) => {
+          logger.warn("mcp: cannot record the cleanup of %s: %s", entry.sessionId, messageOf10(error));
+        });
+      }
+    }
+    const report = {
+      at,
+      dry_run: request.dryRun === true,
+      items,
+      cleaned: items.filter((item) => item.skipped === void 0 && item.error === void 0).length,
+      skipped: items.filter((item) => item.skipped !== void 0).length,
+      failed: items.filter((item) => item.error !== void 0).length
+    };
+    if (report.dry_run !== true) {
+      await registry.setLast(report).catch((error) => {
+        logger.warn("mcp: cannot save the cleanup report: %s", messageOf10(error));
+      });
+    }
+    return report;
+  }
+  async function runDue() {
+    if (disposed || running || settings.enabled !== true) return null;
+    const at = now();
+    const entries = await registry.entries();
+    const ready = entries.filter((entry) => due(entry, at));
+    if (ready.length === 0) return null;
+    running = true;
+    try {
+      const report = await run({
+        sessionIds: ready.map((entry) => entry.sessionId),
+        archiveSession: settings.archiveSession,
+        removeWorktree: settings.removeWorktree,
+        deleteBranch: settings.deleteBranch,
+        stopActivity: settings.stopActivity
+      });
+      if (report.cleaned > 0 || report.failed > 0) {
+        logger.info(
+          "mcp: automatic cleanup handled %d chat(s), kept %d, failed %d",
+          report.cleaned,
+          report.skipped,
+          report.failed
+        );
+      }
+      return report;
+    } finally {
+      running = false;
+    }
+  }
+  return {
+    run,
+    runDue,
+    start() {
+      if (timer !== void 0 || disposed || settings.enabled !== true) return;
+      timer = setInterval(() => {
+        void runDue().catch((error) => {
+          logger.warn("mcp: automatic cleanup failed: %s", messageOf10(error));
+        });
+      }, Math.max(6e4, settings.checkMs));
+      timer.unref?.();
+      logger.info(
+        "mcp: automatic cleanup runs every %d ms; chats are cleaned %d hour(s) after they finish",
+        settings.checkMs,
+        settings.afterHours
+      );
+    },
+    stop() {
+      disposed = true;
+      if (timer !== void 0) clearInterval(timer);
+      timer = void 0;
+    }
+  };
+}
+function messageOf10(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
 // src/lib/turn-report.ts
 var RESPONSE_LABEL = "\u{1F4AC}";
 var CHANGES_LABEL = "\u{1F527} Thay \u0111\u1ED5i ch\xEDnh";
@@ -10617,6 +10954,8 @@ var McpTaskManager = class {
   #now;
   #newId;
   #sleep;
+  #history;
+  #onTaskFinished;
   /** Configured default route, adopted live when the card saves an edit. */
   #defaultModel;
   #tasks = /* @__PURE__ */ new Map();
@@ -10641,6 +10980,8 @@ var McpTaskManager = class {
     this.#now = options.now ?? Date.now;
     this.#newId = options.newId ?? defaultId;
     this.#sleep = options.sleep ?? ((ms) => new Promise((resolve8) => setTimeout(resolve8, ms).unref?.()));
+    this.#history = options.history;
+    this.#onTaskFinished = options.onTaskFinished;
     this.#defaultModel = usableSelection(options.defaultModel);
   }
   /** The configured default route, or `undefined` when tasks keep the Session default. */
@@ -10755,7 +11096,7 @@ var McpTaskManager = class {
         pending_input: live.pendingInput
       };
     } catch (error) {
-      this.#logger.warn("mcp: cannot read Session state: %s", messageOf10(error));
+      this.#logger.warn("mcp: cannot read Session state: %s", messageOf11(error));
     }
     return view;
   }
@@ -10808,9 +11149,10 @@ var McpTaskManager = class {
       try {
         await this.#driver.cancel(task.sessionId);
       } catch (error) {
-        this.#logger.warn("mcp: cancel failed: %s", messageOf10(error));
+        this.#logger.warn("mcp: cancel failed: %s", messageOf11(error));
       }
     }
+    await this.#recordFinish(task);
     this.#notify();
     return this.snapshot(task);
   }
@@ -10889,6 +11231,7 @@ var McpTaskManager = class {
       })).sessionId;
       task.sessionId = sessionId;
       this.#bySession.set(sessionId, task.id);
+      if (task.requestedSessionId === void 0) await this.#remember(task);
       if (task.provider !== void 0 && task.model !== void 0) {
         await this.#driver.selectModel({
           sessionId,
@@ -10916,11 +11259,11 @@ var McpTaskManager = class {
       });
       await this.#pumpUntilSettled(task, signal);
       if (signal.aborted) return;
-      this.#finish(task, "completed", "idle");
+      await this.#finish(task, "completed", "idle");
     } catch (error) {
       if (signal.aborted) return;
-      this.#logger.warn("mcp: task %s failed: %s", task.id, messageOf10(error));
-      this.#finish(task, "failed", messageOf10(error));
+      this.#logger.warn("mcp: task %s failed: %s", task.id, messageOf11(error));
+      await this.#finish(task, "failed", messageOf11(error));
     } finally {
       this.#active.delete(task.id);
       if (task.sessionId.length > 0) this.#bySession.delete(task.sessionId);
@@ -10964,7 +11307,7 @@ var McpTaskManager = class {
         delete selection.reasoningEffort;
       }
     } catch (error) {
-      this.#logger.warn("mcp: cannot read the model catalog to check the default model: %s", messageOf10(error));
+      this.#logger.warn("mcp: cannot read the model catalog to check the default model: %s", messageOf11(error));
     }
     try {
       await this.#driver.selectModel({ sessionId, ...selection });
@@ -10978,7 +11321,7 @@ var McpTaskManager = class {
         "mcp: cannot select the configured default model %s/%s (%s); the task runs the Session default model",
         selection.provider,
         selection.model,
-        messageOf10(error)
+        messageOf11(error)
       );
     }
   }
@@ -11006,7 +11349,7 @@ var McpTaskManager = class {
     }
   }
   /** Mark a task terminal and settle its summary. */
-  #finish(task, status, reason) {
+  async #finish(task, status, reason) {
     task.status = status;
     task.reason = reason;
     task.finishedAt = this.#now();
@@ -11018,6 +11361,43 @@ var McpTaskManager = class {
       task.error = reason;
     }
     this.#notify();
+    await this.#recordFinish(task);
+  }
+  /**
+   * Write one Session's creation into the durable record.
+   *
+   * The record is a convenience for cleanup, never a reason to fail work, so a
+   * read-only home logs a warning and the task continues.
+   *
+   * @param task the task whose Session was just created.
+   */
+  async #remember(task) {
+    if (this.#history === void 0 || task.sessionId.length === 0) return;
+    try {
+      await this.#history.record({
+        sessionId: task.sessionId,
+        taskId: task.id,
+        title: task.title,
+        cwd: task.cwd,
+        createdAt: this.#now()
+      });
+    } catch (error) {
+      this.#logger.warn("mcp: cannot record Session %s for cleanup: %s", task.sessionId, messageOf11(error));
+    }
+  }
+  /** Write one Session's terminal status into the durable record. */
+  async #recordFinish(task) {
+    if (this.#history === void 0 || task.sessionId.length === 0) return;
+    try {
+      await this.#history.finish(task.sessionId, task.status, task.finishedAt ?? this.#now());
+    } catch (error) {
+      this.#logger.warn("mcp: cannot record the end of Session %s: %s", task.sessionId, messageOf11(error));
+    }
+    try {
+      this.#onTaskFinished?.();
+    } catch (error) {
+      this.#logger.warn("mcp: the task-finished hook failed: %s", messageOf11(error));
+    }
   }
   /** Read the changed-file summary at the last workspace cursor. */
   #refreshChanges(task) {
@@ -11034,7 +11414,7 @@ var McpTaskManager = class {
         };
       }).filter((file) => file.path.length > 0);
     } catch (error) {
-      this.#logger.warn("mcp: cannot read the change summary: %s", messageOf10(error));
+      this.#logger.warn("mcp: cannot read the change summary: %s", messageOf11(error));
     }
   }
   /** Fold one event into a task's counters and transcript ring. */
@@ -11154,7 +11534,7 @@ function usableSelection(selection) {
     ...effort.length === 0 ? {} : { reasoningEffort: effort }
   };
 }
-function messageOf10(error) {
+function messageOf11(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -11236,7 +11616,13 @@ var MCP_INSTRUCTIONS = [
   "fail: keep its task_id and poll dsh_get_status or dsh_wait_tasks.",
   "",
   "Pass session_id to continue an earlier task conversation. dsh_get_result with",
-  "include_transcript=true pages long output; do not ask for whole transcripts."
+  "include_transcript=true pages long output; do not ask for whole transcripts.",
+  "",
+  "Each task leaves a DSH chat behind, and often a worktree and a branch. Call dsh_cleanup with",
+  "your task_ids when you are done, so those artifacts do not pile up. It archives the chat,",
+  "removes the worktree, and deletes the branch only when that branch holds no unmerged commits;",
+  "a branch with uncommitted work is kept. Cleanup is irreversible for removed worktrees, and",
+  "the archived chat stays restorable in the DSH app."
 ].join("\n");
 function createMcpTools(options) {
   const { driver, manager } = options;
@@ -11320,7 +11706,7 @@ function createMcpTools(options) {
       try {
         resolved = await driver.resolveModelInfo(provider, model);
       } catch (error) {
-        return errorResult(`Cannot resolve ${provider}/${model}: ${messageOf11(error)}`);
+        return errorResult(`Cannot resolve ${provider}/${model}: ${messageOf12(error)}`);
       }
       const catalog = await driver.modelCatalog();
       const entry = catalog.groups.find((group) => group.id === provider)?.models.find((candidate) => candidate.id === model);
@@ -11568,7 +11954,59 @@ function createMcpTools(options) {
       );
     }
   };
-  return [listModels, getModelInfo, execute, submit, getStatus, getResult, waitTasks, listTasks, cancelTask];
+  const cleanupTask = {
+    name: "dsh_cleanup",
+    description: "Clean up the chats, worktrees, and local branches MCP tasks created. Archives the chat (restorable), removes its worktree, and deletes the branch only when it holds no unmerged commits. Select task_ids, session_ids, or all=true.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        task_ids: { type: "array", maxItems: 50, items: { type: "string" }, description: "Tasks whose chat, worktree, and branch should be cleaned" },
+        session_ids: { type: "array", maxItems: 50, items: { type: "string" }, description: "Sessions this server created, when the task id is not at hand" },
+        all: { type: "boolean", default: false, description: "Clean every finished MCP chat that was not cleaned yet" },
+        dry_run: { type: "boolean", default: false, description: "Report what would be cleaned without changing anything" },
+        archive_session: { type: "boolean", default: true, description: "Archive the chat; DSH keeps it restorable" },
+        remove_worktree: { type: "boolean", default: true, description: "Remove the checkout the chat owns" },
+        delete_branch: { type: "boolean", default: true, description: "Delete the local branch when it holds no unmerged commits" },
+        force: { type: "boolean", default: false, description: "Allow cleaning a chat whose task has not settled, and a checkout with uncommitted work" }
+      }
+    },
+    async call(args) {
+      if (options.cleanup === void 0) {
+        throw new ToolInputError("cleanup is not available in this build");
+      }
+      const taskIds = optionalStringList(args, "task_ids", { max: 50, fallback: [] });
+      const sessionIds = optionalStringList(args, "session_ids", { max: 50, fallback: [] });
+      const all = optionalBoolean(args, "all", false);
+      if (!all && taskIds.length === 0 && sessionIds.length === 0) {
+        throw new ToolInputError('Pass "task_ids", "session_ids", or "all": true');
+      }
+      const request = {
+        ...taskIds.length === 0 ? {} : { taskIds },
+        ...sessionIds.length === 0 ? {} : { sessionIds },
+        ...all ? { all: true } : {},
+        dryRun: optionalBoolean(args, "dry_run", false),
+        archiveSession: optionalBoolean(args, "archive_session", true),
+        removeWorktree: optionalBoolean(args, "remove_worktree", true),
+        deleteBranch: optionalBoolean(args, "delete_branch", true),
+        force: optionalBoolean(args, "force", false)
+      };
+      const report = await options.cleanup.run(request);
+      return textResult(describeCleanup(report), report);
+    }
+  };
+  return [
+    listModels,
+    getModelInfo,
+    execute,
+    submit,
+    getStatus,
+    getResult,
+    waitTasks,
+    listTasks,
+    cancelTask,
+    cleanupTask
+  ];
 }
 function taskRequest(args) {
   const approvalText = optionalString(args, "approval", 10);
@@ -11627,16 +12065,36 @@ function describeTask(task) {
   if (task.error !== void 0) parts.push(`error: ${task.error}`);
   return parts.join(" \xB7 ");
 }
+function describeCleanup(report) {
+  const lines = report.items.map((item) => {
+    const parts = [`session ${item.session_id}`];
+    if (item.title !== void 0 && item.title.length > 0) parts.push(item.title);
+    if (item.skipped !== void 0) {
+      parts.push(`skipped: ${item.skipped}`);
+    } else {
+      parts.push(item.archived ? "archived" : "not archived");
+      if (item.worktree_removed > 0) parts.push(`${item.worktree_removed} worktree(s) removed`);
+      if (item.branches_deleted.length > 0) parts.push(`branches deleted: ${item.branches_deleted.join(", ")}`);
+      for (const kept of item.kept) {
+        parts.push(`kept ${kept.branch === void 0 ? "a branch" : kept.branch}: ${kept.reason}`);
+      }
+    }
+    if (item.error !== void 0) parts.push(`error: ${item.error}`);
+    return parts.join(" \xB7 ");
+  });
+  const summary = report.dry_run ? `dry run: ${report.skipped} chat(s) would be cleaned` : `cleaned ${report.cleaned}, skipped ${report.skipped}, failed ${report.failed}`;
+  return [...lines, summary].join("\n");
+}
 function isRecord3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-function messageOf11(error) {
+function messageOf12(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
 // src/features/mcp-routes.ts
 var MCP_PATH_PREFIX = "/api/personal-hub-mcp";
-var MCP_ENDPOINTS = ["state", "catalog", "settingsSet"];
+var MCP_ENDPOINTS = ["state", "catalog", "settingsSet", "cleanup"];
 var ROW_PACKAGE2 = "@onetwoten/doct-dsh-plugin";
 var MAX_ID = 200;
 var MAX_EFFORT = 100;
@@ -11662,7 +12120,7 @@ function mountMcpRoutes(ctx, deps) {
       routeDisposer = registerRoutes2(ctx, scopedConnection.fetch.register.bind(scopedConnection.fetch), deps);
     });
   } catch (error) {
-    deps.logger.warn("mcp: cannot wait for the connection service: %s", messageOf12(error));
+    deps.logger.warn("mcp: cannot wait for the connection service: %s", messageOf13(error));
     return () => {
     };
   }
@@ -11670,7 +12128,7 @@ function mountMcpRoutes(ctx, deps) {
     try {
       routeDisposer?.();
     } catch (error) {
-      deps.logger.warn("mcp: route disposal failed: %s", messageOf12(error));
+      deps.logger.warn("mcp: route disposal failed: %s", messageOf13(error));
     }
     routeDisposer = void 0;
     try {
@@ -11697,7 +12155,7 @@ function registerRoutes2(ctx, register, deps) {
     try {
       disposers.push(register(route));
     } catch (error) {
-      deps.logger.error("mcp: cannot register %s: %s", route.path, messageOf12(error));
+      deps.logger.error("mcp: cannot register %s: %s", route.path, messageOf13(error));
     }
   }
   if (disposers.length === 0) {
@@ -11710,7 +12168,7 @@ function registerRoutes2(ctx, register, deps) {
       try {
         dispose();
       } catch (error) {
-        deps.logger.warn("mcp: route dispose failed: %s", messageOf12(error));
+        deps.logger.warn("mcp: route dispose failed: %s", messageOf13(error));
       }
     }
   };
@@ -11719,31 +12177,73 @@ async function dispatch2(ctx, deps, endpoint, payload) {
   try {
     switch (endpoint) {
       case "state":
-        return { ok: true, value: cardState2(ctx, deps) };
+        return { ok: true, value: await cardState2(ctx, deps) };
       case "catalog":
         return { ok: true, value: await catalogOf(deps) };
       case "settingsSet":
         return { ok: true, value: await settingsSet2(ctx, deps, payload) };
+      case "cleanup":
+        return { ok: true, value: await cleanupRun(deps, payload) };
       default:
         return failure3("input/unknown-endpoint", `Unknown MCP route "${String(endpoint)}"`);
     }
   } catch (error) {
-    deps.logger.warn("mcp: %s failed: %s", endpoint, messageOf12(error));
+    deps.logger.warn("mcp: %s failed: %s", endpoint, messageOf13(error));
     return failureOf3(error);
   }
 }
-function cardState2(ctx, deps) {
+async function cardState2(ctx, deps) {
+  let cleanup;
+  try {
+    cleanup = await deps.cleanup.state();
+  } catch (error) {
+    deps.logger.warn("mcp: cannot read the cleanup state: %s", messageOf13(error));
+    cleanup = {
+      pending: 0,
+      settings: {
+        enabled: false,
+        afterHours: 0,
+        archiveSession: true,
+        removeWorktree: true,
+        deleteBranch: true
+      },
+      last: null
+    };
+  }
   return {
     writable: editorOf2(ctx) !== void 0,
     settings: deps.settings(),
-    server: deps.server()
+    server: deps.server(),
+    cleanup
   };
+}
+async function cleanupRun(deps, payload) {
+  const dryRun = payload.dryRun === void 0 ? false : typeof payload.dryRun === "boolean" ? payload.dryRun : invalid("dryRun must be true or false");
+  const sessionIds = optionalIds(payload.sessionIds);
+  return await deps.cleanup.run({
+    dryRun,
+    ...sessionIds === void 0 ? {} : { sessionIds }
+  });
+}
+function optionalIds(value) {
+  if (value === void 0 || value === null) return void 0;
+  if (!Array.isArray(value)) return invalid("sessionIds must be an array of strings");
+  if (value.length > 100) return invalid("sessionIds has more than 100 entries");
+  return value.map((item) => {
+    if (typeof item !== "string" || item.trim().length === 0) {
+      return invalid("sessionIds must contain non-empty strings");
+    }
+    return item.trim();
+  });
+}
+function invalid(message3) {
+  throw new ProtocolError("input/invalid", message3);
 }
 async function catalogOf(deps) {
   try {
     return await deps.catalog();
   } catch (error) {
-    throw new ProtocolError("catalog/failed", `Cannot read the model catalog: ${messageOf12(error)}`);
+    throw new ProtocolError("catalog/failed", `Cannot read the model catalog: ${messageOf13(error)}`);
   }
 }
 async function settingsSet2(ctx, deps, payload) {
@@ -11762,7 +12262,7 @@ async function settingsSet2(ctx, deps, payload) {
   try {
     deps.applySettings(next);
   } catch (error) {
-    deps.logger.warn("mcp: the saved settings could not be adopted in place: %s", messageOf12(error));
+    deps.logger.warn("mcp: the saved settings could not be adopted in place: %s", messageOf13(error));
   }
   return { settings: next };
 }
@@ -11810,9 +12310,9 @@ function failure3(code, message3) {
 }
 function failureOf3(error) {
   if (error instanceof ProtocolError) return failure3(error.code, error.message);
-  return failure3("system/failed", messageOf12(error));
+  return failure3("system/failed", messageOf13(error));
 }
-function messageOf12(error) {
+function messageOf13(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -11824,6 +12324,7 @@ var MCP_SERVER_INFO = {
   description: "Delegate coding tasks to DeepSeek Harness Sessions and read their results."
 };
 var MCP_TOKEN_CREDENTIAL = "DSH_MCP_TOKEN";
+var CHECKOUT_TIMEOUT_MS2 = 12e4;
 function mountMcpServer(ctx, config, deps) {
   const logger = deps.logger;
   const dataDir = config.dataDir.length > 0 ? expandHome(config.dataDir) : join9(pluginDataDir("personal-hub"), "mcp");
@@ -11858,6 +12359,17 @@ function mountMcpServer(ctx, config, deps) {
     model: config.model,
     reasoningEffort: config.reasoningEffort
   };
+  const cleanupSettings = { ...config.cleanup };
+  const sessionRegistry = new McpSessionRegistry(join9(dataDir, "sessions.json"));
+  const registryReady = sessionRegistry.load().then(async () => {
+    const settled = await sessionRegistry.reconcileRunning(Date.now());
+    if (settled > 0) logger.info("mcp: settled %d interrupted MCP chat(s) from a previous run", settled);
+  }).catch((error) => {
+    logger.warn("mcp: cannot reconcile the MCP session record: %s", messageOf14(error));
+  });
+  const gitRunner = createCommandRunner({ ctx, logger, timeoutMs: CHECKOUT_TIMEOUT_MS2 });
+  const cleanupRuntime = createCleanupRuntime(ctx, logger, gitRunner);
+  let cleanupRunner;
   const defaultSelection = defaultSelectionOf(settings);
   const manager = new McpTaskManager({
     driver: sessionDriver,
@@ -11868,8 +12380,36 @@ function mountMcpServer(ctx, config, deps) {
     defaultApproval: config.approval,
     executeTimeoutMs: config.executeTimeoutMs,
     waitTimeoutMs: config.waitTimeoutMs,
+    history: sessionRegistry,
+    onTaskFinished: () => {
+      void cleanupRunner?.runDue().catch((error) => {
+        logger.warn("mcp: cleanup after a finished task failed: %s", messageOf14(error));
+      });
+    },
     ...defaultSelection === void 0 ? {} : { defaultModel: defaultSelection }
   });
+  cleanupRunner = createMcpCleanup({
+    registry: sessionRegistry,
+    runtime: cleanupRuntime,
+    settings: cleanupSettings,
+    logger
+  });
+  const cleanupView = () => ({
+    pending: 0,
+    settings: {
+      enabled: cleanupSettings.enabled,
+      afterHours: cleanupSettings.afterHours,
+      archiveSession: cleanupSettings.archiveSession,
+      removeWorktree: cleanupSettings.removeWorktree,
+      deleteBranch: cleanupSettings.deleteBranch
+    },
+    last: null
+  });
+  const cleanupState = async () => {
+    const pending = await sessionRegistry.pending();
+    const last = await sessionRegistry.last();
+    return { ...cleanupView(), pending: pending.length, last };
+  };
   const serverView = () => ({
     enabled: config.enabled,
     state: config.enabled ? status.state : "disabled",
@@ -11891,23 +12431,27 @@ function mountMcpServer(ctx, config, deps) {
       manager.setDefaultModel(defaultSelectionOf(settings));
     },
     catalog: () => sessionDriver.modelCatalog(),
-    server: serverView
+    server: serverView,
+    cleanup: {
+      state: cleanupState,
+      run: async (request) => await cleanupRunner.run(request)
+    }
   });
+  void registryReady.then(() => cleanupRunner?.start());
+  const shutdown = () => {
+    cleanupRunner?.stop();
+    routesDisposer();
+    manager.dispose();
+  };
   if (!config.enabled) {
     logger.info("mcp: disabled by configuration");
-    return () => {
-      routesDisposer();
-      manager.dispose();
-    };
+    return shutdown;
   }
   if (!isLoopbackHost(config.host)) {
     logger.error('mcp: host "%s" is not a loopback address; the server stays off', config.host);
     status.state = "error";
     status.lastError = `host "${config.host}" is not a loopback address`;
-    return () => {
-      routesDisposer();
-      manager.dispose();
-    };
+    return shutdown;
   }
   const tools = createMcpTools({
     driver: sessionDriver,
@@ -11915,7 +12459,8 @@ function mountMcpServer(ctx, config, deps) {
     maxResultChars: config.maxResultChars,
     executeTimeoutMs: config.executeTimeoutMs,
     waitTimeoutMs: config.waitTimeoutMs,
-    defaultModel: () => manager.defaultModel
+    defaultModel: () => manager.defaultModel,
+    cleanup: cleanupRunner
   });
   const protocol = new McpProtocol({
     tools,
@@ -11939,10 +12484,11 @@ function mountMcpServer(ctx, config, deps) {
     try {
       await writeJsonFile(statusFile, status);
     } catch (error) {
-      logger.warn("mcp: cannot write status file: %s", messageOf13(error));
+      logger.warn("mcp: cannot write status file: %s", messageOf14(error));
     }
   };
   const initialize = async () => {
+    await registryReady;
     await mkdir4(dataDir, { recursive: true });
     const token = await resolveToken(ctx, tokenFile, logger);
     handler = createMcpFetchHandler({
@@ -11990,7 +12536,7 @@ function mountMcpServer(ctx, config, deps) {
           if (typeof session?.id === "string") manager.onSessionEvent(session.id, event);
         });
       } catch (error) {
-        logger.warn("mcp: cannot observe session events, progress will be coarser: %s", messageOf13(error));
+        logger.warn("mcp: cannot observe session events, progress will be coarser: %s", messageOf14(error));
       }
     }
     if (disposed) await teardown();
@@ -12022,17 +12568,18 @@ function mountMcpServer(ctx, config, deps) {
   };
   const ready = initialize().catch(async (error) => {
     status.state = "error";
-    status.lastError = messageOf13(error);
-    logger.error("mcp: cannot start: %s", messageOf13(error));
-    await publish({ state: "error", lastError: messageOf13(error) }).catch(() => {
+    status.lastError = messageOf14(error);
+    logger.error("mcp: cannot start: %s", messageOf14(error));
+    await publish({ state: "error", lastError: messageOf14(error) }).catch(() => {
     });
   });
   return () => {
     if (disposed) return;
     disposed = true;
+    cleanupRunner?.stop();
     routesDisposer();
     void ready.then(() => teardown()).catch((error) => {
-      logger.warn("mcp: teardown failed: %s", messageOf13(error));
+      logger.warn("mcp: teardown failed: %s", messageOf14(error));
     });
   };
 }
@@ -12049,7 +12596,7 @@ async function resolveToken(ctx, tokenFile, logger) {
       const stored = await credentials.resolve(MCP_TOKEN_CREDENTIAL);
       if (typeof stored?.value === "string") token = stored.value.trim();
     } catch (error) {
-      logger.warn("mcp: cannot read the token credential: %s", messageOf13(error));
+      logger.warn("mcp: cannot read the token credential: %s", messageOf14(error));
     }
   }
   if (token.length === 0) token = randomBytes(32).toString("hex");
@@ -12057,7 +12604,7 @@ async function resolveToken(ctx, tokenFile, logger) {
     await writeFile4(tokenFile, `${token}
 `, { encoding: "utf8", mode: 384 });
   } catch (error) {
-    logger.warn("mcp: cannot write the token file: %s", messageOf13(error));
+    logger.warn("mcp: cannot write the token file: %s", messageOf14(error));
   }
   if (typeof credentials?.set === "function") {
     try {
@@ -12067,7 +12614,7 @@ async function resolveToken(ctx, tokenFile, logger) {
   }
   return token;
 }
-function messageOf13(error) {
+function messageOf14(error) {
   return error instanceof Error ? error.message : String(error);
 }
 function defaultSelectionOf(settings) {
@@ -12080,6 +12627,61 @@ function defaultSelectionOf(settings) {
     model,
     ...effort.length === 0 ? {} : { reasoningEffort: effort }
   };
+}
+function createCleanupRuntime(ctx, logger, runner) {
+  return {
+    async archive(sessionId, options) {
+      const registry = ctx.get("workspaceRegistry");
+      if (typeof registry?.archiveSession !== "function") {
+        return { archived: false, error: "this harness build exposes no chat archive API" };
+      }
+      try {
+        await registry.archiveSession(sessionId, options.stopActivity ? { stopActivity: true } : {});
+        return { archived: true };
+      } catch (error) {
+        if (errorName2(error) === "WorkspaceActiveSessionError") {
+          return { archived: false, active: true, error: "the chat still has running work; cancel the task first" };
+        }
+        return { archived: false, error: messageOf14(error) };
+      }
+    },
+    async removeCheckouts(sessionId, options) {
+      const store = gitStateStore();
+      await store.load();
+      const record4 = store.state.worktrees?.[sessionId];
+      if (record4 === void 0) return { removed: 0, branchesDeleted: [], kept: [] };
+      const checkouts = sessionCheckouts(record4);
+      if (checkouts.length === 0) return { removed: 0, branchesDeleted: [], kept: [] };
+      const removals = await removeSessionCheckouts(runner, {
+        checkouts,
+        timeoutMs: CHECKOUT_TIMEOUT_MS2,
+        force: options.force,
+        deleteBranch: options.deleteBranch
+      });
+      const pruned = pruneSessionCheckouts(record4, removals);
+      if (pruned !== record4) {
+        await store.update((state) => {
+          state.worktrees ??= {};
+          if (pruned === void 0) delete state.worktrees[sessionId];
+          else state.worktrees[sessionId] = pruned;
+        });
+        if (pruned !== void 0) await syncContextManifest(pruned);
+        logger.info("mcp: cleanup removed the checkout(s) of %s", sessionId);
+      }
+      return {
+        removed: removals.filter((removal) => removal.removed).length,
+        branchesDeleted: removals.filter((removal) => removal.branchDeleted).map((removal) => removal.branch),
+        kept: removals.filter((removal) => removal.reason !== void 0).map((removal) => ({
+          ...removal.branch.length > 0 ? { branch: removal.branch } : {},
+          reason: removal.error === void 0 ? String(removal.reason) : `${String(removal.reason)}: ${removal.error}`
+        }))
+      };
+    }
+  };
+}
+function errorName2(error) {
+  const name2 = error?.name;
+  return typeof name2 === "string" ? name2 : "";
 }
 
 // src/features/opencode-subagent.ts
@@ -13888,7 +14490,7 @@ function errorCodeOf(body) {
   if (isObject2(error) && typeof error.code === "string") return error.code;
   return void 0;
 }
-function messageOf14(body, fallback) {
+function messageOf15(body, fallback) {
   const error = asRecord4(body).error;
   if (isObject2(error) && typeof error.message === "string" && error.message.length > 0) return error.message;
   return fallback;
@@ -13996,7 +14598,7 @@ async function pairDevice(options) {
   });
   if (authorized.status !== 200 && authorized.status !== 201) {
     const code = errorCodeOf(authorized.body) ?? "pair/authorize-failed";
-    throw new PairingError(code, messageOf14(authorized.body, `relay answered HTTP ${authorized.status}`));
+    throw new PairingError(code, messageOf15(authorized.body, `relay answered HTTP ${authorized.status}`));
   }
   const authorizedBody = asRecord4(authorized.body);
   const deviceCode = authorizedBody.device_code;
@@ -14053,11 +14655,11 @@ async function pairDevice(options) {
       throw new PairingError("pair/expired", "the pairing code expired");
     }
     if (polled.status === 429) {
-      throw new PairingError("rate/limited", messageOf14(polled.body, "relay rate-limited pairing"));
+      throw new PairingError("rate/limited", messageOf15(polled.body, "relay rate-limited pairing"));
     }
     throw new PairingError(
       code ?? "pair/token-failed",
-      messageOf14(polled.body, `relay answered HTTP ${polled.status} while polling for a token`)
+      messageOf15(polled.body, `relay answered HTTP ${polled.status} while polling for a token`)
     );
   }
 }
@@ -14081,7 +14683,7 @@ async function refreshAccessToken({
   });
   if (response.status !== 200 || !hasAccessToken(response.body)) {
     const code = errorCodeOf(response.body) ?? "auth/invalid-token";
-    throw new PairingError(code, messageOf14(response.body, `token refresh failed with HTTP ${response.status}`));
+    throw new PairingError(code, messageOf15(response.body, `token refresh failed with HTTP ${response.status}`));
   }
   return response.body;
 }
@@ -15006,7 +15608,7 @@ function mountWebRemoteRoutes(ctx, deps) {
       routeDisposer = registerRoutes3(ctx, scopedConnection.fetch.register.bind(scopedConnection.fetch), deps);
     });
   } catch (error) {
-    deps.logger.warn("web-remote: cannot wait for the connection service: %s", messageOf15(error));
+    deps.logger.warn("web-remote: cannot wait for the connection service: %s", messageOf16(error));
     return () => {
     };
   }
@@ -15014,7 +15616,7 @@ function mountWebRemoteRoutes(ctx, deps) {
     try {
       routeDisposer?.();
     } catch (error) {
-      deps.logger.warn("web-remote: route disposal failed: %s", messageOf15(error));
+      deps.logger.warn("web-remote: route disposal failed: %s", messageOf16(error));
     }
     routeDisposer = void 0;
     try {
@@ -15041,7 +15643,7 @@ function registerRoutes3(ctx, register, deps) {
     try {
       disposers.push(register(route));
     } catch (error) {
-      deps.logger.error("web-remote: cannot register %s: %s", route.path, messageOf15(error));
+      deps.logger.error("web-remote: cannot register %s: %s", route.path, messageOf16(error));
     }
   }
   if (disposers.length === 0) {
@@ -15054,7 +15656,7 @@ function registerRoutes3(ctx, register, deps) {
       try {
         dispose();
       } catch (error) {
-        deps.logger.warn("web-remote: route dispose failed: %s", messageOf15(error));
+        deps.logger.warn("web-remote: route dispose failed: %s", messageOf16(error));
       }
     }
   };
@@ -15079,7 +15681,7 @@ async function dispatch3(ctx, deps, endpoint, payload) {
         return failure4("input/unknown-endpoint", `Unknown Web Remote route "${String(endpoint)}"`);
     }
   } catch (error) {
-    deps.logger.warn("web-remote: %s failed: %s", endpoint, messageOf15(error));
+    deps.logger.warn("web-remote: %s failed: %s", endpoint, messageOf16(error));
     return failureOf4(error);
   }
 }
@@ -15173,9 +15775,9 @@ function failureOf4(error) {
   if (error instanceof ProtocolError || error instanceof PairingError) {
     return failure4(error.code, error.message);
   }
-  return failure4("system/failed", messageOf15(error));
+  return failure4("system/failed", messageOf16(error));
 }
-function messageOf15(error) {
+function messageOf16(error) {
   return error instanceof Error ? error.message : String(error);
 }
 

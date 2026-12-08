@@ -28,6 +28,7 @@ import type {
   McpApi,
   McpCardState,
   McpCatalogView,
+  McpCleanupReport,
   McpSettingsView,
   PathsRequest,
   PublishRequest,
@@ -169,6 +170,7 @@ export function createMcpApi(call: RawCall = createCaller(MCP_PATH)): McpApi {
     state: (payload) => call('state', payload) as Promise<McpCardState>,
     catalog: (payload) => call('catalog', payload) as Promise<McpCatalogView>,
     settingsSet: (payload) => call('settingsSet', payload) as Promise<{ settings: McpSettingsView }>,
+    cleanup: (payload) => call('cleanup', payload) as Promise<McpCleanupReport>,
   }
 }
 

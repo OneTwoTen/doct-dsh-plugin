@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import { normalizeConfig } from '../src/lib/config.ts'
 import type { McpModelSelection, McpSessionDriver } from '../src/lib/mcp/driver.ts'
+import type { McpCleanup, McpCleanupRequest } from '../src/lib/mcp/cleanup.ts'
 import { McpTaskManager } from '../src/lib/mcp/tasks.ts'
 import { createMcpTools } from '../src/lib/mcp/tools.ts'
 import type { McpTool } from '../src/lib/mcp/protocol.ts'
@@ -137,9 +138,36 @@ function toolByName(tools: readonly McpTool[], name: string): McpTool {
 }
 
 /** Everything one snapshot of the tool set needs. */
-function createTools(options: { defaultModel?: () => McpModelSelection | undefined } = {}) {
+function createTools(options: { defaultModel?: () => McpModelSelection | undefined; cleanup?: boolean } = {}) {
   const { driver, calls } = createFakeDriver()
   const manager = createManager({ driver })
+  const cleanupRequests: McpCleanupRequest[] = []
+  const cleanup: McpCleanup = {
+    async run(request) {
+      cleanupRequests.push(request)
+      return {
+        at: 1,
+        dry_run: request.dryRun === true,
+        items: [{
+          session_id: 'session-1',
+          title: 'Parser fix',
+          status: 'completed',
+          archived: true,
+          worktree_removed: 1,
+          branches_deleted: ['dsh-abc'],
+          kept: [],
+        }],
+        cleaned: 1,
+        skipped: 0,
+        failed: 0,
+      }
+    },
+    async runDue() {
+      return null
+    },
+    start() {},
+    stop() {},
+  }
   const tools = createMcpTools({
     driver,
     manager,
@@ -147,11 +175,12 @@ function createTools(options: { defaultModel?: () => McpModelSelection | undefin
     executeTimeoutMs: 1000,
     waitTimeoutMs: 500,
     ...(options.defaultModel === undefined ? {} : { defaultModel: options.defaultModel }),
+    ...(options.cleanup === false ? {} : { cleanup }),
   })
-  return { tools, manager, driver, calls }
+  return { tools, manager, driver, calls, cleanupRequests }
 }
 
-test('the tool set publishes the nine contract names', () => {
+test('the tool set publishes the ten contract names', () => {
   const { tools } = createTools()
   assert.deepEqual(tools.map((tool) => tool.name), [
     'dsh_list_models',
@@ -163,6 +192,7 @@ test('the tool set publishes the nine contract names', () => {
     'dsh_wait_tasks',
     'dsh_list_tasks',
     'dsh_cancel_task',
+    'dsh_cleanup',
   ])
 })
 
@@ -522,5 +552,51 @@ test('task arguments reject half a model route', async () => {
       { signal: new AbortController().signal, requestId: 13 },
     ),
     /both "provider" and "model"/,
+  )
+})
+
+test('dsh_cleanup forwards the selection and describes the report', async () => {
+  const { tools, cleanupRequests } = createTools()
+  const result = await toolByName(tools, 'dsh_cleanup').call({
+    task_ids: ['task_a'],
+    all: true,
+    archive_session: false,
+    delete_branch: false,
+    force: true,
+  }, { signal: new AbortController().signal, requestId: 14 })
+  assert.equal(result.isError, undefined)
+  assert.deepEqual(cleanupRequests, [{
+    taskIds: ['task_a'],
+    all: true,
+    dryRun: false,
+    archiveSession: false,
+    removeWorktree: true,
+    deleteBranch: false,
+    force: true,
+  }])
+  const structured = result.structuredContent as { cleaned: number; items: Array<{ session_id: string }> }
+  assert.equal(structured.cleaned, 1)
+  assert.equal(structured.items[0]?.session_id, 'session-1')
+  assert.match(result.content[0]?.text ?? '', /session session-1/)
+  assert.match(result.content[0]?.text ?? '', /cleaned 1, skipped 0, failed 0/)
+})
+
+test('dsh_cleanup refuses a selection with nothing to clean', async () => {
+  const { tools, cleanupRequests } = createTools()
+  await assert.rejects(
+    () => toolByName(tools, 'dsh_cleanup').call({}, { signal: new AbortController().signal, requestId: 15 }),
+    /task_ids.*session_ids.*all/,
+  )
+  assert.equal(cleanupRequests.length, 0)
+})
+
+test('dsh_cleanup reports that this build has no cleanup', async () => {
+  const { tools } = createTools({ cleanup: false })
+  await assert.rejects(
+    () => toolByName(tools, 'dsh_cleanup').call(
+      { all: true },
+      { signal: new AbortController().signal, requestId: 16 },
+    ),
+    /not available/,
   )
 })

@@ -217,6 +217,26 @@ export interface McpConfig {
   maxResultChars: number
   /** Extra allowed `Origin` values; an empty list accepts requests without an Origin only. */
   allowedOrigins: string[]
+  /** What happens to the chats, checkouts, and branches this server created. */
+  cleanup: McpCleanupConfig
+}
+
+/** Automatic cleanup of the artifacts MCP tasks leave behind. */
+export interface McpCleanupConfig {
+  /** Whether finished tasks are cleaned without a manual call. */
+  enabled: boolean
+  /** Hours after a task finished before it is cleaned; 0 cleans as soon as it finishes. */
+  afterHours: number
+  /** How often the automatic pass looks for finished MCP chats. */
+  checkMs: number
+  /** Archive the chat, hiding it from the Session list while keeping it restorable. */
+  archiveSession: boolean
+  /** Remove the checkout the chat owns. */
+  removeWorktree: boolean
+  /** Delete the checkout's local branch when it holds no unmerged work. */
+  deleteBranch: boolean
+  /** Stop a chat that still has running work instead of leaving it alone. */
+  stopActivity: boolean
 }
 
 /** The normalized configuration one plugin row carries. */
@@ -249,6 +269,15 @@ export const MCP_DEFAULTS = Object.freeze({
   waitTimeoutMs: 30000,
   maxResultChars: 49152,
   allowedOrigins: [] as string[],
+  cleanup: Object.freeze({
+    enabled: false,
+    afterHours: 24,
+    checkMs: 600000,
+    archiveSession: true,
+    removeWorktree: true,
+    deleteBranch: true,
+    stopActivity: false,
+  }),
 })
 
 /** Live subagent model sync defaults. */
@@ -565,6 +594,7 @@ export function normalizeConfig(raw: unknown): HubConfig {
   const autoArchive = asRecord(root.autoArchive)
   const opencodeSubagent = asRecord(root.opencodeSubagent)
   const mcp = asRecord(root.mcp)
+  const mcpCleanup = asRecord(mcp.cleanup)
   const reconnectMinMs = asPositiveInteger(webRemote.reconnectMinMs, WEB_REMOTE_DEFAULTS.reconnectMinMs, { min: 250, max: 60000 })
   const reconnectMaxMs = asPositiveInteger(webRemote.reconnectMaxMs, WEB_REMOTE_DEFAULTS.reconnectMaxMs, { min: reconnectMinMs, max: 300000 })
   return {
@@ -720,6 +750,15 @@ export function normalizeConfig(raw: unknown): HubConfig {
       waitTimeoutMs: asPositiveInteger(mcp.waitTimeoutMs, MCP_DEFAULTS.waitTimeoutMs, { min: 1000, max: 300000 }),
       maxResultChars: asPositiveInteger(mcp.maxResultChars, MCP_DEFAULTS.maxResultChars, { min: 2048, max: 1048576 }),
       allowedOrigins: asStringList(mcp.allowedOrigins, MCP_DEFAULTS.allowedOrigins),
+      cleanup: {
+        enabled: asBoolean(mcpCleanup.enabled, MCP_DEFAULTS.cleanup.enabled),
+        afterHours: asWholeNumber(mcpCleanup.afterHours, MCP_DEFAULTS.cleanup.afterHours, { min: 0, max: 8760 }),
+        checkMs: asPositiveInteger(mcpCleanup.checkMs, MCP_DEFAULTS.cleanup.checkMs, { min: 60000, max: 86400000 }),
+        archiveSession: asBoolean(mcpCleanup.archiveSession, MCP_DEFAULTS.cleanup.archiveSession),
+        removeWorktree: asBoolean(mcpCleanup.removeWorktree, MCP_DEFAULTS.cleanup.removeWorktree),
+        deleteBranch: asBoolean(mcpCleanup.deleteBranch, MCP_DEFAULTS.cleanup.deleteBranch),
+        stopActivity: asBoolean(mcpCleanup.stopActivity, MCP_DEFAULTS.cleanup.stopActivity),
+      },
     },
   }
 }
