@@ -5093,7 +5093,7 @@ function changeRequestSystemPrompt(locale = "en") {
     "You are a senior engineer writing the title and description of a pull request that is about to be opened against its base branch.",
     "You receive JSON: the branch, its base, how many commits it adds, the commit subjects, the changed files with line counts, and a unified diff. The diff is the source of truth; commit subjects may be terse or written in another language.",
     'Answer with one JSON object and nothing else: {"title": string, "body": string}.',
-    `The title is one line of at most 90 characters in ${language}, without a trailing period. Name the concrete user-visible change. Never use a generic title such as "Update files", "Changes", "Fix bug", "WIP", or the branch name.`,
+    `The title is one line of at most 90 characters in ${language}, without a trailing period. Name the concrete user-visible change the whole diff makes, not just one commit. Never copy a commit subject, never begin with a commit prefix such as "chore:", "ci:", or "build:", and ignore merge commits or commits that only record an empty diff or bookkeeping. Never use a generic title such as "Update files", "Changes", "Fix bug", "WIP", or the branch name, and never append a pull-request or issue number.`,
     `The body is Markdown written in ${language}. It has exactly three sections, in this order, with their headings translated into ${language}:`,
     "1. a short summary paragraph (two to four sentences) that says what changes and why, supported by the diff;",
     '2. a "Changes" section with three to six bullets, each naming the affected file, module, or behavior and what changed;',
@@ -5146,6 +5146,9 @@ function parseChangeRequestDraft(text3, options = {}) {
       const title2 = normalizeTitle(String(record4.title ?? ""));
       const body = normalizeBody(String(record4.body ?? record4.description ?? ""));
       if (title2.length > 0) return { title: title2, body, parsed: "json" };
+      if ("title" in record4 || "body" in record4 || "description" in record4) {
+        return { title: fallbackTitle, body, parsed: "fallback" };
+      }
     } catch {
     }
   }
@@ -5197,11 +5200,54 @@ function normalizeBody(text3) {
   return `${body.slice(0, MAX_BODY_LENGTH - 1).trimEnd()}\u2026`;
 }
 var GENERIC_TITLE = /^(update|updates|change|changes|fix|fixes|bug ?fix|wip|tmp|temp|test|tests|patch|misc|miscellaneous|edit|edits|refactor)(\s+(files?|code|stuff|things?|bugs?|changes?|repo|project|branch|panel))?$/i;
-function draftIsUsable(title, body) {
+var MERGE_TITLE = /^merge\b/i;
+var EMPTY_CHANGE_TITLE = /(?:không có thay đổi|không thay đổi|chưa có thay đổi|no changes?|nothing (?:to )?(?:commit|change)|empty (?:diff|staged)|dàn dựng rỗng|staged rỗng|diff rỗng)/i;
+function titleIsUseful(title, branch = "") {
+  const clean = normalizeTitle(title);
+  if (clean.length < 12) return false;
+  if (GENERIC_TITLE.test(clean)) return false;
+  if (MERGE_TITLE.test(clean)) return false;
+  if (EMPTY_CHANGE_TITLE.test(clean)) return false;
+  if (branch.length > 0 && clean.toLowerCase() === branch.trim().toLowerCase()) return false;
+  return true;
+}
+function basenameOf(path) {
+  const normalized = String(path ?? "").replace(/[\\/]+$/, "");
+  const index = Math.max(normalized.lastIndexOf("/"), normalized.lastIndexOf("\\"));
+  return index < 0 ? normalized : normalized.slice(index + 1);
+}
+function branchTitle(branch) {
+  const slug = String(branch ?? "").split("/").slice(-1)[0]?.trim() ?? "";
+  if (slug.length < 4) return "";
+  if (["main", "master", "develop", "development", "dev"].includes(slug.toLowerCase())) return "";
+  if (/^dsh[-_][0-9a-f]{6,}/i.test(slug) || /^[0-9a-f]{16,}$/i.test(slug)) return "";
+  if (!/[a-z]/i.test(slug)) return "";
+  const words = slug.replace(/[-_.]+/g, " ").replace(/\s+/g, " ").trim();
+  if (words.length < 4) return "";
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+}
+function offlineTitle(facts, vietnamese) {
+  const branch = String(facts.branch ?? "");
+  const meaningful = (facts.commits ?? []).find((commit) => titleIsUseful(commit.subject, branch));
+  if (meaningful !== void 0) return normalizeTitle(meaningful.subject);
+  const fromBranch = branchTitle(branch);
+  if (fromBranch.length > 0) return fromBranch;
+  const files = facts.files ?? [];
+  if (files.length > 0) {
+    const biggest = files.reduce((best, file) => {
+      const size = file.additions + file.deletions;
+      const bestSize = best.additions + best.deletions;
+      return size > bestSize ? file : best;
+    });
+    const name2 = basenameOf(biggest.path);
+    if (name2.length > 0) return vietnamese ? `C\u1EADp nh\u1EADt ${name2}` : `Update ${name2}`;
+  }
+  return vietnamese ? `G\u1ED9p ${branch} v\xE0o ${facts.base}` : `Merge ${branch} into ${facts.base}`;
+}
+function draftIsUsable(title, body, branch = "") {
   const cleanTitle = normalizeTitle(title);
   const cleanBody = normalizeBody(body);
-  if (cleanTitle.length < 12) return false;
-  if (GENERIC_TITLE.test(cleanTitle)) return false;
+  if (!titleIsUseful(cleanTitle, branch)) return false;
   if (cleanBody.length < 80) return false;
   if (!cleanBody.includes("\n")) return false;
   if (!(/^#{1,3}\s+\S/m.test(cleanBody) || /^\s*[-*+]\s+\S/m.test(cleanBody))) return false;
@@ -5214,9 +5260,7 @@ function offlineDraft(facts, locale = "en") {
   const vietnamese = languageName(locale) === "Vietnamese";
   const commits = facts.commits ?? [];
   const files = facts.files ?? [];
-  const title = normalizeTitle(
-    commits[0]?.subject ?? (vietnamese ? `G\u1ED9p ${facts.branch} v\xE0o ${facts.base}` : `Merge ${facts.branch} into ${facts.base}`)
-  );
+  const title = normalizeTitle(offlineTitle(facts, vietnamese));
   const lines = vietnamese ? [
     commits.length === 0 ? `M\u1EDF thay \u0111\u1ED5i t\u1EEB \`${facts.branch}\` v\xE0o \`${facts.base}\`.` : `Nh\xE1nh \`${facts.branch}\` g\u1ED9p ${commits.length} commit v\xE0o \`${facts.base}\`.`,
     "",
@@ -5299,16 +5343,16 @@ ${note}` }] }],
       return parseChangeRequestDraft(blocks.length > 0 ? blocks.join("\n") : streamed, { fallbackTitle: fallback.title });
     };
     let draft = await ask("");
-    if (!draftIsUsable(draft.title, draft.body)) {
+    if (!draftIsUsable(draft.title, draft.body, branch)) {
       logger?.warn?.("pr: the first change-request draft was unusable, retrying");
       draft = await ask([
         "Your previous answer was not usable as a pull request description.",
-        `Return the JSON object again with a concrete title that names this change (not "Update", "Changes", or "${branch}")`,
+        `Return the JSON object again with a concrete title that names this change (not "Update", "Changes", "${branch}", a merge message, or a commit subject)`,
         "and a body of at least three sentences plus the three required sections and their bullets, written in the requested language."
       ].join(" "));
     }
     if (draft.parsed === "fallback") return { ...fallback, error: "unparsed-answer" };
-    if (!draftIsUsable(draft.title, draft.body)) return { ...fallback, error: "unusable-answer" };
+    if (!draftIsUsable(draft.title, draft.body, branch)) return { ...fallback, error: "unusable-answer" };
     return {
       title: draft.title,
       body: draft.body,
@@ -5409,7 +5453,7 @@ function sanitizeCommitMessage(text3, maxSubjectLength = MAX_SUBJECT_LENGTH) {
 }
 function fallbackCommitMessage(files) {
   const list = files ?? [];
-  const subject = list.length === 0 ? "Update project files" : list.length === 1 ? `Update ${basenameOf(list[0].path)}` : `Update ${list.length} files`;
+  const subject = list.length === 0 ? "Update project files" : list.length === 1 ? `Update ${basenameOf2(list[0].path)}` : `Update ${list.length} files`;
   const body = list.slice(0, 20).map((file) => `- ${file.path}`).join("\n");
   return { subject, body };
 }
@@ -5512,7 +5556,7 @@ function composeMessage({ subject, body }) {
 
 ${body}` : subject;
 }
-function basenameOf(path) {
+function basenameOf2(path) {
   const normalized = String(path ?? "").replace(/[\\/]+$/, "");
   const index = Math.max(normalized.lastIndexOf("/"), normalized.lastIndexOf("\\"));
   return index < 0 ? normalized : normalized.slice(index + 1);
@@ -10606,6 +10650,10 @@ function createMcpCleanup({ registry, runtime, settings, logger, now = Date.now 
       );
     },
     stop() {
+      if (timer !== void 0) clearInterval(timer);
+      timer = void 0;
+    },
+    dispose() {
       disposed = true;
       if (timer !== void 0) clearInterval(timer);
       timer = void 0;
@@ -12094,7 +12142,7 @@ function messageOf12(error) {
 
 // src/features/mcp-routes.ts
 var MCP_PATH_PREFIX = "/api/personal-hub-mcp";
-var MCP_ENDPOINTS = ["state", "catalog", "settingsSet", "cleanup"];
+var MCP_ENDPOINTS = ["state", "catalog", "settingsSet", "cleanupSet", "cleanup"];
 var ROW_PACKAGE2 = "@onetwoten/doct-dsh-plugin";
 var MAX_ID = 200;
 var MAX_EFFORT = 100;
@@ -12182,6 +12230,8 @@ async function dispatch2(ctx, deps, endpoint, payload) {
         return { ok: true, value: await catalogOf(deps) };
       case "settingsSet":
         return { ok: true, value: await settingsSet2(ctx, deps, payload) };
+      case "cleanupSet":
+        return { ok: true, value: await cleanupSet(ctx, deps, payload) };
       case "cleanup":
         return { ok: true, value: await cleanupRun(deps, payload) };
       default:
@@ -12266,6 +12316,47 @@ async function settingsSet2(ctx, deps, payload) {
   }
   return { settings: next };
 }
+async function cleanupSet(ctx, deps, payload) {
+  const editor = editorOf2(ctx);
+  if (editor === void 0) {
+    throw new ProtocolError("config/unavailable", "This build cannot edit configuration from the UI");
+  }
+  const current = await deps.cleanup.state();
+  const next = mergeCleanup(current.settings, payload);
+  if (sameCleanup(current.settings, next)) return { cleanup: current };
+  const entry = editor.entries().find((row) => row?.options?.name === ROW_PACKAGE2);
+  if (entry === void 0) {
+    throw new ProtocolError("config/unknown-entry", "The plugin row is missing from this profile configuration");
+  }
+  await editor.edit(entry, (raw) => writeCleanupRow(raw, next));
+  try {
+    deps.cleanup.applySettings(next);
+  } catch (error) {
+    deps.logger.warn("mcp: the saved cleanup settings could not be adopted in place: %s", messageOf13(error));
+  }
+  return { cleanup: { ...current, settings: next } };
+}
+function mergeCleanup(current, payload) {
+  const enabled = payload.enabled === void 0 ? current.enabled : asBoolean2(payload.enabled, "enabled");
+  const afterHours = payload.afterHours === void 0 ? current.afterHours : wholeNumber(payload.afterHours, "afterHours", 0, 8760);
+  return { ...current, enabled, afterHours };
+}
+function asBoolean2(value, name2) {
+  if (typeof value !== "boolean") throw new ProtocolError("input/invalid", `${name2} must be true or false`);
+  return value;
+}
+function wholeNumber(value, name2, min, max) {
+  if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value)) {
+    throw new ProtocolError("input/invalid", `${name2} must be a whole number`);
+  }
+  if (value < min || value > max) {
+    throw new ProtocolError("input/invalid", `${name2} must be between ${min} and ${max}`);
+  }
+  return value;
+}
+function sameCleanup(left, right) {
+  return left.enabled === right.enabled && left.afterHours === right.afterHours;
+}
 function editorOf2(ctx) {
   const service = ctx.get("configEditor");
   return service !== void 0 && typeof service.edit === "function" && typeof service.entries === "function" ? service : void 0;
@@ -12299,6 +12390,21 @@ function writeRow2(raw, settings) {
       provider: settings.provider,
       model: settings.model,
       reasoningEffort: settings.reasoningEffort
+    }
+  };
+}
+function writeCleanupRow(raw, settings) {
+  const row = record2(raw);
+  const mcp = record2(row.mcp);
+  return {
+    ...row,
+    mcp: {
+      ...mcp,
+      cleanup: {
+        ...record2(mcp.cleanup),
+        enabled: settings.enabled,
+        afterHours: settings.afterHours
+      }
     }
   };
 }
@@ -12434,12 +12540,18 @@ function mountMcpServer(ctx, config, deps) {
     server: serverView,
     cleanup: {
       state: cleanupState,
+      applySettings: (next) => {
+        cleanupSettings.enabled = next.enabled;
+        cleanupSettings.afterHours = next.afterHours;
+        if (cleanupSettings.enabled) cleanupRunner?.start();
+        else cleanupRunner?.stop();
+      },
       run: async (request) => await cleanupRunner.run(request)
     }
   });
   void registryReady.then(() => cleanupRunner?.start());
   const shutdown = () => {
-    cleanupRunner?.stop();
+    cleanupRunner?.dispose();
     routesDisposer();
     manager.dispose();
   };
@@ -12576,7 +12688,7 @@ function mountMcpServer(ctx, config, deps) {
   return () => {
     if (disposed) return;
     disposed = true;
-    cleanupRunner?.stop();
+    cleanupRunner?.dispose();
     routesDisposer();
     void ready.then(() => teardown()).catch((error) => {
       logger.warn("mcp: teardown failed: %s", messageOf14(error));

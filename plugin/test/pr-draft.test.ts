@@ -79,6 +79,8 @@ test('the drafting instruction follows the reader language and forbids invention
   assert.match(english, /Never invent/)
   assert.match(english, /three sections/)
   assert.match(english, /generic title/)
+  assert.match(english, /Never copy a commit subject/)
+  assert.match(english, /merge commits/)
   const vietnamese = changeRequestSystemPrompt('vi')
   assert.match(vietnamese, /Vietnamese/)
   assert.match(changeRequestSystemPrompt('pt-BR'), /Portuguese/)
@@ -109,6 +111,11 @@ test('a JSON answer wrapped in prose is still read', () => {
   assert.equal(draft.title, 'Add the panel')
 })
 
+test('a draft-shaped JSON object without a title falls back instead of quoting the JSON', () => {
+  const draft = parseChangeRequestDraft('{"body":"It adds a panel."}', { fallbackTitle: 'Fallback' })
+  assert.deepEqual(draft, { title: 'Fallback', body: 'It adds a panel.', parsed: 'fallback' })
+})
+
 test('a plain answer becomes a title and a body', () => {
   const draft = parseChangeRequestDraft('# Add the panel\n\nIt adds a panel.\nSecond line.')
   assert.equal(draft.parsed, 'text')
@@ -137,6 +144,39 @@ test('a fence is stripped once, at the edges only', () => {
   assert.equal(stripFence('no fence'), 'no fence')
 })
 
+test('the offline title ignores bookkeeping commits and falls back to a real source', () => {
+  const bookkeeping = {
+    ...facts,
+    commits: [{ subject: 'chore: ghi nhận không có thay đổi được dàn dựng (#28) #11' }],
+  }
+  const vietnamese = offlineDraft(bookkeeping, 'vi')
+  assert.notEqual(vietnamese.title, bookkeeping.commits[0].subject)
+  assert.equal(vietnamese.title, 'Cập nhật a.js')
+
+  const mergeOnly = {
+    ...facts,
+    branch: 'dsh-00295c73-a0c1',
+    commits: [{ subject: "Merge branch 'main' into dsh-00295c73-a0c1" }],
+  }
+  assert.equal(offlineDraft(mergeOnly, 'en').title, 'Update a.js')
+
+  const semantic = {
+    ...facts,
+    branch: 'fix/autoplay-without-opening-effect',
+    commits: [{ subject: "Merge branch 'main' into fix/autoplay-without-opening-effect" }],
+  }
+  assert.equal(offlineDraft(semantic, 'en').title, 'Autoplay without opening effect')
+
+  const withMeaningful = {
+    ...facts,
+    commits: [
+      { subject: "Merge branch 'main' into feature/x" },
+      { subject: 'add the panel' },
+    ],
+  }
+  assert.equal(offlineDraft(withMeaningful, 'en').title, 'add the panel')
+})
+
 test('the offline draft names the files and commits, in the reader language', () => {
   const vietnamese = offlineDraft(facts, 'vi')
   assert.equal(vietnamese.title, 'add the panel')
@@ -149,6 +189,17 @@ test('the offline draft names the files and commits, in the reader language', ()
   assert.match(english.body, /## Changes/)
   assert.match(english.body, /## Testing/)
   assert.doesNotMatch(english.body, /Thay đổi/)
+})
+
+test('a title copied from a bookkeeping or merge commit is never usable', () => {
+  const body = 'This change adds the panel.\n\n## Changes\n- Adds the panel.\n\n## Testing\n- Tests were not run.'
+  assert.equal(
+    draftIsUsable('chore: ghi nhận không có thay đổi được dàn dựng (#28) #11', body, 'dsh-00295c73-a0c1'),
+    false,
+  )
+  assert.equal(draftIsUsable("Merge branch 'main' into feature/x", body, 'feature/x'), false)
+  assert.equal(draftIsUsable('feature/x', body, 'feature/x'), false, 'the branch name is not a title')
+  assert.equal(draftIsUsable('Autoplay music without an opening cover', body, 'feature/x'), true)
 })
 
 test('a draft is usable only when the title is concrete and the body has substance', () => {
@@ -197,6 +248,24 @@ test('a vague first answer is retried once with a pointed correction', async () 
   })
   assert.equal(model.seen.calls.length, 2, 'the draft was asked for twice')
   assert.match(String(model.seen.calls[1]?.messages?.[0]?.content?.[0]?.text), /not usable/)
+  assert.equal(draft.source, 'model')
+  assert.equal(draft.title, 'Add the Git panel to the right sidebar')
+})
+
+test('a model title copied from the no-change commit is retried', async () => {
+  const badTitle = 'chore: ghi nhận không có thay đổi được dàn dựng (#28) #11'
+  const badAnswer = JSON.stringify({ title: badTitle, body: JSON.parse(goodAnswer).body })
+  const model = fakeModel([badAnswer, goodAnswer])
+  const draft = await draftChangeRequest({
+    llm: model.llm,
+    route: { provider: 'p', model: 'm' },
+    facts: { ...facts, commits: [{ subject: badTitle }] },
+    branch: 'dsh-00295c73-a0c1',
+    base: 'main',
+    config: {},
+  })
+  assert.equal(model.seen.calls.length, 2, 'the copied commit subject was retried')
+  assert.match(String(model.seen.calls[1]?.messages?.[0]?.content?.[0]?.text), /commit subject/)
   assert.equal(draft.source, 'model')
   assert.equal(draft.title, 'Add the Git panel to the right sidebar')
 })

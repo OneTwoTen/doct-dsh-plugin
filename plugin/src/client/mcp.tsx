@@ -15,6 +15,7 @@ import type {
   McpCatalogGroup,
   McpCatalogModel,
   McpCatalogView,
+  McpCleanupSettingsView,
   McpSettingsView,
 } from '../shared/protocol.ts'
 import { codeOf, messageOf } from './api.ts'
@@ -78,6 +79,18 @@ export function splitModelValue(value: string): { provider: string; model: strin
   return { provider: value.slice(0, slash), model: value.slice(slash + 1) }
 }
 
+/** Longest cleanup delay the Host accepts, in hours. */
+const MAX_CLEANUP_HOURS = 8760
+
+/**
+ * Clamp one cleanup delay into the Host's accepted range.
+ * @param value the field's text as a number.
+ */
+function clampHours(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.min(MAX_CLEANUP_HOURS, Math.max(0, Math.round(value)))
+}
+
 /** Find one route's catalog entry. */
 function findModel(groups: readonly McpCatalogGroup[], provider: string, model: string): McpCatalogModel | undefined {
   return groups.find((group) => group.id === provider)?.models.find((candidate) => candidate.id === model)
@@ -91,6 +104,8 @@ export function McpCard(props: McpCardProps): ReturnType<typeof h> {
   const [catalogError, setCatalogError] = useState('')
   const [draft, setDraft] = useState<McpDraft | undefined>(undefined)
   const [dirty, setDirty] = useState(false)
+  const [cleanupDraft, setCleanupDraft] = useState<McpCleanupSettingsView | undefined>(undefined)
+  const [cleanupDirty, setCleanupDirty] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -149,9 +164,26 @@ export function McpCard(props: McpCardProps): ReturnType<typeof h> {
     setDraft(draftOf(loaded.settings))
   }, [loaded, dirty])
 
+  // The cleanup rules follow the same rule, with their own dirty flag so a
+  // model edit never discards an unsaved schedule edit.
+  useEffect(() => {
+    if (loaded === undefined || cleanupDirty) return
+    setCleanupDraft(loaded.cleanup.settings)
+  }, [loaded, cleanupDirty])
+
   const changeDraft = (patch: Partial<McpDraft>): void => {
     setDraft((current) => ({ ...(current ?? draftOf(emptyMcpCardState().settings)), ...patch }))
     setDirty(true)
+    setNotice('')
+    setError('')
+  }
+
+  const changeCleanupDraft = (patch: Partial<McpCleanupSettingsView>): void => {
+    setCleanupDraft((current) => ({
+      ...(current ?? loaded?.cleanup.settings ?? emptyMcpCardState().cleanup.settings),
+      ...patch,
+    }))
+    setCleanupDirty(true)
     setNotice('')
     setError('')
   }
@@ -179,6 +211,40 @@ export function McpCard(props: McpCardProps): ReturnType<typeof h> {
           setNotice(t('mcpSaved'))
         } else {
           setError(t('mcpSaveFailed', { message: messageOf(failure) }))
+        }
+      } finally {
+        setBusy('')
+      }
+    })()
+  }
+
+  const saveCleanup = (): void => {
+    const value = cleanupDraft ?? loaded?.cleanup.settings
+    if (value === undefined) return
+    setBusy('cleanupSettings')
+    setError('')
+    setNotice('')
+    void (async () => {
+      try {
+        const answer = await api.cleanupSet({
+          enabled: value.enabled,
+          afterHours: value.afterHours,
+        })
+        setLoaded((current) => (current === undefined
+          ? current
+          : { ...current, cleanup: answer.cleanup }))
+        setCleanupDraft(answer.cleanup.settings)
+        setCleanupDirty(false)
+        setNotice(t('mcpCleanupSaved'))
+      } catch (failure) {
+        // The save reloads the plugin row, so this request is often cut short;
+        // the new settings arrive with the remount.
+        const code = codeOf(failure)
+        if (code === 'connection/failed' || code === 'connection/empty') {
+          setCleanupDirty(false)
+          setNotice(t('mcpCleanupSaved'))
+        } else {
+          setError(t('mcpCleanupSaveFailed', { message: messageOf(failure) }))
         }
       } finally {
         setBusy('')
@@ -225,6 +291,10 @@ export function McpCard(props: McpCardProps): ReturnType<typeof h> {
     onDraft: changeDraft,
     onSave: save,
     onReloadCatalog: () => void reloadCatalog(),
+    cleanupDraft: cleanupDraft ?? loaded.cleanup.settings,
+    cleanupDirty,
+    onCleanupDraft: changeCleanupDraft,
+    onCleanupSave: saveCleanup,
     onCleanup: runCleanup,
   })
 }
@@ -253,6 +323,12 @@ export interface McpSettingsFormProps {
   onDraft(patch: Partial<McpDraft>): void
   onSave(): void
   onReloadCatalog(): void
+  /** The cleanup rules being edited; defaults to the last snapshot. */
+  cleanupDraft?: McpCleanupSettingsView
+  /** The cleanup form differs from the last saved rules. */
+  cleanupDirty?: boolean
+  onCleanupDraft?(patch: Partial<McpCleanupSettingsView>): void
+  onCleanupSave?(): void
   onCleanup(): void
 }
 
@@ -269,6 +345,9 @@ export function McpSettingsForm(props: McpSettingsFormProps): ReturnType<typeof 
     || efforts.some((effort) => effort.id === draft.reasoningEffort)
   const disabled = !state.writable || props.busy.length > 0
   const cleanup = state.cleanup ?? emptyMcpCardState().cleanup
+  const cleanupSettings = props.cleanupDraft ?? cleanup.settings
+  const cleanupChanged = props.cleanupDirty === true
+  const cleanupSaving = props.busy === 'cleanupSettings'
   const cleanupBusy = props.busy === 'cleanup'
 
   const status = describeServer(state, t)
@@ -376,11 +455,43 @@ export function McpSettingsForm(props: McpSettingsFormProps): ReturnType<typeof 
       ? t('mcpCleanupEmpty')
       : t('mcpCleanupPending', { count: cleanup.pending })),
   h('p', { className: 'ph-hint' },
-    cleanup.settings.enabled
-      ? t('mcpCleanupAuto', { hours: cleanup.settings.afterHours })
+    cleanupSettings.enabled
+      ? t('mcpCleanupAuto', { hours: cleanupSettings.afterHours })
       : t('mcpCleanupAutoOff')),
+  h('label', { className: 'ph-check-row' },
+    h('input', {
+      type: 'checkbox',
+      checked: cleanupSettings.enabled,
+      disabled,
+      onChange: (event: { target?: { checked?: unknown } }) => {
+        if (!disabled) props.onCleanupDraft?.({ enabled: event?.target?.checked === true })
+      },
+    }),
+    h('span', null, t('mcpCleanupAutoLabel'))),
+  h('label', { className: 'ph-field' },
+    h('span', { className: 'ph-field-label' }, t('mcpCleanupAfterHours')),
+    h('input', {
+      className: 'ph-input',
+      type: 'number',
+      min: 0,
+      max: MAX_CLEANUP_HOURS,
+      value: cleanupSettings.afterHours,
+      disabled: disabled || !cleanupSettings.enabled,
+      onChange: (event: { target?: { value?: unknown } }) => {
+        if (!disabled) props.onCleanupDraft?.({ afterHours: clampHours(Number(event?.target?.value)) })
+      },
+    }),
+    h('span', { className: 'ph-hint' }, t('mcpCleanupAfterHoursHint'))),
   h('p', { className: 'ph-hint' }, t('mcpCleanupHint')),
-  h('div', { className: 'ph-row' },
+  h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+    h('button', {
+      className: 'ph-primary',
+      type: 'button',
+      disabled: disabled || !cleanupChanged,
+      onClick: () => {
+        if (!disabled && cleanupChanged) props.onCleanupSave?.()
+      },
+    }, cleanupSaving ? t('saving') : t('mcpCleanupSave')),
     h('button', {
       className: 'ph-button',
       type: 'button',

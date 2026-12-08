@@ -23,7 +23,7 @@ Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói �
 cần build:
 
 - **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
-  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.15.0`.
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.16.0`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
@@ -279,8 +279,11 @@ request**, hoặc mục trong menu là plugin chạy luôn — không mở hộp
 Mô tả do model viết phải có **ba phần**: đoạn tóm tắt, danh sách thay đổi theo tệp/hành vi, và phần
 kiểm thử (hoặc nói rõ là chưa chạy). Câu trả lời mơ hồ — tiêu đề chung chung như "Update files", thân
 bài một dòng, thiếu phần — sẽ được **hỏi lại một lần** với chỉ dẫn cụ thể; nếu vẫn không đạt thì plugin
-dựng bản nháp từ commit và ghi lý do, chứ không mở PR với mô tả rỗng. Ngôn ngữ bám theo ngôn ngữ UI
-(`vi` → tiếng Việt, còn lại → tiếng Anh), kể cả bản dựng từ commit.
+dựng bản nháp từ commit và ghi lý do, chứ không mở PR với mô tả rỗng. Tiêu đề không bao giờ lấy nguyên
+văn subject của commit: commit merge và commit chỉ ghi nhận "không có thay đổi"/bookkeeping bị bỏ qua;
+bản dựng từ commit lấy tên nhánh có nghĩa, rồi tên tệp thay đổi nhiều nhất, trước khi lùi về cặp
+nhánh/nhánh nền. Ngôn ngữ bám theo ngôn ngữ UI (`vi` → tiếng Việt, còn lại → tiếng Anh), kể cả bản dựng
+từ commit.
 
 Nếu không gọi được model (chưa có LLM, model lỗi, timeout) thì plugin vẫn dựng bản nháp từ commit và
 tên tệp (ghi lý do vào kết quả) — không chặn thao tác. Nhánh chưa có commit mới so với nhánh nền sẽ bị
@@ -995,10 +998,10 @@ việc là để lại 20 chat, 20 checkout và 20 nhánh. Có ba cách dọn:
 
 - **Agent gọi `dsh_cleanup`** sau khi xong việc, với `task_ids` của nó (hoặc `session_ids`,
   hoặc `all: true`). `dry_run: true` để xem trước.
-- **Thẻ cấu hình MCP** có mục *Dọn dẹp chat do MCP tạo*: đếm số chat đã xong, nút **Dọn dẹp ngay**,
-  và dòng tóm tắt lần gần nhất.
-- **Tự động**: bật `mcp.cleanup.enabled`; mỗi `checkMs` plugin dọn những chat đã xong từ
-  `afterHours` giờ trở lên.
+- **Thẻ cấu hình MCP** có mục *Dọn dẹp chat do MCP tạo*: đếm số chat đã xong, công tắc **Tự động
+  dọn dẹp** kèm số giờ, nút **Lưu dọn dẹp**, nút **Dọn dẹp ngay**, và dòng tóm tắt lần gần nhất.
+- **Tự động**: bật công tắc đó trong thẻ (hoặc `mcp.cleanup.enabled` trong YAML); mỗi `checkMs`
+  plugin dọn những chat đã xong từ `afterHours` giờ trở lên.
 
 Quy tắc an toàn:
 

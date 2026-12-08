@@ -1436,6 +1436,86 @@ test('the MCP form draws the model picker, the effort picker, and the catalog wa
   assert.equal(cleaned, 1)
 })
 
+test('the MCP form edits and saves the automatic-cleanup schedule', async () => {
+  const module = await loadClient()
+  const view = module.__internal as Record<string, unknown>
+  const McpSettingsForm = view.McpSettingsForm as (props: Record<string, unknown>) => unknown
+  const changes: Array<Record<string, unknown>> = []
+  let saved = 0
+  const form = McpSettingsForm({
+    t: (key: string, values?: Record<string, string | number>) =>
+      values === undefined ? key : `${key}:${Object.values(values).join(',')}`,
+    state: {
+      writable: true,
+      settings: { enabled: true, provider: '', model: '', reasoningEffort: '' },
+      server: {
+        enabled: true,
+        state: 'listening',
+        transport: 'web-server',
+        url: 'http://127.0.0.1:1/mcp',
+        lastError: null,
+        tasks: { total: 0, running: 0 },
+      },
+      cleanup: {
+        pending: 0,
+        settings: {
+          enabled: false,
+          afterHours: 24,
+          archiveSession: true,
+          removeWorktree: true,
+          deleteBranch: true,
+        },
+        last: null,
+      },
+    },
+    catalog: { groups: [], failures: [] },
+    catalogError: '',
+    draft: { provider: '', model: '', reasoningEffort: '' },
+    dirty: false,
+    busy: '',
+    error: '',
+    notice: '',
+    stale: false,
+    onDraft: () => {},
+    onSave: () => {},
+    onReloadCatalog: () => {},
+    cleanupDraft: {
+      enabled: true,
+      afterHours: 12,
+      archiveSession: true,
+      removeWorktree: true,
+      deleteBranch: true,
+    },
+    cleanupDirty: true,
+    onCleanupDraft: (patch: Record<string, unknown>) => {
+      changes.push(patch)
+    },
+    onCleanupSave: () => {
+      saved += 1
+    },
+    onCleanup: () => {},
+  })
+
+  assert.match(textOf(form), /mcpCleanupAuto:12/)
+  const checkboxes = findAll(form, (element) => element.type === 'input' && element.props?.type === 'checkbox')
+  assert.equal(checkboxes.length, 1, 'the automatic-cleanup switch is drawn')
+  assert.equal(checkboxes[0].props?.checked, true)
+  ;(checkboxes[0].props?.onChange as (event: { target: { checked: boolean } }) => void)({ target: { checked: false } })
+  assert.deepEqual(changes[0], { enabled: false })
+
+  const numbers = findAll(form, (element) => element.type === 'input' && element.props?.type === 'number')
+  assert.equal(numbers.length, 1, 'the cleanup delay field is drawn')
+  assert.equal(numbers[0].props?.value, 12)
+  ;(numbers[0].props?.onChange as (event: { target: { value: string } }) => void)({ target: { value: '6' } })
+  assert.deepEqual(changes[1], { afterHours: 6 })
+
+  const buttons = findAll(form, (element) => element.type === 'button')
+  const save = buttons.find((element) => textOf(element) === 'mcpCleanupSave')
+  assert.ok(save, 'the cleanup save button is drawn')
+  ;(save.props?.onClick as () => void)()
+  assert.equal(saved, 1)
+})
+
 test('the MCP form keeps a configured route that the catalog lost', async () => {
   const module = await loadClient()
   const view = module.__internal as Record<string, unknown>

@@ -217,13 +217,21 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
     server: serverView,
     cleanup: {
       state: cleanupState,
+      applySettings: (next) => {
+        cleanupSettings.enabled = next.enabled
+        cleanupSettings.afterHours = next.afterHours
+        // Enabling takes effect now; disabling clears the interval but keeps
+        // the runner so the card can turn the schedule back on in this mount.
+        if (cleanupSettings.enabled) cleanupRunner?.start()
+        else cleanupRunner?.stop()
+      },
       run: async (request) => await cleanupRunner!.run(request),
     },
   })
   // Settle interrupted records before any automatic pass can read them.
   void registryReady.then(() => cleanupRunner?.start())
   const shutdown = (): void => {
-    cleanupRunner?.stop()
+    cleanupRunner?.dispose()
     routesDisposer()
     manager.dispose()
   }
@@ -375,7 +383,7 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
   return () => {
     if (disposed) return
     disposed = true
-    cleanupRunner?.stop()
+    cleanupRunner?.dispose()
     routesDisposer()
     void ready.then(() => teardown()).catch((error: unknown) => {
       logger.warn('mcp: teardown failed: %s', messageOf(error))

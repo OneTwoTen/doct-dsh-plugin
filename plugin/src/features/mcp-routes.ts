@@ -7,6 +7,7 @@
  *   state        the model settings, the runtime status, and whether the card may edit
  *   catalog      the Host model catalog the model picker renders
  *   settingsSet  persist the default provider/model into the profile row
+ *   cleanupSet   persist the automatic-cleanup rules into the profile row
  *   cleanup      clean the chats, checkouts, and branches this server created
  *
  * Configuration edits go through the configuration editor, which reloads the
@@ -21,6 +22,8 @@ import type {
   McpCardState,
   McpCatalogView,
   McpCleanupReport,
+  McpCleanupSettingsPatch,
+  McpCleanupSettingsView,
   McpCleanupStateView,
   McpServerStatusView,
   McpSettingsPatch,
@@ -31,7 +34,7 @@ import type {
 export const MCP_PATH_PREFIX = '/api/personal-hub-mcp'
 
 /** Every route this module registers, in one place so a rename stays in sync. */
-export const MCP_ENDPOINTS = ['state', 'catalog', 'settingsSet', 'cleanup'] as const
+export const MCP_ENDPOINTS = ['state', 'catalog', 'settingsSet', 'cleanupSet', 'cleanup'] as const
 
 /** One endpoint name. */
 type Endpoint = typeof MCP_ENDPOINTS[number]
@@ -59,6 +62,8 @@ export interface McpRouteDeps {
   /** What the cleanup section shows, and the pass it runs. */
   cleanup: {
     state(): Promise<McpCleanupStateView>
+    /** Adopt a saved cleanup edit without waiting for the row to remount. */
+    applySettings(next: McpCleanupSettingsView): void
     run(request: { dryRun?: boolean; sessionIds?: string[] }): Promise<McpCleanupReport>
   }
 }
@@ -183,6 +188,8 @@ async function dispatch(
         return { ok: true, value: await catalogOf(deps) }
       case 'settingsSet':
         return { ok: true, value: await settingsSet(ctx, deps, payload) }
+      case 'cleanupSet':
+        return { ok: true, value: await cleanupSet(ctx, deps, payload) }
       case 'cleanup':
         return { ok: true, value: await cleanupRun(deps, payload) }
       default:
@@ -305,6 +312,77 @@ async function settingsSet(
   return { settings: next }
 }
 
+/**
+ * Persist the automatic-cleanup rules into the profile's plugin row.
+ *
+ * Turning the schedule on (or off) takes effect on this mount immediately, so
+ * the operator does not have to wait for the row to reload; the pass itself
+ * still follows the delay already configured.
+ *
+ * @param ctx Harness plugin context.
+ * @param deps the feature's cleanup state.
+ * @param payload the edit the card sent.
+ */
+async function cleanupSet(
+  ctx: DshContext,
+  deps: McpRouteDeps,
+  payload: Record<string, unknown>,
+): Promise<{ cleanup: McpCleanupStateView }> {
+  const editor = editorOf(ctx)
+  if (editor === undefined) {
+    throw new ProtocolError('config/unavailable', 'This build cannot edit configuration from the UI')
+  }
+  const current = await deps.cleanup.state()
+  const next = mergeCleanup(current.settings, payload)
+  if (sameCleanup(current.settings, next)) return { cleanup: current }
+
+  const entry = editor.entries().find((row) => row?.options?.name === ROW_PACKAGE)
+  if (entry === undefined) {
+    throw new ProtocolError('config/unknown-entry', 'The plugin row is missing from this profile configuration')
+  }
+  await editor.edit(entry, (raw) => writeCleanupRow(raw, next))
+  try {
+    deps.cleanup.applySettings(next)
+  } catch (error) {
+    deps.logger.warn('mcp: the saved cleanup settings could not be adopted in place: %s', messageOf(error))
+  }
+  return { cleanup: { ...current, settings: next } }
+}
+
+/** Validate one cleanup edit, keeping every field the card left out. */
+function mergeCleanup(
+  current: McpCleanupSettingsView,
+  payload: McpCleanupSettingsPatch & Record<string, unknown>,
+): McpCleanupSettingsView {
+  const enabled = payload.enabled === undefined ? current.enabled : asBoolean(payload.enabled, 'enabled')
+  const afterHours = payload.afterHours === undefined
+    ? current.afterHours
+    : wholeNumber(payload.afterHours, 'afterHours', 0, 8760)
+  return { ...current, enabled, afterHours }
+}
+
+/** One boolean field. */
+function asBoolean(value: unknown, name: string): boolean {
+  if (typeof value !== 'boolean') throw new ProtocolError('input/invalid', `${name} must be true or false`)
+  return value
+}
+
+/** One bounded whole-number field. */
+function wholeNumber(value: unknown, name: string, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
+    throw new ProtocolError('input/invalid', `${name} must be a whole number`)
+  }
+  if (value < min || value > max) {
+    throw new ProtocolError('input/invalid', `${name} must be between ${min} and ${max}`)
+  }
+  return value
+}
+
+/** Whether two cleanup snapshots ask for the same schedule. */
+function sameCleanup(left: McpCleanupSettingsView, right: McpCleanupSettingsView): boolean {
+  return left.enabled === right.enabled && left.afterHours === right.afterHours
+}
+
 /** The configuration editor, when this composition can rewrite the profile. */
 function editorOf(ctx: DshContext): ConfigEditorService | undefined {
   const service = ctx.get<ConfigEditorService>('configEditor')
@@ -367,6 +445,30 @@ function writeRow(raw: unknown, settings: McpSettingsView): Record<string, unkno
       provider: settings.provider,
       model: settings.model,
       reasoningEffort: settings.reasoningEffort,
+    },
+  }
+}
+
+/**
+ * Write the card's cleanup schedule into one profile row, leaving the
+ * archive/worktree/branch rules it does not edit — and every other key —
+ * untouched.
+ *
+ * @param raw the row as the configuration editor holds it.
+ * @param settings the next cleanup settings.
+ */
+function writeCleanupRow(raw: unknown, settings: McpCleanupSettingsView): Record<string, unknown> {
+  const row = record(raw)
+  const mcp = record(row.mcp)
+  return {
+    ...row,
+    mcp: {
+      ...mcp,
+      cleanup: {
+        ...record(mcp.cleanup),
+        enabled: settings.enabled,
+        afterHours: settings.afterHours,
+      },
     },
   }
 }
