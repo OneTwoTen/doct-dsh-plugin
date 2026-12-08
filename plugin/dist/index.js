@@ -201,6 +201,11 @@ var AUTO_ARCHIVE_DEFAULTS = Object.freeze({
   archiveRunning: false,
   /** Archive a chat that never received a prompt. */
   archiveBlank: true,
+  /**
+   * Remove the chat's checkout and delete its local branch when it is archived.
+   * Off by default: deleting a branch is destructive, so it is opt-in.
+   */
+  deleteBranch: false,
   /** Report what would be archived without archiving. */
   dryRun: false,
   /** Chats archived in one pass; 0 means no bound. */
@@ -399,6 +404,7 @@ function normalizeConfig(raw) {
       skipActive: asBoolean(autoArchive.skipActive, AUTO_ARCHIVE_DEFAULTS.skipActive),
       archiveRunning: asBoolean(autoArchive.archiveRunning, AUTO_ARCHIVE_DEFAULTS.archiveRunning),
       archiveBlank: asBoolean(autoArchive.archiveBlank, AUTO_ARCHIVE_DEFAULTS.archiveBlank),
+      deleteBranch: asBoolean(autoArchive.deleteBranch, AUTO_ARCHIVE_DEFAULTS.deleteBranch),
       dryRun: asBoolean(autoArchive.dryRun, AUTO_ARCHIVE_DEFAULTS.dryRun),
       maxPerPass: asWholeNumber(autoArchive.maxPerPass, AUTO_ARCHIVE_DEFAULTS.maxPerPass, { min: 0, max: 500 }),
       startupDelayMs: asWholeNumber(autoArchive.startupDelayMs, AUTO_ARCHIVE_DEFAULTS.startupDelayMs, { min: 0, max: 36e5 })
@@ -431,7 +437,7 @@ function normalizeConfig(raw) {
 }
 
 // src/features/auto-archive.ts
-import { join as join2 } from "node:path";
+import { join as join6 } from "node:path";
 
 // src/lib/auto-archive.ts
 var DAY_MS = 864e5;
@@ -487,6 +493,9 @@ function createAutoArchiver({
       const archived = [];
       const failed = [];
       const active = [];
+      const branchFailed = [];
+      let branchRemoved = 0;
+      let branchDeleted = 0;
       for (const entry of attempted) {
         if (settings.dryRun === true) {
           archived.push(entry);
@@ -497,6 +506,27 @@ function createAutoArchiver({
           if (result.archived) {
             archived.push(entry);
             logger.info("auto-archive: archived %s after %d days without a prompt", entry.sessionId, entry.idleDays);
+            if (settings.deleteBranch === true && typeof runtime.removeBranch === "function") {
+              try {
+                const removal = await runtime.removeBranch(entry.sessionId);
+                branchRemoved += removal.removed;
+                branchDeleted += removal.deleted.length;
+                for (const branch of removal.deleted) {
+                  logger.info("auto-archive: deleted branch %s of %s", branch, entry.sessionId);
+                }
+                for (const kept of removal.kept) {
+                  branchFailed.push({
+                    sessionId: entry.sessionId,
+                    ...kept.branch === void 0 || kept.branch.length === 0 ? {} : { branch: kept.branch },
+                    error: kept.reason
+                  });
+                  logger.warn("auto-archive: kept branch %s of %s: %s", kept.branch ?? "(unnamed)", entry.sessionId, kept.reason);
+                }
+              } catch (error) {
+                branchFailed.push({ sessionId: entry.sessionId, error: messageOf(error) });
+                logger.warn("auto-archive: cannot remove the branch of %s: %s", entry.sessionId, messageOf(error));
+              }
+            }
           } else if (result.active === true) {
             active.push(entry);
           } else {
@@ -519,10 +549,14 @@ function createAutoArchiver({
         failedCount: failed.length,
         activeCount: active.length,
         deferredCount: deferred.length,
+        branchRemovedCount: branchRemoved,
+        branchDeletedCount: branchDeleted,
+        branchFailedCount: branchFailed.length,
         archived: archived.slice(0, AUTO_ARCHIVE_REPORT_LIMIT),
         failed: failed.slice(0, AUTO_ARCHIVE_REPORT_LIMIT),
         active: active.slice(0, AUTO_ARCHIVE_REPORT_LIMIT),
-        deferred: deferred.slice(0, AUTO_ARCHIVE_REPORT_LIMIT)
+        deferred: deferred.slice(0, AUTO_ARCHIVE_REPORT_LIMIT),
+        branchFailed: branchFailed.slice(0, AUTO_ARCHIVE_REPORT_LIMIT)
       };
       await store.update((state) => {
         state.last = report;
@@ -585,761 +619,11 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-// src/lib/host-http.ts
-async function readJsonPayload(request) {
-  let text3;
-  try {
-    text3 = await request.text();
-  } catch {
-    return void 0;
-  }
-  if (text3.trim().length === 0) return {};
-  try {
-    const parsed = JSON.parse(text3);
-    return parsed !== null && typeof parsed === "object" ? parsed : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function jsonResponse(body) {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
-  });
-}
-
-// src/lib/remote-protocol.ts
-var PROTOCOL_VERSION = 1;
-var DEFAULT_LIMITS = Object.freeze({
-  maxFrameBytes: 262144,
-  maxStreams: 8,
-  maxInflight: 32,
-  heartbeatMs: 25e3,
-  requestTimeoutMs: 6e4,
-  approvalTimeoutMs: 3e5,
-  questionTimeoutMs: 3e5
-});
-var APPROVAL_OUTCOMES = Object.freeze([
-  "allowed-once",
-  "rejected",
-  "cancelled",
-  "unavailable"
-]);
-var END_REASONS = Object.freeze([
-  "complete",
-  "cancelled",
-  "overflow",
-  "error",
-  "revoked",
-  "shutdown"
-]);
-var FRAME_TYPES = Object.freeze([
-  "hello",
-  "hello.ok",
-  "req",
-  "res",
-  "open",
-  "item",
-  "end",
-  "cancel",
-  "ping",
-  "pong",
-  "error"
-]);
-var CLIENT_OPS = Object.freeze([
-  "session.list",
-  "session.state",
-  "session.create",
-  "session.rename",
-  "session.prompt",
-  "session.cancel",
-  "session.events",
-  "session.modelCatalog",
-  "session.selectModel"
-]);
-var STREAM_OPS = Object.freeze(["session.follow", "session.control"]);
-var DEVICE_OPS = Object.freeze(["approval.ask", "question.ask", "relay.ping"]);
-var ERROR_CATALOG = Object.freeze({
-  "bad-frame": false,
-  "bad-request": false,
-  unsupported: false,
-  internal: true,
-  "auth/invalid-token": false,
-  "auth/expired": true,
-  "auth/replay": false,
-  "device/pending": true,
-  "device/revoked": false,
-  "session/not-found": false,
-  "stream/limit": false,
-  "stream/overflow": false,
-  "approval/expired": false,
-  "rate/limited": true,
-  "transport/not-ready": true,
-  "transport/timeout": true,
-  "transport/closed": true,
-  "transport/cancelled": false,
-  relay: false
-});
-var ProtocolError = class extends Error {
-  code;
-  retryable;
-  /**
-   * @param code one of `ERROR_CATALOG`
-   * @param message human-readable, already safe to log
-   */
-  constructor(code, message3, options = {}) {
-    super(message3, options.cause === void 0 ? void 0 : { cause: options.cause });
-    this.name = "ProtocolError";
-    this.code = code;
-    this.retryable = options.retryable ?? ERROR_CATALOG[code] ?? false;
-  }
-};
-function toWireError(error) {
-  if (error instanceof ProtocolError) {
-    return { code: error.code, message: error.message, retryable: error.retryable };
-  }
-  return {
-    code: "internal",
-    message: error instanceof Error ? error.message : String(error),
-    retryable: true
-  };
-}
-var OPS_PATTERN = /^[a-z][a-z0-9]*\.[a-zA-Z][a-zA-Z0-9]*$/;
-function badFrame(message3) {
-  return new ProtocolError("bad-frame", message3);
-}
-function isObject(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function isFrameType(value) {
-  return typeof value === "string" && FRAME_TYPES.includes(value);
-}
-function requireObject(frame, field2, { optional = false } = {}) {
-  const value = frame[field2];
-  if (value === void 0 && optional) return;
-  if (!isObject(value)) throw badFrame(`"${field2}" must be an object`);
-}
-function requireString(frame, field2, { min = 1, max = 4096, optional = false } = {}) {
-  const value = frame[field2];
-  if (value === void 0 && optional) return;
-  if (typeof value !== "string") throw badFrame(`"${field2}" must be a string`);
-  if (value.length < min || value.length > max) throw badFrame(`"${field2}" has an invalid length`);
-}
-function requireInteger(frame, field2, { min = 0, optional = false } = {}) {
-  const value = frame[field2];
-  if (value === void 0 && optional) return;
-  if (typeof value !== "number" || !Number.isFinite(value) || value < min) {
-    throw badFrame(`"${field2}" must be a number >= ${min}`);
-  }
-}
-function requireBoolean(frame, field2) {
-  if (typeof frame[field2] !== "boolean") throw badFrame(`"${field2}" must be a boolean`);
-}
-function requireId(frame) {
-  requireString(frame, "id", { min: 1, max: 128 });
-}
-function requireOp(frame) {
-  requireString(frame, "op", { min: 3, max: 64 });
-  const op = frame.op;
-  if (typeof op !== "string" || !OPS_PATTERN.test(op)) throw badFrame('"op" must look like "<namespace>.<verb>"');
-}
-function validateFrame(value) {
-  if (!isObject(value)) throw badFrame("a frame must be a JSON object");
-  if (!isFrameType(value.t)) {
-    throw badFrame("unknown frame type");
-  }
-  const frame = value;
-  switch (frame.t) {
-    case "hello": {
-      if (frame.v !== PROTOCOL_VERSION) throw badFrame("unsupported protocol version");
-      requireString(frame, "deviceId", { min: 1, max: 128 });
-      requireInteger(frame, "ts");
-      requireString(frame, "nonce", { min: 8, max: 128 });
-      requireString(frame, "sig", { min: 40, max: 256 });
-      return frame;
-    }
-    case "hello.ok": {
-      if (frame.v !== PROTOCOL_VERSION) throw badFrame("unsupported protocol version");
-      requireInteger(frame, "serverTime");
-      requireObject(frame, "limits", { optional: true });
-      return frame;
-    }
-    case "req":
-    case "open": {
-      requireId(frame);
-      requireOp(frame);
-      requireObject(frame, "args", { optional: true });
-      return frame;
-    }
-    case "res": {
-      requireId(frame);
-      requireBoolean(frame, "ok");
-      if (frame.ok === true) {
-        if (!Object.prototype.hasOwnProperty.call(frame, "value")) {
-          throw badFrame('a successful response must carry "value"');
-        }
-        return frame;
-      }
-      const error = frame.error;
-      if (!isObject(error)) throw badFrame('a failed response must carry "error"');
-      requireString(error, "code", { min: 1, max: 64 });
-      requireString(error, "message", { min: 0, max: 8192 });
-      if (error.retryable !== void 0 && typeof error.retryable !== "boolean") {
-        throw badFrame('"error.retryable" must be a boolean');
-      }
-      return frame;
-    }
-    case "item": {
-      requireId(frame);
-      if (!Object.prototype.hasOwnProperty.call(frame, "item")) throw badFrame('"item" is required');
-      requireInteger(frame, "seq", { optional: true });
-      return frame;
-    }
-    case "end": {
-      requireId(frame);
-      if (frame.reason !== void 0 && !END_REASONS.includes(frame.reason)) {
-        throw badFrame('"reason" is not a known end reason');
-      }
-      return frame;
-    }
-    case "cancel": {
-      requireId(frame);
-      return frame;
-    }
-    case "ping":
-    case "pong": {
-      requireString(frame, "nonce", { min: 0, max: 128, optional: true });
-      return frame;
-    }
-    case "error": {
-      requireString(frame, "code", { min: 1, max: 64 });
-      requireString(frame, "message", { min: 0, max: 8192 });
-      if (frame.retryable !== void 0 && typeof frame.retryable !== "boolean") {
-        throw badFrame('"retryable" must be a boolean');
-      }
-      return frame;
-    }
-    /* v8 ignore next -- FRAME_TYPES is closed and checked above. */
-    default:
-      throw badFrame("unknown frame type");
-  }
-}
-function decodeFrame(text3, options = {}) {
-  if (typeof text3 !== "string") throw badFrame("a wire frame must be text");
-  const maxFrameBytes = options.maxFrameBytes ?? DEFAULT_LIMITS.maxFrameBytes;
-  const bytes = Buffer.byteLength(text3, "utf8");
-  if (bytes > maxFrameBytes) {
-    throw new ProtocolError("stream/overflow", `frame is ${bytes} bytes, limit is ${maxFrameBytes}`);
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(text3);
-  } catch (error) {
-    throw new ProtocolError("bad-frame", "frame is not valid JSON", { cause: error });
-  }
-  return validateFrame(parsed);
-}
-function encodeFrame(frame, options = {}) {
-  validateFrame(frame);
-  const text3 = JSON.stringify(frame);
-  const maxFrameBytes = options.maxFrameBytes ?? DEFAULT_LIMITS.maxFrameBytes;
-  const bytes = Buffer.byteLength(text3, "utf8");
-  if (bytes > maxFrameBytes) {
-    throw new ProtocolError("stream/overflow", `frame is ${bytes} bytes, limit is ${maxFrameBytes}`);
-  }
-  return text3;
-}
-function helloFrame({ deviceId, ts, nonce, sig }) {
-  return { t: "hello", v: PROTOCOL_VERSION, deviceId, ts, nonce, sig };
-}
-function requestFrame(id, op, args = {}) {
-  return { t: "req", id, op, args };
-}
-function responseFrame(id, value) {
-  return { t: "res", id, ok: true, value: value ?? null };
-}
-function errorResponseFrame(id, code, message3, options = {}) {
-  return {
-    t: "res",
-    id,
-    ok: false,
-    error: {
-      code,
-      message: message3,
-      ...options.retryable === void 0 ? {} : { retryable: options.retryable }
-    }
-  };
-}
-function itemFrame(id, item, seq) {
-  return { t: "item", id, item, ...seq === void 0 ? {} : { seq } };
-}
-function endFrame(id, reason = "complete") {
-  return { t: "end", id, reason };
-}
-function pingFrame(nonce) {
-  return { t: "ping", ...nonce === void 0 ? {} : { nonce } };
-}
-function pongFrame(nonce) {
-  return { t: "pong", ...nonce === void 0 ? {} : { nonce } };
-}
-
-// src/features/auto-archive-routes.ts
-var AUTO_ARCHIVE_PATH_PREFIX = "/api/personal-hub-auto-archive";
-var AUTO_ARCHIVE_ENDPOINTS = ["state", "settingsSet", "runNow"];
-var ROW_PACKAGE = "@onetwoten/doct-dsh-plugin";
-var LIMITS = Object.freeze({
-  inactiveDays: { min: 0, max: 3650 },
-  checkMs: { min: 6e4, max: 864e5 },
-  maxPerPass: { min: 0, max: 500 }
-});
-function mountAutoArchiveRoutes(ctx, deps) {
-  const connection = ctx.get("connection");
-  if (connection?.fetch !== void 0 && typeof connection.fetch.register === "function") {
-    return registerRoutes(ctx, connection.fetch.register.bind(connection.fetch), deps);
-  }
-  if (typeof ctx.inject !== "function") {
-    deps.logger.info("auto-archive: the connection service is absent, so the settings card has no Host side");
-    return () => {
-    };
-  }
-  let routeDisposer;
-  let fiber;
-  try {
-    fiber = ctx.inject(["connection"], (scoped) => {
-      const scopedConnection = scoped.get("connection");
-      if (scopedConnection?.fetch === void 0 || typeof scopedConnection.fetch.register !== "function") {
-        deps.logger.warn("auto-archive: the connection service exposes no Fetch routes; the card has no Host side");
-        return;
-      }
-      routeDisposer = registerRoutes(ctx, scopedConnection.fetch.register.bind(scopedConnection.fetch), deps);
-    });
-  } catch (error) {
-    deps.logger.warn("auto-archive: cannot wait for the connection service: %s", messageOf2(error));
-    return () => {
-    };
-  }
-  return () => {
-    try {
-      routeDisposer?.();
-    } catch (error) {
-      deps.logger.warn("auto-archive: route disposal failed: %s", messageOf2(error));
-    }
-    routeDisposer = void 0;
-    try {
-      fiber?.dispose?.();
-    } catch {
-    }
-  };
-}
-function registerRoutes(ctx, register, deps) {
-  const disposers = [];
-  for (const endpoint of AUTO_ARCHIVE_ENDPOINTS) {
-    const route = {
-      path: `${AUTO_ARCHIVE_PATH_PREFIX}/${endpoint}`,
-      methods: ["POST"],
-      requestBody: "buffered",
-      fetch: async (request) => {
-        const payload = await readJsonPayload(request);
-        if (payload === void 0) {
-          return jsonResponse(failure("input/invalid", "The request body is not valid JSON"));
-        }
-        return jsonResponse(await dispatch(ctx, deps, endpoint, payload));
-      }
-    };
-    try {
-      disposers.push(register(route));
-    } catch (error) {
-      deps.logger.error("auto-archive: cannot register %s: %s", route.path, messageOf2(error));
-    }
-  }
-  if (disposers.length === 0) {
-    deps.logger.error("auto-archive: no card route could be registered");
-  } else {
-    deps.logger.info("auto-archive: %d routes are open under %s for this browser", disposers.length, AUTO_ARCHIVE_PATH_PREFIX);
-  }
-  return () => {
-    for (const dispose of disposers) {
-      try {
-        dispose();
-      } catch (error) {
-        deps.logger.warn("auto-archive: route dispose failed: %s", messageOf2(error));
-      }
-    }
-  };
-}
-async function dispatch(ctx, deps, endpoint, payload) {
-  try {
-    switch (endpoint) {
-      case "state":
-        return { ok: true, value: cardState(ctx, deps) };
-      case "settingsSet":
-        return { ok: true, value: await settingsSet(ctx, deps, payload) };
-      case "runNow":
-        return { ok: true, value: await runNow(deps) };
-      default:
-        return failure("input/unknown-endpoint", `Unknown automatic-archive route "${String(endpoint)}"`);
-    }
-  } catch (error) {
-    deps.logger.warn("auto-archive: %s failed: %s", endpoint, messageOf2(error));
-    return failureOf(error);
-  }
-}
-function cardState(ctx, deps) {
-  return {
-    writable: editorOf(ctx) !== void 0,
-    settings: deps.settings(),
-    last: deps.last()
-  };
-}
-async function runNow(deps) {
-  if (deps.settings().enabled !== true) {
-    return { ran: false, reason: "disabled", last: deps.last() };
-  }
-  const last = await deps.run();
-  return { ran: true, last: last ?? deps.last() };
-}
-async function settingsSet(ctx, deps, payload) {
-  const editor = editorOf(ctx);
-  if (editor === void 0) {
-    throw new ProtocolError("config/unavailable", "This build cannot edit configuration from the UI");
-  }
-  const current = deps.settings();
-  const next = mergeSettings(current, payload);
-  if (sameSettings(current, next)) return { settings: current };
-  const entry = editor.entries().find((row) => row?.options?.name === ROW_PACKAGE);
-  if (entry === void 0) {
-    throw new ProtocolError("config/unknown-entry", "The plugin row is missing from this profile configuration");
-  }
-  await editor.edit(entry, (raw) => writeRow(raw, next));
-  deps.applySettings(next);
-  return { settings: next };
-}
-function editorOf(ctx) {
-  const service = ctx.get("configEditor");
-  return service !== void 0 && typeof service.edit === "function" && typeof service.entries === "function" ? service : void 0;
-}
-function mergeSettings(current, payload) {
-  return {
-    enabled: boolean(current.enabled, payload.enabled, "enabled"),
-    inactiveDays: whole(payload.inactiveDays, current.inactiveDays, "inactiveDays"),
-    checkMs: whole(payload.checkMs, current.checkMs, "checkMs"),
-    skipActive: boolean(current.skipActive, payload.skipActive, "skipActive"),
-    archiveRunning: boolean(current.archiveRunning, payload.archiveRunning, "archiveRunning"),
-    archiveBlank: boolean(current.archiveBlank, payload.archiveBlank, "archiveBlank"),
-    dryRun: boolean(current.dryRun, payload.dryRun, "dryRun"),
-    maxPerPass: whole(payload.maxPerPass, current.maxPerPass, "maxPerPass")
-  };
-}
-function boolean(current, value, name2) {
-  if (value === void 0) return current;
-  if (typeof value !== "boolean") throw new ProtocolError("input/invalid", `${name2} must be true or false`);
-  return value;
-}
-function whole(value, current, name2) {
-  if (value === void 0) return current;
-  if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value)) {
-    throw new ProtocolError("input/invalid", `${name2} must be a whole number`);
-  }
-  const limit = LIMITS[name2];
-  if (value < limit.min || value > limit.max) {
-    throw new ProtocolError("input/invalid", `${name2} must be between ${limit.min} and ${limit.max}`);
-  }
-  return value;
-}
-function sameSettings(left, right) {
-  return left.enabled === right.enabled && left.inactiveDays === right.inactiveDays && left.checkMs === right.checkMs && left.skipActive === right.skipActive && left.archiveRunning === right.archiveRunning && left.archiveBlank === right.archiveBlank && left.dryRun === right.dryRun && left.maxPerPass === right.maxPerPass;
-}
-function writeRow(raw, settings) {
-  const row = record(raw);
-  return {
-    ...row,
-    autoArchive: {
-      ...record(row.autoArchive),
-      ...settings
-    }
-  };
-}
-function record(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
-}
-function failure(code, message3) {
-  return { ok: false, error: { code, message: message3 } };
-}
-function failureOf(error) {
-  if (error instanceof ProtocolError) return failure(error.code, error.message);
-  return failure("system/failed", messageOf2(error));
-}
-function messageOf2(error) {
-  return error instanceof Error ? error.message : String(error);
-}
-
-// src/lib/paths.ts
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
-function expandHome(input) {
-  if (typeof input !== "string" || input.length === 0) return input;
-  const value = input.trim();
-  if (value === "~") return homedir();
-  if (value.startsWith("~/") || value.startsWith("~\\")) return join(homedir(), value.slice(2));
-  return value;
-}
-function dshHome(env = process.env) {
-  const fromEnv = env.DSH_HOME;
-  if (typeof fromEnv === "string" && fromEnv.trim().length > 0) return resolve(expandHome(fromEnv));
-  return join(homedir(), ".dsh");
-}
-function pluginDataDir(name2, env = process.env) {
-  return join(dshHome(env), name2);
-}
-
-// src/lib/state-store.ts
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
-var RETRYABLE_WRITE = /* @__PURE__ */ new Set(["EBUSY", "EPERM", "EACCES"]);
-function delay(ms) {
-  return new Promise((resolve8) => {
-    setTimeout(resolve8, ms).unref?.();
-  });
-}
-async function writeJsonFile(file, value, attempts = 6) {
-  await mkdir(dirname(file), { recursive: true });
-  const temporary = `${file}.${process.pid}.${nextTempId()}.tmp`;
-  const text3 = `${JSON.stringify(value, null, 2)}
-`;
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await writeFile(temporary, text3, "utf8");
-      await rename(temporary, file);
-      return;
-    } catch (error) {
-      const code = error?.code ?? "";
-      if (attempt >= attempts || !RETRYABLE_WRITE.has(code)) throw error;
-      await delay(10 * attempt);
-    }
-  }
-}
-var tempCounter = 0;
-function nextTempId() {
-  tempCounter = (tempCounter + 1) % 1e6;
-  return `${tempCounter}-${Math.random().toString(36).slice(2, 8)}`;
-}
-async function readJsonFile(file) {
-  try {
-    return JSON.parse(await readFile(file, "utf8"));
-  } catch {
-    return void 0;
-  }
-}
-var JsonStateStore = class {
-  #file;
-  #defaults;
-  #state;
-  #loadPromise;
-  #queue = Promise.resolve();
-  constructor(file, defaults) {
-    this.#file = file;
-    this.#defaults = defaults;
-  }
-  async load() {
-    this.#loadPromise ??= readJsonFile(this.#file).then((stored) => {
-      const source = stored !== null && typeof stored === "object" ? stored : {};
-      this.#state = { ...structuredClone(this.#defaults), ...source };
-      return this.#state;
-    });
-    return this.#loadPromise;
-  }
-  get state() {
-    if (this.#state === void 0) throw new Error("JsonStateStore.load() must be awaited first");
-    return this.#state;
-  }
-  /**
-   * Apply one mutation and persist the result. Mutations run in call order.
-   * @param mutate the change to apply to the loaded state
-   */
-  update(mutate) {
-    const next = this.#queue.then(async () => {
-      await this.load();
-      mutate(this.state);
-      await writeJsonFile(this.#file, this.state);
-      return this.state;
-    });
-    this.#queue = next;
-    return next;
-  }
-};
-
-// src/features/auto-archive.ts
-var DATA_DIR_NAME = "personal-hub";
-var STATE_DIR_NAME = "auto-archive";
-function mountAutoArchive(ctx, config, deps) {
-  const logger = deps.logger;
-  const registry = ctx.get("workspaceRegistry");
-  if (typeof registry?.archiveSession === "function") return mountWithRegistry(ctx, config, deps, registry);
-  if (typeof ctx.inject !== "function") {
-    logger.warn("auto-archive: this build exposes no archive set, so the feature cannot mount");
-    return () => {
-    };
-  }
-  let inner;
-  let fiber;
-  try {
-    fiber = ctx.inject(["workspaceRegistry"], (scoped) => {
-      const live = scoped.get("workspaceRegistry");
-      if (typeof live?.archiveSession !== "function") {
-        logger.warn("auto-archive: this build exposes no archive set, so the feature cannot mount");
-        return;
-      }
-      inner = mountWithRegistry(scoped, config, deps, live);
-    });
-  } catch (error) {
-    logger.warn("auto-archive: cannot wait for the workspace registry: %s", messageOf3(error));
-    return () => {
-    };
-  }
-  return () => {
-    try {
-      inner?.();
-    } catch (error) {
-      logger.warn("auto-archive: dispose failed: %s", messageOf3(error));
-    }
-    inner = void 0;
-    try {
-      fiber?.dispose?.();
-    } catch {
-    }
-  };
-}
-function mountWithRegistry(ctx, config, deps, registry) {
-  const logger = deps.logger;
-  const controller = new AbortController();
-  const sessionController = ctx.get("sessionController");
-  if (typeof sessionController?.list !== "function") {
-    logger.warn("auto-archive: this build lists no Sessions, so nothing can be archived");
-    return () => {
-    };
-  }
-  const settings = { ...config };
-  const store = new JsonStateStore(
-    join2(pluginDataDir(DATA_DIR_NAME), STATE_DIR_NAME, "state.json"),
-    { version: 1, last: null }
-  );
-  let lastReport = null;
-  void store.load().then((value) => {
-    lastReport = value.last ?? null;
-  }).catch((error) => {
-    logger.warn("auto-archive: cannot read the last pass: %s", messageOf3(error));
-  });
-  function idSet(value) {
-    if (value instanceof Set) return new Set([...value].map(String));
-    return new Set(Array.isArray(value) ? value.map((item) => String(item)) : []);
-  }
-  const runtime = {
-    /** Every Session the Host lists, with the archive and pin sets applied. */
-    async facts() {
-      let archived;
-      let pinned;
-      try {
-        archived = idSet(registry.archivedSessionIds);
-        pinned = idSet(registry.pinnedSessionIds);
-      } catch (error) {
-        logger.warn("auto-archive: cannot read the archive or pin set: %s", messageOf3(error));
-        archived = /* @__PURE__ */ new Set();
-        pinned = /* @__PURE__ */ new Set();
-      }
-      const value = await sessionController.list({}, controller.signal);
-      const rows = Array.isArray(value?.items) ? value.items : [];
-      const facts = [];
-      for (const summary of rows) {
-        const sessionId = String(summary?.sessionId ?? "");
-        if (sessionId.length === 0) continue;
-        const title = projectedTitle(summary);
-        facts.push({
-          sessionId,
-          updatedAt: Number(summary?.updatedAt) || 0,
-          active: summary?.agentAvailable === true,
-          running: summary?.running === true,
-          blank: summary?.blank === true,
-          subagent: summary?.origin === "subagent",
-          archived: archived.has(sessionId),
-          pinned: pinned.has(sessionId),
-          ...title.length > 0 ? { title } : {}
-        });
-      }
-      return facts;
-    },
-    /** Archive one Session, classifying the registry's activity refusal. */
-    async archive(sessionId, options) {
-      try {
-        await registry.archiveSession(sessionId, options.stopActivity ? { stopActivity: true } : {});
-        return { archived: true };
-      } catch (error) {
-        if (errorName(error) === "WorkspaceActiveSessionError") return { archived: false, active: true };
-        throw error;
-      }
-    }
-  };
-  const archiver = createAutoArchiver({
-    settings,
-    logger,
-    store,
-    runtime,
-    now: () => Date.now()
-  });
-  function view() {
-    return {
-      enabled: settings.enabled,
-      inactiveDays: settings.inactiveDays,
-      checkMs: settings.checkMs,
-      skipActive: settings.skipActive,
-      archiveRunning: settings.archiveRunning,
-      archiveBlank: settings.archiveBlank,
-      dryRun: settings.dryRun,
-      maxPerPass: settings.maxPerPass
-    };
-  }
-  const routes = mountAutoArchiveRoutes(ctx, {
-    logger,
-    settings: view,
-    last: () => archiver.last() ?? lastReport,
-    run: async () => {
-      const report = await archiver.runOnce();
-      if (report !== null) lastReport = report;
-      return report;
-    },
-    applySettings: (next) => {
-      Object.assign(settings, next);
-    }
-  });
-  archiver.start();
-  logger.info("auto-archive: mounted; routes under %s", AUTO_ARCHIVE_PATH_PREFIX);
-  return () => {
-    archiver.stop();
-    controller.abort();
-    routes();
-  };
-}
-function projectedTitle(summary) {
-  const value = summary?.projections?.values?.title;
-  return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
-}
-function errorName(error) {
-  return error instanceof Error ? error.name : "";
-}
-function messageOf3(error) {
-  return error instanceof Error ? error.message : String(error);
-}
-
-// src/features/git.ts
-import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
-import { realpath as realpath4, rm as rm2, stat as stat6 } from "node:fs/promises";
-import { isAbsolute as isAbsolute4, join as join7, relative as relative4, resolve as resolve7 } from "node:path";
-
 // src/lib/git-run.ts
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { open, stat } from "node:fs/promises";
-import { isAbsolute, join as join3, relative, resolve as resolve2, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 // src/lib/git-core.ts
 var CONFLICT_CODES = /* @__PURE__ */ new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
@@ -2198,7 +1482,7 @@ async function readFilePatch(runner, options) {
   const relativePath = normalizeRelativePath(root, options.path);
   const maxBytes = Number(config.maxDiffBytes) || 393216;
   if (untracked) {
-    const preview = await readFilePreview(join3(root, relativePath), Math.min(maxBytes, Number(config.maxUntrackedBytes) || 131072));
+    const preview = await readFilePreview(join(root, relativePath), Math.min(maxBytes, Number(config.maxUntrackedBytes) || 131072));
     return {
       path: relativePath,
       staged: false,
@@ -2318,7 +1602,7 @@ async function readDiffBundle(runner, options) {
     if (untracked.code === 0 && nulFields(untracked.stdout).length > paths.length) truncated = true;
     for (const path of paths) {
       try {
-        const preview = await readFilePreview(join3(root, path), Math.min(maxBytes, Number(config.maxUntrackedBytes) || 131072));
+        const preview = await readFilePreview(join(root, path), Math.min(maxBytes, Number(config.maxUntrackedBytes) || 131072));
         files.push({
           path,
           staged: false,
@@ -2430,7 +1714,7 @@ async function attachUntrackedCounts(files, root, config) {
   const untracked = files.filter((file) => file.untracked === true).slice(0, budget);
   await Promise.all(untracked.map(async (file) => {
     try {
-      const preview = await readFilePreview(join3(root, file.path), maxBytes);
+      const preview = await readFilePreview(join(root, file.path), maxBytes);
       file.additions = preview.binary ? 0 : countLines(preview.text);
       file.binary = preview.binary;
       file.tooLarge = preview.tooLarge === true;
@@ -2479,7 +1763,7 @@ function normalizeRelativePath(root, path) {
     throw new CommandError("input/invalid", "Invalid file path", { path: text3 });
   }
   const normalized = text3.split(sep).join("/").replace(/^\.\//, "");
-  const target = resolve2(root, normalized);
+  const target = resolve(root, normalized);
   const inside = relative(root, target);
   if (inside.startsWith("..") || isAbsolute(inside)) {
     const message3 = root ? `File path is outside this repository (${root})` : "File path is outside this repository";
@@ -2822,14 +2106,131 @@ async function locateRepository(runner, cwd, signal) {
   }
   const root = String(result.stdout ?? "").trim().split("\n")[0];
   if (root.length === 0) return null;
-  const absolute = resolve2(cwd, root);
+  const absolute = resolve(cwd, root);
   const [realCwd, realRoot] = await Promise.all([
-    realpath(cwd).catch(() => resolve2(cwd)),
+    realpath(cwd).catch(() => resolve(cwd)),
     realpath(absolute).catch(() => absolute)
   ]);
   const same = process.platform === "win32" ? realCwd.toLowerCase() === realRoot.toLowerCase() : realCwd === realRoot;
-  return same ? resolve2(cwd) : absolute;
+  return same ? resolve(cwd) : absolute;
 }
+
+// src/lib/git-state.ts
+import { join as join3 } from "node:path";
+
+// src/lib/paths.ts
+import { homedir } from "node:os";
+import { join as join2, resolve as resolve2 } from "node:path";
+function expandHome(input) {
+  if (typeof input !== "string" || input.length === 0) return input;
+  const value = input.trim();
+  if (value === "~") return homedir();
+  if (value.startsWith("~/") || value.startsWith("~\\")) return join2(homedir(), value.slice(2));
+  return value;
+}
+function dshHome(env = process.env) {
+  const fromEnv = env.DSH_HOME;
+  if (typeof fromEnv === "string" && fromEnv.trim().length > 0) return resolve2(expandHome(fromEnv));
+  return join2(homedir(), ".dsh");
+}
+function pluginDataDir(name2, env = process.env) {
+  return join2(dshHome(env), name2);
+}
+
+// src/lib/state-store.ts
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+var RETRYABLE_WRITE = /* @__PURE__ */ new Set(["EBUSY", "EPERM", "EACCES"]);
+function delay(ms) {
+  return new Promise((resolve8) => {
+    setTimeout(resolve8, ms).unref?.();
+  });
+}
+async function writeJsonFile(file, value, attempts = 6) {
+  await mkdir(dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.${nextTempId()}.tmp`;
+  const text3 = `${JSON.stringify(value, null, 2)}
+`;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await writeFile(temporary, text3, "utf8");
+      await rename(temporary, file);
+      return;
+    } catch (error) {
+      const code = error?.code ?? "";
+      if (attempt >= attempts || !RETRYABLE_WRITE.has(code)) throw error;
+      await delay(10 * attempt);
+    }
+  }
+}
+var tempCounter = 0;
+function nextTempId() {
+  tempCounter = (tempCounter + 1) % 1e6;
+  return `${tempCounter}-${Math.random().toString(36).slice(2, 8)}`;
+}
+async function readJsonFile(file) {
+  try {
+    return JSON.parse(await readFile(file, "utf8"));
+  } catch {
+    return void 0;
+  }
+}
+var JsonStateStore = class {
+  #file;
+  #defaults;
+  #state;
+  #loadPromise;
+  #queue = Promise.resolve();
+  constructor(file, defaults) {
+    this.#file = file;
+    this.#defaults = defaults;
+  }
+  async load() {
+    this.#loadPromise ??= readJsonFile(this.#file).then((stored) => {
+      const source = stored !== null && typeof stored === "object" ? stored : {};
+      this.#state = { ...structuredClone(this.#defaults), ...source };
+      return this.#state;
+    });
+    return this.#loadPromise;
+  }
+  get state() {
+    if (this.#state === void 0) throw new Error("JsonStateStore.load() must be awaited first");
+    return this.#state;
+  }
+  /**
+   * Apply one mutation and persist the result. Mutations run in call order.
+   * @param mutate the change to apply to the loaded state
+   */
+  update(mutate) {
+    const next = this.#queue.then(async () => {
+      await this.load();
+      mutate(this.state);
+      await writeJsonFile(this.#file, this.state);
+      return this.state;
+    });
+    this.#queue = next;
+    return next;
+  }
+};
+
+// src/lib/git-state.ts
+var stores = /* @__PURE__ */ new Map();
+function gitStateStore() {
+  const file = join3(pluginDataDir("personal-hub"), "git.json");
+  let store = stores.get(file);
+  if (store === void 0) {
+    store = new JsonStateStore(file, { worktrees: {}, pulls: {} });
+    stores.set(file, store);
+  }
+  return store;
+}
+
+// src/lib/session-checkout.ts
+import { stat as stat4 } from "node:fs/promises";
+
+// src/lib/context.ts
+import { mkdir as mkdir3, readFile as readFile3, realpath as realpath2, rm, stat as stat3, writeFile as writeFile3 } from "node:fs/promises";
+import { dirname as dirname3, join as join5, resolve as resolve4 } from "node:path";
 
 // src/lib/worktree.ts
 import { mkdir as mkdir2, readFile as readFile2, stat as stat2, writeFile as writeFile2 } from "node:fs/promises";
@@ -3189,6 +2590,1119 @@ async function readCheckoutKind(runner, { path, signal }) {
 function firstLine2(text3) {
   return String(text3 ?? "").split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
 }
+
+// src/lib/context.ts
+var DEFAULT_CONTEXT_DIRECTORY = ".agents/worktrees";
+function contextPath(workspaceRoot, name2, config) {
+  const directory = String(config?.directory ?? DEFAULT_CONTEXT_DIRECTORY).trim() || DEFAULT_CONTEXT_DIRECTORY;
+  return join5(resolve4(workspaceRoot), directory.split("/").join(sepName()), name2);
+}
+function contextManifestPath(contextDirectory) {
+  return join5(contextDirectory, ".dsh", "checkout.json");
+}
+function contextName(sessionId, prefix = "dsh") {
+  return generatedWorktreeName(sessionId, prefix);
+}
+async function ensureContext(options) {
+  const workspaceRoot = await realpath2(resolve4(options.workspaceRoot)).catch(() => resolve4(options.workspaceRoot));
+  const directory = contextPath(workspaceRoot, options.name, { directory: options.directory });
+  if (!isInside(workspaceRoot, directory) || resolve4(directory) === resolve4(workspaceRoot)) {
+    throw new CommandError("context/invalid-path", "The context directory must sit inside the workspace");
+  }
+  const existing = await readContext2(directory).catch(() => void 0);
+  if (existing !== void 0) return existing;
+  await mkdir3(join5(directory, ".dsh"), { recursive: true });
+  const record4 = {
+    kind: "context",
+    sessionId: options.sessionId,
+    workspaceRoot,
+    path: resolve4(directory),
+    name: options.name,
+    createdAt: options.now ?? Date.now(),
+    repos: {}
+  };
+  await writeContext(record4);
+  return record4;
+}
+async function readContext2(contextDirectory) {
+  let text3;
+  try {
+    text3 = await readFile3(contextManifestPath(contextDirectory), "utf8");
+  } catch {
+    return void 0;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text3);
+  } catch {
+    return void 0;
+  }
+  if (parsed === null || typeof parsed !== "object") return void 0;
+  const raw = parsed;
+  if (typeof raw.path !== "string" || typeof raw.workspaceRoot !== "string") return void 0;
+  const repos = {};
+  for (const [id, value] of Object.entries(raw.repos ?? {})) {
+    if (value === null || typeof value !== "object") continue;
+    const entry = value;
+    if (typeof entry.path !== "string" || typeof entry.repositoryRoot !== "string") continue;
+    repos[id] = {
+      id,
+      path: entry.path,
+      repositoryRoot: entry.repositoryRoot,
+      branch: String(entry.branch ?? ""),
+      base: String(entry.base ?? ""),
+      source: entry.source === "remote" ? "remote" : "local",
+      remote: typeof entry.remote === "string" ? entry.remote : null,
+      start: String(entry.start ?? ""),
+      materializedAt: Number(entry.materializedAt) || 0,
+      warning: entry.warning ?? null
+    };
+  }
+  return {
+    kind: "context",
+    sessionId: String(raw.sessionId ?? ""),
+    workspaceRoot: raw.workspaceRoot,
+    path: raw.path,
+    name: String(raw.name ?? ""),
+    createdAt: Number(raw.createdAt) || 0,
+    repos
+  };
+}
+async function writeContext(record4) {
+  const path = contextManifestPath(record4.path);
+  await mkdir3(dirname3(path), { recursive: true });
+  await writeFile3(path, `${JSON.stringify(record4, null, 2)}
+`, "utf8");
+}
+var INSTRUCTION_FILE_NAMES = ["AGENTS.md", "CLAUDE.md"];
+function renderContextInstructions(workspaceRoot, repos, instructionFiles = /* @__PURE__ */ new Set()) {
+  const lines = [
+    "<!-- Generated by DeepSeek Harness for this chat. Safe to edit: this file is never overwritten. -->",
+    "",
+    "# Chat workspace",
+    "",
+    "This directory is this chat's working folder, not a Git repository.",
+    "Repositories appear here only when this chat changes them; the main checkouts below live elsewhere in the workspace.",
+    "",
+    `- Workspace root: \`${workspaceRoot}\``,
+    ""
+  ];
+  if (repos.length === 0) {
+    lines.push("No repositories were discovered in this workspace.", "");
+    return lines.join("\n");
+  }
+  lines.push("## Repositories", "");
+  for (const repo of repos) {
+    lines.push(`### \`${repo.id}\``, "");
+    lines.push(`- Main checkout: \`${repo.root}\``);
+    if (repo.role.trim() !== "" && repo.role !== repo.name) lines.push(`- Role: ${repo.role}`);
+    const files = INSTRUCTION_FILE_NAMES.map((name2) => join5(repo.root, name2)).filter((path) => instructionFiles.has(path));
+    if (files.length > 0) {
+      lines.push("- Instruction files (read these before working in this repository):");
+      for (const file of files) lines.push(`  - \`${file}\``);
+    }
+    lines.push("");
+  }
+  return `${lines.join("\n").trimEnd()}
+`;
+}
+async function writeContextInstructions(context, repos) {
+  const target = join5(context.path, "AGENTS.md");
+  if (await stat3(target).catch(() => void 0) !== void 0) return;
+  const instructionFiles = /* @__PURE__ */ new Set();
+  await Promise.all(
+    repos.flatMap((repo) => INSTRUCTION_FILE_NAMES.map(async (name2) => {
+      const path = join5(repo.root, name2);
+      const info = await stat3(path).catch(() => void 0);
+      if (info?.isFile() === true) instructionFiles.add(path);
+    }))
+  );
+  await mkdir3(context.path, { recursive: true });
+  try {
+    await writeFile3(target, renderContextInstructions(context.workspaceRoot, repos, instructionFiles), {
+      encoding: "utf8",
+      flag: "wx"
+    });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+}
+async function materializeRepo(options) {
+  const { runner, context, repo, set, config, timeoutMs, signal } = options;
+  const existing = context.repos[repo.id];
+  if (existing !== void 0) {
+    const info = await stat3(existing.path).catch(() => void 0);
+    if (info?.isDirectory() === true) return { checkout: existing, created: false, warning: existing.warning ?? null };
+    delete context.repos[repo.id];
+    await runner.run("git", ["worktree", "prune"], { cwd: repo.root, signal }).catch(() => void 0);
+    await writeContext(context).catch(() => void 0);
+  }
+  const remote = await preferredRemote(runner, repo, set, config, signal);
+  const requestedBase = String(options.base ?? "").trim();
+  const manifestBase = String(set.manifest.base?.[repo.id] ?? set.manifest.base?.[repo.name] ?? "").trim();
+  const configuredBase = requestedBase || manifestBase || String(config.base ?? "").trim();
+  let base = configuredBase;
+  if (base.length === 0) {
+    base = await resolveDefaultBase(runner, { root: repo.root, remote, signal }) ?? "";
+  } else {
+    const found = await runner.run("git", ["rev-parse", "--verify", "--quiet", `${base}^{commit}`], {
+      cwd: repo.root,
+      signal
+    });
+    if (found.code !== 0) {
+      base = await resolveDefaultBase(runner, { root: repo.root, remote, signal }) ?? "";
+    }
+  }
+  if (base.length === 0) {
+    throw new CommandError("checkout/no-base", `Cannot determine a base branch for ${repo.name}`, { repo: repo.id });
+  }
+  const dirty = await mainCheckoutDirty(runner, repo.root, signal);
+  const dirtyPolicy = set.manifest.checkout?.dirtyMain ?? config.dirtyMain ?? "warn";
+  if (dirty && dirtyPolicy === "abort") {
+    throw new CommandError(
+      "checkout/dirty-main",
+      `${repo.name} has uncommitted changes in its main checkout. Commit or stash them before this chat starts a checkout.`,
+      { repo: repo.id, root: repo.root }
+    );
+  }
+  const source = config.fetchOnCheckout === false || config.source === "local" || remote.length === 0 ? "local" : "remote";
+  const branch = await uniqueBranchName(runner, { root: repo.root, branch: context.name, signal });
+  const checkoutPath = join5(context.path, repo.relativePath);
+  if (checkoutPath !== context.path && !isInside(context.path, checkoutPath)) {
+    throw new CommandError("checkout/invalid-path", `Checkout path for ${repo.name} escapes the context directory`);
+  }
+  let created;
+  let fetchFailed = false;
+  try {
+    created = await createWorktree(runner, {
+      repoRoot: repo.root,
+      name: branch,
+      base,
+      source,
+      remote: source === "remote" ? remote : "",
+      path: checkoutPath,
+      timeoutMs,
+      signal
+    });
+  } catch (error) {
+    if (source !== "remote") throw error;
+    fetchFailed = true;
+    created = await createWorktree(runner, {
+      repoRoot: repo.root,
+      name: branch,
+      base,
+      source: "local",
+      path: checkoutPath,
+      timeoutMs,
+      signal
+    });
+  }
+  const warnings = [];
+  if (dirty) warnings.push(`The main checkout of ${repo.name} has uncommitted changes that this checkout does not include.`);
+  if (fetchFailed && source === "remote") warnings.push(`Could not fetch ${remote}/${base}; started from the local branch instead.`);
+  const warning = warnings.length === 0 ? null : warnings.join(" ");
+  const checkout = {
+    id: repo.id,
+    path: created.path,
+    repositoryRoot: repo.root,
+    branch: created.branch,
+    base,
+    source,
+    remote: source === "remote" ? remote : null,
+    start: created.start,
+    materializedAt: options.now ?? Date.now(),
+    warning
+  };
+  context.repos[repo.id] = checkout;
+  try {
+    await writeContext(context);
+  } catch (error) {
+    await removeWorktree(runner, {
+      repoRoot: repo.root,
+      path: checkout.path,
+      branch: created.branch,
+      deleteBranch: true,
+      timeoutMs,
+      signal
+    }).catch(() => void 0);
+    await removeCheckoutDir(checkout.path);
+    delete context.repos[repo.id];
+    throw error;
+  }
+  return { checkout, created: true, warning };
+}
+async function removeRepoCheckout(options) {
+  const checkout = options.context.repos[options.repoId];
+  if (checkout === void 0) return { removed: false, branchDeleted: false };
+  const result = await removeWorktree(options.runner, {
+    repoRoot: checkout.repositoryRoot,
+    path: checkout.path,
+    branch: checkout.branch,
+    deleteBranch: options.deleteBranch === true,
+    force: options.force === true,
+    timeoutMs: options.timeoutMs,
+    signal: options.signal
+  });
+  delete options.context.repos[options.repoId];
+  await writeContext(options.context);
+  return { removed: result.removed, branchDeleted: result.branchDeleted };
+}
+async function removeCheckoutDir(path) {
+  await rm(path, { recursive: true, force: true }).catch(() => void 0);
+}
+async function preferredRemote(runner, repo, set, config, signal) {
+  const names = await remoteNames(runner, { root: repo.root, signal });
+  const candidates = [
+    set.manifest.remote?.[repo.id] ?? set.manifest.remote?.[repo.name],
+    config.remote,
+    "origin"
+  ];
+  for (const candidate of candidates) {
+    const name2 = String(candidate ?? "").trim();
+    if (name2.length > 0 && names.includes(name2)) return name2;
+  }
+  return names[0] ?? "";
+}
+async function mainCheckoutDirty(runner, root, signal) {
+  const result = await runner.run("git", ["status", "--porcelain", "--untracked-files=normal"], {
+    cwd: root,
+    signal,
+    maxBytes: 2 * 1024 * 1024
+  }).catch(() => void 0);
+  if (result === void 0 || result.code !== 0) return false;
+  return String(result.stdout ?? "").trim().length > 0;
+}
+function sepName() {
+  return process.platform === "win32" ? "\\" : "/";
+}
+
+// src/lib/session-checkout.ts
+function sessionCheckouts(record4) {
+  if (record4 === null || record4 === void 0 || typeof record4 !== "object") return [];
+  if (record4.kind === "context") {
+    const checkouts = [];
+    for (const [repoId, raw] of Object.entries(record4.repos ?? {})) {
+      const checkout = raw;
+      if (checkout === null || checkout === void 0 || typeof checkout !== "object") continue;
+      const path2 = String(checkout.path ?? "");
+      if (path2.length === 0) continue;
+      checkouts.push({
+        repoId,
+        repositoryRoot: String(checkout.repositoryRoot ?? ""),
+        path: path2,
+        branch: String(checkout.branch ?? ""),
+        ...typeof checkout.start === "string" && checkout.start.length > 0 ? { start: checkout.start } : {}
+      });
+    }
+    return checkouts;
+  }
+  const path = String(record4.path ?? "");
+  if (path.length === 0) return [];
+  return [{
+    repoId: "",
+    repositoryRoot: String(record4.repositoryRoot ?? ""),
+    path,
+    branch: String(record4.branch ?? ""),
+    ...typeof record4.start === "string" && record4.start.length > 0 ? { start: record4.start } : {}
+  }];
+}
+async function removeSessionCheckouts(runner, { checkouts, timeoutMs, force = false, protectCommits = true, signal }) {
+  const results = [];
+  for (const checkout of checkouts) {
+    if (checkout.repositoryRoot.length === 0) {
+      results.push({
+        ...checkout,
+        removed: false,
+        branchDeleted: false,
+        reason: "the record names no repository to remove the checkout from"
+      });
+      continue;
+    }
+    const ahead = protectCommits ? await commitsAhead(runner, checkout, timeoutMs, signal) : 0;
+    if (ahead > 0) {
+      results.push({
+        ...checkout,
+        removed: false,
+        branchDeleted: false,
+        reason: `the branch still has ${ahead} commit${ahead === 1 ? "" : "s"} its base never received`
+      });
+      continue;
+    }
+    try {
+      const removal = await removeWorktree(runner, {
+        repoRoot: checkout.repositoryRoot,
+        path: checkout.path,
+        branch: checkout.branch,
+        deleteBranch: true,
+        force,
+        timeoutMs,
+        signal
+      });
+      const named = checkout.branch.length > 0;
+      const branchDeleted = removal.branchDeleted || named && !await branchExists(runner, checkout, timeoutMs, signal);
+      results.push({
+        ...checkout,
+        removed: removal.removed,
+        branchDeleted,
+        // A record that names no branch kept nothing: there was nothing to delete.
+        ...named && !branchDeleted ? { reason: "Git refused to delete the branch" } : {}
+      });
+    } catch (error) {
+      const failure5 = error instanceof Error ? error : new Error(String(error));
+      const dirty = error instanceof CommandError && error.code === "worktree/dirty";
+      results.push({
+        ...checkout,
+        removed: false,
+        branchDeleted: false,
+        reason: dirty ? "the checkout still holds uncommitted work" : "the checkout could not be removed",
+        error: failure5.message
+      });
+    }
+  }
+  return results;
+}
+async function commitsAhead(runner, checkout, timeoutMs, signal) {
+  const start = String(checkout.start ?? "").trim();
+  const branch = checkout.branch.trim();
+  if (start.length === 0 || branch.length === 0) return 0;
+  const result = await runner.run("git", ["rev-list", "--count", `${start}..refs/heads/${branch}`], {
+    cwd: checkout.repositoryRoot,
+    timeoutMs,
+    signal
+  }).catch(() => void 0);
+  if (result === void 0 || result.code !== 0) return 0;
+  return Number.parseInt(String(result.stdout ?? "").trim(), 10) || 0;
+}
+async function branchExists(runner, checkout, timeoutMs, signal) {
+  if (checkout.branch.length === 0) return false;
+  const result = await runner.run("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${checkout.branch}`], {
+    cwd: checkout.repositoryRoot,
+    timeoutMs,
+    signal
+  }).catch(() => void 0);
+  return result !== void 0 && result.code === 0;
+}
+function pruneSessionCheckouts(record4, removals) {
+  const removed = new Set(removals.filter((removal) => removal.removed).map((removal) => removal.repoId));
+  if (record4.kind !== "context") return removed.has("") ? void 0 : record4;
+  const repos = { ...record4.repos ?? {} };
+  let changed = false;
+  for (const repoId of removed) {
+    if (repoId.length === 0 || repos[repoId] === void 0) continue;
+    delete repos[repoId];
+    changed = true;
+  }
+  return changed ? { ...record4, repos } : record4;
+}
+async function syncContextManifest(record4) {
+  if (record4.kind !== "context" || typeof record4.path !== "string" || record4.path.length === 0) return;
+  const info = await stat4(record4.path).catch(() => void 0);
+  if (info?.isDirectory() !== true) return;
+  const context = {
+    kind: "context",
+    sessionId: String(record4.sessionId ?? ""),
+    workspaceRoot: String(record4.workspaceRoot ?? record4.repositoryRoot ?? ""),
+    path: record4.path,
+    name: String(record4.name ?? ""),
+    createdAt: Number(record4.createdAt) || 0,
+    repos: record4.repos ?? {}
+  };
+  await writeContext(context).catch(() => void 0);
+}
+
+// src/lib/host-http.ts
+async function readJsonPayload(request) {
+  let text3;
+  try {
+    text3 = await request.text();
+  } catch {
+    return void 0;
+  }
+  if (text3.trim().length === 0) return {};
+  try {
+    const parsed = JSON.parse(text3);
+    return parsed !== null && typeof parsed === "object" ? parsed : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function jsonResponse(body) {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+
+// src/lib/remote-protocol.ts
+var PROTOCOL_VERSION = 1;
+var DEFAULT_LIMITS = Object.freeze({
+  maxFrameBytes: 262144,
+  maxStreams: 8,
+  maxInflight: 32,
+  heartbeatMs: 25e3,
+  requestTimeoutMs: 6e4,
+  approvalTimeoutMs: 3e5,
+  questionTimeoutMs: 3e5
+});
+var APPROVAL_OUTCOMES = Object.freeze([
+  "allowed-once",
+  "rejected",
+  "cancelled",
+  "unavailable"
+]);
+var END_REASONS = Object.freeze([
+  "complete",
+  "cancelled",
+  "overflow",
+  "error",
+  "revoked",
+  "shutdown"
+]);
+var FRAME_TYPES = Object.freeze([
+  "hello",
+  "hello.ok",
+  "req",
+  "res",
+  "open",
+  "item",
+  "end",
+  "cancel",
+  "ping",
+  "pong",
+  "error"
+]);
+var CLIENT_OPS = Object.freeze([
+  "session.list",
+  "session.state",
+  "session.create",
+  "session.rename",
+  "session.prompt",
+  "session.cancel",
+  "session.events",
+  "session.modelCatalog",
+  "session.selectModel"
+]);
+var STREAM_OPS = Object.freeze(["session.follow", "session.control"]);
+var DEVICE_OPS = Object.freeze(["approval.ask", "question.ask", "relay.ping"]);
+var ERROR_CATALOG = Object.freeze({
+  "bad-frame": false,
+  "bad-request": false,
+  unsupported: false,
+  internal: true,
+  "auth/invalid-token": false,
+  "auth/expired": true,
+  "auth/replay": false,
+  "device/pending": true,
+  "device/revoked": false,
+  "session/not-found": false,
+  "stream/limit": false,
+  "stream/overflow": false,
+  "approval/expired": false,
+  "rate/limited": true,
+  "transport/not-ready": true,
+  "transport/timeout": true,
+  "transport/closed": true,
+  "transport/cancelled": false,
+  relay: false
+});
+var ProtocolError = class extends Error {
+  code;
+  retryable;
+  /**
+   * @param code one of `ERROR_CATALOG`
+   * @param message human-readable, already safe to log
+   */
+  constructor(code, message3, options = {}) {
+    super(message3, options.cause === void 0 ? void 0 : { cause: options.cause });
+    this.name = "ProtocolError";
+    this.code = code;
+    this.retryable = options.retryable ?? ERROR_CATALOG[code] ?? false;
+  }
+};
+function toWireError(error) {
+  if (error instanceof ProtocolError) {
+    return { code: error.code, message: error.message, retryable: error.retryable };
+  }
+  return {
+    code: "internal",
+    message: error instanceof Error ? error.message : String(error),
+    retryable: true
+  };
+}
+var OPS_PATTERN = /^[a-z][a-z0-9]*\.[a-zA-Z][a-zA-Z0-9]*$/;
+function badFrame(message3) {
+  return new ProtocolError("bad-frame", message3);
+}
+function isObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function isFrameType(value) {
+  return typeof value === "string" && FRAME_TYPES.includes(value);
+}
+function requireObject(frame, field2, { optional = false } = {}) {
+  const value = frame[field2];
+  if (value === void 0 && optional) return;
+  if (!isObject(value)) throw badFrame(`"${field2}" must be an object`);
+}
+function requireString(frame, field2, { min = 1, max = 4096, optional = false } = {}) {
+  const value = frame[field2];
+  if (value === void 0 && optional) return;
+  if (typeof value !== "string") throw badFrame(`"${field2}" must be a string`);
+  if (value.length < min || value.length > max) throw badFrame(`"${field2}" has an invalid length`);
+}
+function requireInteger(frame, field2, { min = 0, optional = false } = {}) {
+  const value = frame[field2];
+  if (value === void 0 && optional) return;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min) {
+    throw badFrame(`"${field2}" must be a number >= ${min}`);
+  }
+}
+function requireBoolean(frame, field2) {
+  if (typeof frame[field2] !== "boolean") throw badFrame(`"${field2}" must be a boolean`);
+}
+function requireId(frame) {
+  requireString(frame, "id", { min: 1, max: 128 });
+}
+function requireOp(frame) {
+  requireString(frame, "op", { min: 3, max: 64 });
+  const op = frame.op;
+  if (typeof op !== "string" || !OPS_PATTERN.test(op)) throw badFrame('"op" must look like "<namespace>.<verb>"');
+}
+function validateFrame(value) {
+  if (!isObject(value)) throw badFrame("a frame must be a JSON object");
+  if (!isFrameType(value.t)) {
+    throw badFrame("unknown frame type");
+  }
+  const frame = value;
+  switch (frame.t) {
+    case "hello": {
+      if (frame.v !== PROTOCOL_VERSION) throw badFrame("unsupported protocol version");
+      requireString(frame, "deviceId", { min: 1, max: 128 });
+      requireInteger(frame, "ts");
+      requireString(frame, "nonce", { min: 8, max: 128 });
+      requireString(frame, "sig", { min: 40, max: 256 });
+      return frame;
+    }
+    case "hello.ok": {
+      if (frame.v !== PROTOCOL_VERSION) throw badFrame("unsupported protocol version");
+      requireInteger(frame, "serverTime");
+      requireObject(frame, "limits", { optional: true });
+      return frame;
+    }
+    case "req":
+    case "open": {
+      requireId(frame);
+      requireOp(frame);
+      requireObject(frame, "args", { optional: true });
+      return frame;
+    }
+    case "res": {
+      requireId(frame);
+      requireBoolean(frame, "ok");
+      if (frame.ok === true) {
+        if (!Object.prototype.hasOwnProperty.call(frame, "value")) {
+          throw badFrame('a successful response must carry "value"');
+        }
+        return frame;
+      }
+      const error = frame.error;
+      if (!isObject(error)) throw badFrame('a failed response must carry "error"');
+      requireString(error, "code", { min: 1, max: 64 });
+      requireString(error, "message", { min: 0, max: 8192 });
+      if (error.retryable !== void 0 && typeof error.retryable !== "boolean") {
+        throw badFrame('"error.retryable" must be a boolean');
+      }
+      return frame;
+    }
+    case "item": {
+      requireId(frame);
+      if (!Object.prototype.hasOwnProperty.call(frame, "item")) throw badFrame('"item" is required');
+      requireInteger(frame, "seq", { optional: true });
+      return frame;
+    }
+    case "end": {
+      requireId(frame);
+      if (frame.reason !== void 0 && !END_REASONS.includes(frame.reason)) {
+        throw badFrame('"reason" is not a known end reason');
+      }
+      return frame;
+    }
+    case "cancel": {
+      requireId(frame);
+      return frame;
+    }
+    case "ping":
+    case "pong": {
+      requireString(frame, "nonce", { min: 0, max: 128, optional: true });
+      return frame;
+    }
+    case "error": {
+      requireString(frame, "code", { min: 1, max: 64 });
+      requireString(frame, "message", { min: 0, max: 8192 });
+      if (frame.retryable !== void 0 && typeof frame.retryable !== "boolean") {
+        throw badFrame('"retryable" must be a boolean');
+      }
+      return frame;
+    }
+    /* v8 ignore next -- FRAME_TYPES is closed and checked above. */
+    default:
+      throw badFrame("unknown frame type");
+  }
+}
+function decodeFrame(text3, options = {}) {
+  if (typeof text3 !== "string") throw badFrame("a wire frame must be text");
+  const maxFrameBytes = options.maxFrameBytes ?? DEFAULT_LIMITS.maxFrameBytes;
+  const bytes = Buffer.byteLength(text3, "utf8");
+  if (bytes > maxFrameBytes) {
+    throw new ProtocolError("stream/overflow", `frame is ${bytes} bytes, limit is ${maxFrameBytes}`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text3);
+  } catch (error) {
+    throw new ProtocolError("bad-frame", "frame is not valid JSON", { cause: error });
+  }
+  return validateFrame(parsed);
+}
+function encodeFrame(frame, options = {}) {
+  validateFrame(frame);
+  const text3 = JSON.stringify(frame);
+  const maxFrameBytes = options.maxFrameBytes ?? DEFAULT_LIMITS.maxFrameBytes;
+  const bytes = Buffer.byteLength(text3, "utf8");
+  if (bytes > maxFrameBytes) {
+    throw new ProtocolError("stream/overflow", `frame is ${bytes} bytes, limit is ${maxFrameBytes}`);
+  }
+  return text3;
+}
+function helloFrame({ deviceId, ts, nonce, sig }) {
+  return { t: "hello", v: PROTOCOL_VERSION, deviceId, ts, nonce, sig };
+}
+function requestFrame(id, op, args = {}) {
+  return { t: "req", id, op, args };
+}
+function responseFrame(id, value) {
+  return { t: "res", id, ok: true, value: value ?? null };
+}
+function errorResponseFrame(id, code, message3, options = {}) {
+  return {
+    t: "res",
+    id,
+    ok: false,
+    error: {
+      code,
+      message: message3,
+      ...options.retryable === void 0 ? {} : { retryable: options.retryable }
+    }
+  };
+}
+function itemFrame(id, item, seq) {
+  return { t: "item", id, item, ...seq === void 0 ? {} : { seq } };
+}
+function endFrame(id, reason = "complete") {
+  return { t: "end", id, reason };
+}
+function pingFrame(nonce) {
+  return { t: "ping", ...nonce === void 0 ? {} : { nonce } };
+}
+function pongFrame(nonce) {
+  return { t: "pong", ...nonce === void 0 ? {} : { nonce } };
+}
+
+// src/features/auto-archive-routes.ts
+var AUTO_ARCHIVE_PATH_PREFIX = "/api/personal-hub-auto-archive";
+var AUTO_ARCHIVE_ENDPOINTS = ["state", "settingsSet", "runNow"];
+var ROW_PACKAGE = "@onetwoten/doct-dsh-plugin";
+var LIMITS = Object.freeze({
+  inactiveDays: { min: 0, max: 3650 },
+  checkMs: { min: 6e4, max: 864e5 },
+  maxPerPass: { min: 0, max: 500 }
+});
+function mountAutoArchiveRoutes(ctx, deps) {
+  const connection = ctx.get("connection");
+  if (connection?.fetch !== void 0 && typeof connection.fetch.register === "function") {
+    return registerRoutes(ctx, connection.fetch.register.bind(connection.fetch), deps);
+  }
+  if (typeof ctx.inject !== "function") {
+    deps.logger.info("auto-archive: the connection service is absent, so the settings card has no Host side");
+    return () => {
+    };
+  }
+  let routeDisposer;
+  let fiber;
+  try {
+    fiber = ctx.inject(["connection"], (scoped) => {
+      const scopedConnection = scoped.get("connection");
+      if (scopedConnection?.fetch === void 0 || typeof scopedConnection.fetch.register !== "function") {
+        deps.logger.warn("auto-archive: the connection service exposes no Fetch routes; the card has no Host side");
+        return;
+      }
+      routeDisposer = registerRoutes(ctx, scopedConnection.fetch.register.bind(scopedConnection.fetch), deps);
+    });
+  } catch (error) {
+    deps.logger.warn("auto-archive: cannot wait for the connection service: %s", messageOf2(error));
+    return () => {
+    };
+  }
+  return () => {
+    try {
+      routeDisposer?.();
+    } catch (error) {
+      deps.logger.warn("auto-archive: route disposal failed: %s", messageOf2(error));
+    }
+    routeDisposer = void 0;
+    try {
+      fiber?.dispose?.();
+    } catch {
+    }
+  };
+}
+function registerRoutes(ctx, register, deps) {
+  const disposers = [];
+  for (const endpoint of AUTO_ARCHIVE_ENDPOINTS) {
+    const route = {
+      path: `${AUTO_ARCHIVE_PATH_PREFIX}/${endpoint}`,
+      methods: ["POST"],
+      requestBody: "buffered",
+      fetch: async (request) => {
+        const payload = await readJsonPayload(request);
+        if (payload === void 0) {
+          return jsonResponse(failure("input/invalid", "The request body is not valid JSON"));
+        }
+        return jsonResponse(await dispatch(ctx, deps, endpoint, payload));
+      }
+    };
+    try {
+      disposers.push(register(route));
+    } catch (error) {
+      deps.logger.error("auto-archive: cannot register %s: %s", route.path, messageOf2(error));
+    }
+  }
+  if (disposers.length === 0) {
+    deps.logger.error("auto-archive: no card route could be registered");
+  } else {
+    deps.logger.info("auto-archive: %d routes are open under %s for this browser", disposers.length, AUTO_ARCHIVE_PATH_PREFIX);
+  }
+  return () => {
+    for (const dispose of disposers) {
+      try {
+        dispose();
+      } catch (error) {
+        deps.logger.warn("auto-archive: route dispose failed: %s", messageOf2(error));
+      }
+    }
+  };
+}
+async function dispatch(ctx, deps, endpoint, payload) {
+  try {
+    switch (endpoint) {
+      case "state":
+        return { ok: true, value: cardState(ctx, deps) };
+      case "settingsSet":
+        return { ok: true, value: await settingsSet(ctx, deps, payload) };
+      case "runNow":
+        return { ok: true, value: await runNow(deps) };
+      default:
+        return failure("input/unknown-endpoint", `Unknown automatic-archive route "${String(endpoint)}"`);
+    }
+  } catch (error) {
+    deps.logger.warn("auto-archive: %s failed: %s", endpoint, messageOf2(error));
+    return failureOf(error);
+  }
+}
+function cardState(ctx, deps) {
+  return {
+    writable: editorOf(ctx) !== void 0,
+    settings: deps.settings(),
+    last: deps.last()
+  };
+}
+async function runNow(deps) {
+  if (deps.settings().enabled !== true) {
+    return { ran: false, reason: "disabled", last: deps.last() };
+  }
+  const last = await deps.run();
+  return { ran: true, last: last ?? deps.last() };
+}
+async function settingsSet(ctx, deps, payload) {
+  const editor = editorOf(ctx);
+  if (editor === void 0) {
+    throw new ProtocolError("config/unavailable", "This build cannot edit configuration from the UI");
+  }
+  const current = deps.settings();
+  const next = mergeSettings(current, payload);
+  if (sameSettings(current, next)) return { settings: current };
+  const entry = editor.entries().find((row) => row?.options?.name === ROW_PACKAGE);
+  if (entry === void 0) {
+    throw new ProtocolError("config/unknown-entry", "The plugin row is missing from this profile configuration");
+  }
+  await editor.edit(entry, (raw) => writeRow(raw, next));
+  deps.applySettings(next);
+  return { settings: next };
+}
+function editorOf(ctx) {
+  const service = ctx.get("configEditor");
+  return service !== void 0 && typeof service.edit === "function" && typeof service.entries === "function" ? service : void 0;
+}
+function mergeSettings(current, payload) {
+  return {
+    enabled: boolean(current.enabled, payload.enabled, "enabled"),
+    inactiveDays: whole(payload.inactiveDays, current.inactiveDays, "inactiveDays"),
+    checkMs: whole(payload.checkMs, current.checkMs, "checkMs"),
+    skipActive: boolean(current.skipActive, payload.skipActive, "skipActive"),
+    archiveRunning: boolean(current.archiveRunning, payload.archiveRunning, "archiveRunning"),
+    archiveBlank: boolean(current.archiveBlank, payload.archiveBlank, "archiveBlank"),
+    deleteBranch: boolean(current.deleteBranch, payload.deleteBranch, "deleteBranch"),
+    dryRun: boolean(current.dryRun, payload.dryRun, "dryRun"),
+    maxPerPass: whole(payload.maxPerPass, current.maxPerPass, "maxPerPass")
+  };
+}
+function boolean(current, value, name2) {
+  if (value === void 0) return current;
+  if (typeof value !== "boolean") throw new ProtocolError("input/invalid", `${name2} must be true or false`);
+  return value;
+}
+function whole(value, current, name2) {
+  if (value === void 0) return current;
+  if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value)) {
+    throw new ProtocolError("input/invalid", `${name2} must be a whole number`);
+  }
+  const limit = LIMITS[name2];
+  if (value < limit.min || value > limit.max) {
+    throw new ProtocolError("input/invalid", `${name2} must be between ${limit.min} and ${limit.max}`);
+  }
+  return value;
+}
+function sameSettings(left, right) {
+  return left.enabled === right.enabled && left.inactiveDays === right.inactiveDays && left.checkMs === right.checkMs && left.skipActive === right.skipActive && left.archiveRunning === right.archiveRunning && left.archiveBlank === right.archiveBlank && left.deleteBranch === right.deleteBranch && left.dryRun === right.dryRun && left.maxPerPass === right.maxPerPass;
+}
+function writeRow(raw, settings) {
+  const row = record(raw);
+  return {
+    ...row,
+    autoArchive: {
+      ...record(row.autoArchive),
+      ...settings
+    }
+  };
+}
+function record(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function failure(code, message3) {
+  return { ok: false, error: { code, message: message3 } };
+}
+function failureOf(error) {
+  if (error instanceof ProtocolError) return failure(error.code, error.message);
+  return failure("system/failed", messageOf2(error));
+}
+function messageOf2(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// src/features/auto-archive.ts
+var DATA_DIR_NAME = "personal-hub";
+var STATE_DIR_NAME = "auto-archive";
+var CHECKOUT_TIMEOUT_MS = 12e4;
+function mountAutoArchive(ctx, config, deps) {
+  const logger = deps.logger;
+  const registry = ctx.get("workspaceRegistry");
+  if (typeof registry?.archiveSession === "function") return mountWithRegistry(ctx, config, deps, registry);
+  if (typeof ctx.inject !== "function") {
+    logger.warn("auto-archive: this build exposes no archive set, so the feature cannot mount");
+    return () => {
+    };
+  }
+  let inner;
+  let fiber;
+  try {
+    fiber = ctx.inject(["workspaceRegistry"], (scoped) => {
+      const live = scoped.get("workspaceRegistry");
+      if (typeof live?.archiveSession !== "function") {
+        logger.warn("auto-archive: this build exposes no archive set, so the feature cannot mount");
+        return;
+      }
+      inner = mountWithRegistry(scoped, config, deps, live);
+    });
+  } catch (error) {
+    logger.warn("auto-archive: cannot wait for the workspace registry: %s", messageOf3(error));
+    return () => {
+    };
+  }
+  return () => {
+    try {
+      inner?.();
+    } catch (error) {
+      logger.warn("auto-archive: dispose failed: %s", messageOf3(error));
+    }
+    inner = void 0;
+    try {
+      fiber?.dispose?.();
+    } catch {
+    }
+  };
+}
+function mountWithRegistry(ctx, config, deps, registry) {
+  const logger = deps.logger;
+  const controller = new AbortController();
+  const sessionController = ctx.get("sessionController");
+  if (typeof sessionController?.list !== "function") {
+    logger.warn("auto-archive: this build lists no Sessions, so nothing can be archived");
+    return () => {
+    };
+  }
+  const runner = createCommandRunner({ ctx, logger, timeoutMs: CHECKOUT_TIMEOUT_MS });
+  const settings = { ...config };
+  const store = new JsonStateStore(
+    join6(pluginDataDir(DATA_DIR_NAME), STATE_DIR_NAME, "state.json"),
+    { version: 1, last: null }
+  );
+  let lastReport = null;
+  void store.load().then((value) => {
+    lastReport = value.last ?? null;
+  }).catch((error) => {
+    logger.warn("auto-archive: cannot read the last pass: %s", messageOf3(error));
+  });
+  function idSet(value) {
+    if (value instanceof Set) return new Set([...value].map(String));
+    return new Set(Array.isArray(value) ? value.map((item) => String(item)) : []);
+  }
+  const runtime = {
+    /** Every Session the Host lists, with the archive and pin sets applied. */
+    async facts() {
+      let archived;
+      let pinned;
+      try {
+        archived = idSet(registry.archivedSessionIds);
+        pinned = idSet(registry.pinnedSessionIds);
+      } catch (error) {
+        logger.warn("auto-archive: cannot read the archive or pin set: %s", messageOf3(error));
+        archived = /* @__PURE__ */ new Set();
+        pinned = /* @__PURE__ */ new Set();
+      }
+      const value = await sessionController.list({}, controller.signal);
+      const rows = Array.isArray(value?.items) ? value.items : [];
+      const facts = [];
+      for (const summary of rows) {
+        const sessionId = String(summary?.sessionId ?? "");
+        if (sessionId.length === 0) continue;
+        const title = projectedTitle(summary);
+        facts.push({
+          sessionId,
+          updatedAt: Number(summary?.updatedAt) || 0,
+          active: summary?.agentAvailable === true,
+          running: summary?.running === true,
+          blank: summary?.blank === true,
+          subagent: summary?.origin === "subagent",
+          archived: archived.has(sessionId),
+          pinned: pinned.has(sessionId),
+          ...title.length > 0 ? { title } : {}
+        });
+      }
+      return facts;
+    },
+    /** Archive one Session, classifying the registry's activity refusal. */
+    async archive(sessionId, options) {
+      try {
+        await registry.archiveSession(sessionId, options.stopActivity ? { stopActivity: true } : {});
+        return { archived: true };
+      } catch (error) {
+        if (errorName(error) === "WorkspaceActiveSessionError") return { archived: false, active: true };
+        throw error;
+      }
+    },
+    /**
+     * Remove the checkout an archived chat owned and delete its local branch.
+     *
+     * The record is read from the Git feature's own store, so the panel and
+     * this pass always agree on which checkout a chat owns. A chat with no
+     * record (or no checkout) has nothing to remove and is not an error.
+     *
+     * @param sessionId the chat this pass just archived.
+     */
+    async removeBranch(sessionId) {
+      const store2 = gitStateStore();
+      await store2.load();
+      const record4 = store2.state.worktrees?.[sessionId];
+      if (record4 === void 0) return { removed: 0, deleted: [], kept: [] };
+      const checkouts = sessionCheckouts(record4);
+      if (checkouts.length === 0) return { removed: 0, deleted: [], kept: [] };
+      const removals = await removeSessionCheckouts(runner, { checkouts, timeoutMs: CHECKOUT_TIMEOUT_MS });
+      const pruned = pruneSessionCheckouts(record4, removals);
+      if (pruned !== record4) {
+        await store2.update((state) => {
+          state.worktrees ??= {};
+          if (pruned === void 0) delete state.worktrees[sessionId];
+          else state.worktrees[sessionId] = pruned;
+        });
+        if (pruned !== void 0) await syncContextManifest(pruned);
+      }
+      return {
+        removed: removals.filter((removal) => removal.removed).length,
+        deleted: removals.filter((removal) => removal.branchDeleted).map((removal) => removal.branch),
+        kept: removals.filter((removal) => removal.reason !== void 0).map((removal) => ({
+          ...removal.branch.length > 0 ? { branch: removal.branch } : {},
+          reason: removal.error === void 0 ? String(removal.reason) : `${String(removal.reason)}: ${removal.error}`
+        }))
+      };
+    }
+  };
+  const archiver = createAutoArchiver({
+    settings,
+    logger,
+    store,
+    runtime,
+    now: () => Date.now()
+  });
+  function view() {
+    return {
+      enabled: settings.enabled,
+      inactiveDays: settings.inactiveDays,
+      checkMs: settings.checkMs,
+      skipActive: settings.skipActive,
+      archiveRunning: settings.archiveRunning,
+      archiveBlank: settings.archiveBlank,
+      deleteBranch: settings.deleteBranch,
+      dryRun: settings.dryRun,
+      maxPerPass: settings.maxPerPass
+    };
+  }
+  const routes = mountAutoArchiveRoutes(ctx, {
+    logger,
+    settings: view,
+    last: () => archiver.last() ?? lastReport,
+    run: async () => {
+      const report = await archiver.runOnce();
+      if (report !== null) lastReport = report;
+      return report;
+    },
+    applySettings: (next) => {
+      Object.assign(settings, next);
+    }
+  });
+  archiver.start();
+  logger.info("auto-archive: mounted; routes under %s", AUTO_ARCHIVE_PATH_PREFIX);
+  return () => {
+    archiver.stop();
+    controller.abort();
+    routes();
+  };
+}
+function projectedTitle(summary) {
+  const value = summary?.projections?.values?.title;
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+}
+function errorName(error) {
+  return error instanceof Error ? error.name : "";
+}
+function messageOf3(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// src/features/git.ts
+import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { realpath as realpath4, rm as rm2, stat as stat7 } from "node:fs/promises";
+import { isAbsolute as isAbsolute4, join as join8, relative as relative4, resolve as resolve7 } from "node:path";
 
 // src/lib/forge-core.ts
 var CHECK_OUTCOMES = /* @__PURE__ */ new Set(["success", "failure", "pending", "cancelled", "neutral"]);
@@ -4992,7 +5506,7 @@ function messageOf6(error) {
 }
 
 // src/lib/merge-watch.ts
-import { resolve as resolve4 } from "node:path";
+import { resolve as resolve5 } from "node:path";
 var MIN_CHECK_MS = 15e3;
 var SETTLE_RETRY_LIMIT = 5;
 function isPullSet(value) {
@@ -5051,8 +5565,8 @@ function mergedCleanup(config, facts = {}) {
 }
 function samePath(left, right) {
   if (left.length === 0 || right.length === 0) return false;
-  const one = resolve4(left);
-  const other = resolve4(right);
+  const one = resolve5(left);
+  const other = resolve5(right);
   return process.platform === "win32" ? one.toLowerCase() === other.toLowerCase() : one === other;
 }
 function checkoutOwnsBinding(binding, checkout) {
@@ -5469,296 +5983,7 @@ function messageOf7(error) {
 }
 
 // src/lib/worktree-cleanup.ts
-import { stat as stat4 } from "node:fs/promises";
-
-// src/lib/context.ts
-import { mkdir as mkdir3, readFile as readFile3, realpath as realpath2, rm, stat as stat3, writeFile as writeFile3 } from "node:fs/promises";
-import { dirname as dirname3, join as join5, resolve as resolve5 } from "node:path";
-var DEFAULT_CONTEXT_DIRECTORY = ".agents/worktrees";
-function contextPath(workspaceRoot, name2, config) {
-  const directory = String(config?.directory ?? DEFAULT_CONTEXT_DIRECTORY).trim() || DEFAULT_CONTEXT_DIRECTORY;
-  return join5(resolve5(workspaceRoot), directory.split("/").join(sepName()), name2);
-}
-function contextManifestPath(contextDirectory) {
-  return join5(contextDirectory, ".dsh", "checkout.json");
-}
-function contextName(sessionId, prefix = "dsh") {
-  return generatedWorktreeName(sessionId, prefix);
-}
-async function ensureContext(options) {
-  const workspaceRoot = await realpath2(resolve5(options.workspaceRoot)).catch(() => resolve5(options.workspaceRoot));
-  const directory = contextPath(workspaceRoot, options.name, { directory: options.directory });
-  if (!isInside(workspaceRoot, directory) || resolve5(directory) === resolve5(workspaceRoot)) {
-    throw new CommandError("context/invalid-path", "The context directory must sit inside the workspace");
-  }
-  const existing = await readContext2(directory).catch(() => void 0);
-  if (existing !== void 0) return existing;
-  await mkdir3(join5(directory, ".dsh"), { recursive: true });
-  const record4 = {
-    kind: "context",
-    sessionId: options.sessionId,
-    workspaceRoot,
-    path: resolve5(directory),
-    name: options.name,
-    createdAt: options.now ?? Date.now(),
-    repos: {}
-  };
-  await writeContext(record4);
-  return record4;
-}
-async function readContext2(contextDirectory) {
-  let text3;
-  try {
-    text3 = await readFile3(contextManifestPath(contextDirectory), "utf8");
-  } catch {
-    return void 0;
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(text3);
-  } catch {
-    return void 0;
-  }
-  if (parsed === null || typeof parsed !== "object") return void 0;
-  const raw = parsed;
-  if (typeof raw.path !== "string" || typeof raw.workspaceRoot !== "string") return void 0;
-  const repos = {};
-  for (const [id, value] of Object.entries(raw.repos ?? {})) {
-    if (value === null || typeof value !== "object") continue;
-    const entry = value;
-    if (typeof entry.path !== "string" || typeof entry.repositoryRoot !== "string") continue;
-    repos[id] = {
-      id,
-      path: entry.path,
-      repositoryRoot: entry.repositoryRoot,
-      branch: String(entry.branch ?? ""),
-      base: String(entry.base ?? ""),
-      source: entry.source === "remote" ? "remote" : "local",
-      remote: typeof entry.remote === "string" ? entry.remote : null,
-      start: String(entry.start ?? ""),
-      materializedAt: Number(entry.materializedAt) || 0,
-      warning: entry.warning ?? null
-    };
-  }
-  return {
-    kind: "context",
-    sessionId: String(raw.sessionId ?? ""),
-    workspaceRoot: raw.workspaceRoot,
-    path: raw.path,
-    name: String(raw.name ?? ""),
-    createdAt: Number(raw.createdAt) || 0,
-    repos
-  };
-}
-async function writeContext(record4) {
-  const path = contextManifestPath(record4.path);
-  await mkdir3(dirname3(path), { recursive: true });
-  await writeFile3(path, `${JSON.stringify(record4, null, 2)}
-`, "utf8");
-}
-var INSTRUCTION_FILE_NAMES = ["AGENTS.md", "CLAUDE.md"];
-function renderContextInstructions(workspaceRoot, repos, instructionFiles = /* @__PURE__ */ new Set()) {
-  const lines = [
-    "<!-- Generated by DeepSeek Harness for this chat. Safe to edit: this file is never overwritten. -->",
-    "",
-    "# Chat workspace",
-    "",
-    "This directory is this chat's working folder, not a Git repository.",
-    "Repositories appear here only when this chat changes them; the main checkouts below live elsewhere in the workspace.",
-    "",
-    `- Workspace root: \`${workspaceRoot}\``,
-    ""
-  ];
-  if (repos.length === 0) {
-    lines.push("No repositories were discovered in this workspace.", "");
-    return lines.join("\n");
-  }
-  lines.push("## Repositories", "");
-  for (const repo of repos) {
-    lines.push(`### \`${repo.id}\``, "");
-    lines.push(`- Main checkout: \`${repo.root}\``);
-    if (repo.role.trim() !== "" && repo.role !== repo.name) lines.push(`- Role: ${repo.role}`);
-    const files = INSTRUCTION_FILE_NAMES.map((name2) => join5(repo.root, name2)).filter((path) => instructionFiles.has(path));
-    if (files.length > 0) {
-      lines.push("- Instruction files (read these before working in this repository):");
-      for (const file of files) lines.push(`  - \`${file}\``);
-    }
-    lines.push("");
-  }
-  return `${lines.join("\n").trimEnd()}
-`;
-}
-async function writeContextInstructions(context, repos) {
-  const target = join5(context.path, "AGENTS.md");
-  if (await stat3(target).catch(() => void 0) !== void 0) return;
-  const instructionFiles = /* @__PURE__ */ new Set();
-  await Promise.all(
-    repos.flatMap((repo) => INSTRUCTION_FILE_NAMES.map(async (name2) => {
-      const path = join5(repo.root, name2);
-      const info = await stat3(path).catch(() => void 0);
-      if (info?.isFile() === true) instructionFiles.add(path);
-    }))
-  );
-  await mkdir3(context.path, { recursive: true });
-  try {
-    await writeFile3(target, renderContextInstructions(context.workspaceRoot, repos, instructionFiles), {
-      encoding: "utf8",
-      flag: "wx"
-    });
-  } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-  }
-}
-async function materializeRepo(options) {
-  const { runner, context, repo, set, config, timeoutMs, signal } = options;
-  const existing = context.repos[repo.id];
-  if (existing !== void 0) {
-    const info = await stat3(existing.path).catch(() => void 0);
-    if (info?.isDirectory() === true) return { checkout: existing, created: false, warning: existing.warning ?? null };
-    delete context.repos[repo.id];
-    await runner.run("git", ["worktree", "prune"], { cwd: repo.root, signal }).catch(() => void 0);
-    await writeContext(context).catch(() => void 0);
-  }
-  const remote = await preferredRemote(runner, repo, set, config, signal);
-  const requestedBase = String(options.base ?? "").trim();
-  const manifestBase = String(set.manifest.base?.[repo.id] ?? set.manifest.base?.[repo.name] ?? "").trim();
-  const configuredBase = requestedBase || manifestBase || String(config.base ?? "").trim();
-  let base = configuredBase;
-  if (base.length === 0) {
-    base = await resolveDefaultBase(runner, { root: repo.root, remote, signal }) ?? "";
-  } else {
-    const found = await runner.run("git", ["rev-parse", "--verify", "--quiet", `${base}^{commit}`], {
-      cwd: repo.root,
-      signal
-    });
-    if (found.code !== 0) {
-      base = await resolveDefaultBase(runner, { root: repo.root, remote, signal }) ?? "";
-    }
-  }
-  if (base.length === 0) {
-    throw new CommandError("checkout/no-base", `Cannot determine a base branch for ${repo.name}`, { repo: repo.id });
-  }
-  const dirty = await mainCheckoutDirty(runner, repo.root, signal);
-  const dirtyPolicy = set.manifest.checkout?.dirtyMain ?? config.dirtyMain ?? "warn";
-  if (dirty && dirtyPolicy === "abort") {
-    throw new CommandError(
-      "checkout/dirty-main",
-      `${repo.name} has uncommitted changes in its main checkout. Commit or stash them before this chat starts a checkout.`,
-      { repo: repo.id, root: repo.root }
-    );
-  }
-  const source = config.fetchOnCheckout === false || config.source === "local" || remote.length === 0 ? "local" : "remote";
-  const branch = await uniqueBranchName(runner, { root: repo.root, branch: context.name, signal });
-  const checkoutPath = join5(context.path, repo.relativePath);
-  if (checkoutPath !== context.path && !isInside(context.path, checkoutPath)) {
-    throw new CommandError("checkout/invalid-path", `Checkout path for ${repo.name} escapes the context directory`);
-  }
-  let created;
-  let fetchFailed = false;
-  try {
-    created = await createWorktree(runner, {
-      repoRoot: repo.root,
-      name: branch,
-      base,
-      source,
-      remote: source === "remote" ? remote : "",
-      path: checkoutPath,
-      timeoutMs,
-      signal
-    });
-  } catch (error) {
-    if (source !== "remote") throw error;
-    fetchFailed = true;
-    created = await createWorktree(runner, {
-      repoRoot: repo.root,
-      name: branch,
-      base,
-      source: "local",
-      path: checkoutPath,
-      timeoutMs,
-      signal
-    });
-  }
-  const warnings = [];
-  if (dirty) warnings.push(`The main checkout of ${repo.name} has uncommitted changes that this checkout does not include.`);
-  if (fetchFailed && source === "remote") warnings.push(`Could not fetch ${remote}/${base}; started from the local branch instead.`);
-  const warning = warnings.length === 0 ? null : warnings.join(" ");
-  const checkout = {
-    id: repo.id,
-    path: created.path,
-    repositoryRoot: repo.root,
-    branch: created.branch,
-    base,
-    source,
-    remote: source === "remote" ? remote : null,
-    start: created.start,
-    materializedAt: options.now ?? Date.now(),
-    warning
-  };
-  context.repos[repo.id] = checkout;
-  try {
-    await writeContext(context);
-  } catch (error) {
-    await removeWorktree(runner, {
-      repoRoot: repo.root,
-      path: checkout.path,
-      branch: created.branch,
-      deleteBranch: true,
-      timeoutMs,
-      signal
-    }).catch(() => void 0);
-    await removeCheckoutDir(checkout.path);
-    delete context.repos[repo.id];
-    throw error;
-  }
-  return { checkout, created: true, warning };
-}
-async function removeRepoCheckout(options) {
-  const checkout = options.context.repos[options.repoId];
-  if (checkout === void 0) return { removed: false, branchDeleted: false };
-  const result = await removeWorktree(options.runner, {
-    repoRoot: checkout.repositoryRoot,
-    path: checkout.path,
-    branch: checkout.branch,
-    deleteBranch: options.deleteBranch === true,
-    force: options.force === true,
-    timeoutMs: options.timeoutMs,
-    signal: options.signal
-  });
-  delete options.context.repos[options.repoId];
-  await writeContext(options.context);
-  return { removed: result.removed, branchDeleted: result.branchDeleted };
-}
-async function removeCheckoutDir(path) {
-  await rm(path, { recursive: true, force: true }).catch(() => void 0);
-}
-async function preferredRemote(runner, repo, set, config, signal) {
-  const names = await remoteNames(runner, { root: repo.root, signal });
-  const candidates = [
-    set.manifest.remote?.[repo.id] ?? set.manifest.remote?.[repo.name],
-    config.remote,
-    "origin"
-  ];
-  for (const candidate of candidates) {
-    const name2 = String(candidate ?? "").trim();
-    if (name2.length > 0 && names.includes(name2)) return name2;
-  }
-  return names[0] ?? "";
-}
-async function mainCheckoutDirty(runner, root, signal) {
-  const result = await runner.run("git", ["status", "--porcelain", "--untracked-files=normal"], {
-    cwd: root,
-    signal,
-    maxBytes: 2 * 1024 * 1024
-  }).catch(() => void 0);
-  if (result === void 0 || result.code !== 0) return false;
-  return String(result.stdout ?? "").trim().length > 0;
-}
-function sepName() {
-  return process.platform === "win32" ? "\\" : "/";
-}
-
-// src/lib/worktree-cleanup.ts
+import { stat as stat5 } from "node:fs/promises";
 var MIN_CHECK_MS2 = 3e5;
 var DAY_MS2 = 864e5;
 var HOUR_MS = 36e5;
@@ -5782,7 +6007,7 @@ function cleanupDecision(settings, facts) {
 async function inspectWorktree(runner, record4, at = Date.now()) {
   const path = String(record4?.path ?? "");
   const created = Number(record4?.createdAt) || at;
-  const info = await stat4(path).catch(() => void 0);
+  const info = await stat5(path).catch(() => void 0);
   if (info === void 0) {
     return { missing: true, ageMs: at - created, localFiles: 0, trackedChanges: 0, commitsAhead: 0 };
   }
@@ -5791,13 +6016,13 @@ async function inspectWorktree(runner, record4, at = Date.now()) {
   const trackedChanges = entries.filter((entry) => !entry.startsWith("??")).length;
   const start = String(record4?.start ?? "").length > 0 ? String(record4.start) : String(record4?.base ?? "").length > 0 ? `refs/heads/${String(record4.base)}` : "HEAD";
   const count = await runner.run("git", ["rev-list", "--count", `${start}...HEAD`], { cwd: path });
-  const commitsAhead = count.code === 0 ? Number.parseInt(String(count.stdout ?? "").trim(), 10) || 0 : 0;
+  const commitsAhead2 = count.code === 0 ? Number.parseInt(String(count.stdout ?? "").trim(), 10) || 0 : 0;
   return {
     missing: false,
     ageMs: Math.max(at - created, at - info.mtimeMs),
     localFiles: entries.length,
     trackedChanges,
-    commitsAhead
+    commitsAhead: commitsAhead2
   };
 }
 function createWorktreeCleanup({ runner, config, logger, store, runtime, now = Date.now }) {
@@ -5864,7 +6089,7 @@ function createWorktreeCleanup({ runner, config, logger, store, runtime, now = D
                 worktrees[sessionId] = record4;
               }
             });
-            await syncContextManifest(record4);
+            await syncContextManifest2(record4);
           }
           continue;
         }
@@ -5930,9 +6155,9 @@ function createWorktreeCleanup({ runner, config, logger, store, runtime, now = D
     }
   };
 }
-async function syncContextManifest(record4) {
+async function syncContextManifest2(record4) {
   if (record4.kind !== "context" || typeof record4.path !== "string" || record4.path.length === 0) return;
-  const info = await stat4(record4.path).catch(() => void 0);
+  const info = await stat5(record4.path).catch(() => void 0);
   if (info?.isDirectory() !== true) return;
   const context = {
     kind: "context",
@@ -6080,8 +6305,8 @@ function firstReasoningEffort(model) {
 }
 
 // src/lib/repo-set.ts
-import { readFile as readFile4, readdir, realpath as realpath3, stat as stat5 } from "node:fs/promises";
-import { basename as basename2, isAbsolute as isAbsolute3, join as join6, relative as relative3, resolve as resolve6, sep as sep3 } from "node:path";
+import { readFile as readFile4, readdir, realpath as realpath3, stat as stat6 } from "node:fs/promises";
+import { basename as basename2, isAbsolute as isAbsolute3, join as join7, relative as relative3, resolve as resolve6, sep as sep3 } from "node:path";
 var WORKSPACE_MANIFEST = ".dsh-workspace.json";
 var IGNORED_DIRECTORIES = /* @__PURE__ */ new Set([
   "node_modules",
@@ -6119,7 +6344,7 @@ function isPathInside(parent, child) {
   return path.length > 0 && !path.startsWith("..") && !isAbsolute3(path);
 }
 async function readWorkspaceManifest(workspaceRoot) {
-  const path = join6(workspaceRoot, WORKSPACE_MANIFEST);
+  const path = join7(workspaceRoot, WORKSPACE_MANIFEST);
   let text3;
   try {
     text3 = await readFile4(path, "utf8");
@@ -6209,7 +6434,7 @@ async function resolveRepoSet(runner, workspaceRoot, options = {}) {
       insideRepo: true
     };
   }
-  const exists = await stat5(canonical).catch(() => void 0);
+  const exists = await stat6(canonical).catch(() => void 0);
   if (exists === void 0 || exists.isDirectory() !== true) {
     return {
       workspaceRoot: canonical,
@@ -6247,15 +6472,15 @@ async function resolveRepoSet(runner, workspaceRoot, options = {}) {
       if (name2 === ".git" || lower === WORKSPACE_MANIFEST) continue;
       if (name2.startsWith(".")) continue;
       if (IGNORED_DIRECTORIES.has(lower)) continue;
-      const child = join6(current.directory, name2);
+      const child = join7(current.directory, name2);
       let isDirectory = entry.isDirectory();
       if (entry.isSymbolicLink()) {
         if (options.followSymlinks !== true) continue;
-        const info = await stat5(child).catch(() => void 0);
+        const info = await stat6(child).catch(() => void 0);
         isDirectory = info?.isDirectory() === true;
       }
       if (!isDirectory) continue;
-      const marker = await stat5(join6(child, ".git")).catch(() => void 0);
+      const marker = await stat6(join7(child, ".git")).catch(() => void 0);
       if (marker !== void 0) {
         const top = await gitTopLevel(runner, child, options.signal);
         if (top === null) {
@@ -6396,10 +6621,7 @@ function mountRoutes(ctx, connection, config, deps) {
     resolveGitLabToken: () => storedToken(ctx, GITLAB_CREDENTIAL_REF)
   });
   logger.info("git: mounted over %s, code host %s", runner.backend, config.forge);
-  const store = new JsonStateStore(
-    join7(pluginDataDir("personal-hub"), "git.json"),
-    { worktrees: {}, pulls: {} }
-  );
+  const store = gitStateStore();
   async function state() {
     await store.load();
     return store.state;
@@ -6779,7 +7001,7 @@ function mountRoutes(ctx, connection, config, deps) {
     try {
       const existing = await contextFor(sessionId);
       if (existing !== void 0) {
-        const folder = await stat6(existing.context.path).catch(() => void 0);
+        const folder = await stat7(existing.context.path).catch(() => void 0);
         if (folder?.isDirectory() === true) {
           const live = liveSessionDirectory(ctx, sessionId);
           if (live === void 0 || !isPathInside(existing.context.path, live)) {
@@ -7284,7 +7506,7 @@ function mountRoutes(ctx, connection, config, deps) {
       const record4 = sessionId.length > 0 ? (await state()).worktrees?.[sessionId] : void 0;
       const context = record4?.kind === "context" ? contextFromRecord(record4) : void 0;
       const repos = await buildRepoStates(set, context, false, sessionId);
-      const folder = context === void 0 ? void 0 : await stat6(context.path).catch(() => void 0);
+      const folder = context === void 0 ? void 0 : await stat7(context.path).catch(() => void 0);
       return {
         workspaceRoot,
         kind: set.kind,
@@ -7305,7 +7527,7 @@ function mountRoutes(ctx, connection, config, deps) {
       const set = await repoSetFor(workspaceRoot, signal, payload.refresh === true);
       const context = (await contextFor(sessionId))?.context;
       const states = await buildRepoStates(set, context, true, sessionId);
-      const folder = context === void 0 ? void 0 : await stat6(context.path).catch(() => void 0);
+      const folder = context === void 0 ? void 0 : await stat7(context.path).catch(() => void 0);
       return {
         workspaceRoot,
         contextMissing: context !== void 0 && folder?.isDirectory() !== true,
@@ -8611,10 +8833,10 @@ ${result.stderr ?? ""}`;
       const path = typeof record4?.path === "string" ? record4.path : "";
       if (path.length > 0) {
         if (record4?.kind === "context") {
-          const directory = await stat6(path).catch(() => void 0);
+          const directory = await stat7(path).catch(() => void 0);
           if (directory?.isDirectory() === true) return path;
         } else {
-          const marker = await stat6(join7(path, ".git")).catch(() => void 0);
+          const marker = await stat7(join8(path, ".git")).catch(() => void 0);
           if (marker !== void 0) return path;
         }
       }
@@ -8672,7 +8894,7 @@ ${result.stderr ?? ""}`;
   }
   async function repoSetFor(workspaceRoot, signal, refresh = false) {
     const directory = resolve7(workspaceRoot);
-    const manifest = await stat6(join7(directory, WORKSPACE_MANIFEST)).catch(() => void 0);
+    const manifest = await stat7(join8(directory, WORKSPACE_MANIFEST)).catch(() => void 0);
     const key = `${repoPathKey(directory)}\0${manifest?.mtimeMs ?? 0}\0${manifest?.size ?? 0}`;
     const cached = repoSetCache.get(key);
     if (refresh !== true && cached !== void 0 && Date.now() - cached.at < REPO_SET_TTL_MS) return cached.set;
@@ -8751,7 +8973,7 @@ ${result.stderr ?? ""}`;
     const existing = await contextFor(sessionId);
     const set = await repoSetFor(workspaceRoot, signal);
     if (existing !== void 0) {
-      const folder = await stat6(existing.context.path).catch(() => void 0);
+      const folder = await stat7(existing.context.path).catch(() => void 0);
       if (folder?.isDirectory() === true) {
         await writeContextInstructions(existing.context, set.repos).catch((error) => {
           logger.warn("git: cannot refresh the context instructions of %s: %s", sessionId, messageOf8(error));
@@ -8809,7 +9031,7 @@ ${result.stderr ?? ""}`;
         state2 = "error";
         error = checkoutFailures.get(checkoutKey(sessionId, repo.id)) ?? null;
       } else if (checkout !== void 0) {
-        const exists = await stat6(checkout.path).catch(() => void 0);
+        const exists = await stat7(checkout.path).catch(() => void 0);
         if (exists?.isDirectory() === true) {
           state2 = "ready";
           changedFiles = light ? null : await countChangedFiles(checkout.path);
@@ -8919,7 +9141,7 @@ ${result.stderr ?? ""}`;
           { repo: repo.id }
         );
       }
-      const exists = await stat6(checkout.path).catch(() => void 0);
+      const exists = await stat7(checkout.path).catch(() => void 0);
       if (exists?.isDirectory() !== true) {
         throw new CommandError("repo/missing", `The checkout of ${repo.name} is missing`, { repo: repo.id, path: checkout.path });
       }
@@ -8974,7 +9196,7 @@ ${result.stderr ?? ""}`;
       const suffix = relative4(repo.root, path);
       const existing = current.context.repos[repo.id];
       if (existing !== void 0) {
-        const targetPath = join7(existing.path, suffix);
+        const targetPath = join8(existing.path, suffix);
         throw checkoutRedirect(
           `${repo.name} is isolated at ${targetPath}. Write there instead of the repository's main checkout.`
         );
@@ -8982,7 +9204,7 @@ ${result.stderr ?? ""}`;
       const made = await materializeForSession(sessionId, repo, void 0, void 0, current.context.sessionId || sessionId);
       const warning = made.warning === null || made.warning === void 0 ? "" : ` ${made.warning}`;
       throw checkoutRedirect(
-        `Created an isolated checkout for ${repo.name} at ${join7(made.path, suffix)} (branch ${made.branch}). Re-run this write at that path and re-read the file there; the main checkout is untouched.${warning}`
+        `Created an isolated checkout for ${repo.name} at ${join8(made.path, suffix)} (branch ${made.branch}). Re-run this write at that path and re-read the file there; the main checkout is untouched.${warning}`
       );
     }
   }
@@ -9351,7 +9573,7 @@ async function directoryFromPayload(value) {
     throw new CommandError("input/invalid", "The folder must be an absolute path", { cwd: directory });
   }
   try {
-    const info = await stat6(directory);
+    const info = await stat7(directory);
     if (!info.isDirectory()) throw new CommandError("git/no-directory", `${directory} is not a folder`, { cwd: directory });
   } catch (error) {
     if (error instanceof CommandError) throw error;
@@ -9431,7 +9653,7 @@ function textOfUserMessage(message3) {
 // src/features/mcp-server.ts
 import { randomBytes } from "node:crypto";
 import { mkdir as mkdir4, readFile as readFile5, rm as rm3, writeFile as writeFile4 } from "node:fs/promises";
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 
 // src/lib/mcp/http.ts
 import { timingSafeEqual } from "node:crypto";
@@ -11604,10 +11826,10 @@ var MCP_SERVER_INFO = {
 var MCP_TOKEN_CREDENTIAL = "DSH_MCP_TOKEN";
 function mountMcpServer(ctx, config, deps) {
   const logger = deps.logger;
-  const dataDir = config.dataDir.length > 0 ? expandHome(config.dataDir) : join8(pluginDataDir("personal-hub"), "mcp");
-  const endpointFile = join8(dataDir, "endpoint.json");
-  const statusFile = join8(dataDir, "status.json");
-  const tokenFile = join8(dataDir, "token");
+  const dataDir = config.dataDir.length > 0 ? expandHome(config.dataDir) : join9(pluginDataDir("personal-hub"), "mcp");
+  const endpointFile = join9(dataDir, "endpoint.json");
+  const statusFile = join9(dataDir, "status.json");
+  const tokenFile = join9(dataDir, "token");
   const startedAt = (/* @__PURE__ */ new Date()).toISOString();
   const status = {
     state: "starting",
@@ -11955,7 +12177,7 @@ function mountOpencodeSubagent(ctx, config, deps) {
 // src/features/telegram-remote.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
 import { mkdir as mkdir5, readFile as readFile6 } from "node:fs/promises";
-import { join as join9 } from "node:path";
+import { join as join10 } from "node:path";
 
 // src/lib/telegram-api.ts
 var API_BASE = "https://api.telegram.org";
@@ -12153,9 +12375,9 @@ var HELP_TEXT = [
 ].join("\n");
 function mountTelegramRemote(ctx, config, deps) {
   const logger = deps.logger;
-  const dataDir = deps.dataDir ?? join9(pluginDataDir(DATA_DIR_NAME2), TELEGRAM_DATA_DIR);
-  const stateFile = join9(dataDir, "state.json");
-  const statusFile = join9(dataDir, "status.json");
+  const dataDir = deps.dataDir ?? join10(pluginDataDir(DATA_DIR_NAME2), TELEGRAM_DATA_DIR);
+  const stateFile = join10(dataDir, "state.json");
+  const statusFile = join10(dataDir, "status.json");
   const store = new JsonStateStore(stateFile, {
     version: 1,
     offset: 0,
@@ -12250,7 +12472,7 @@ function mountTelegramRemote(ctx, config, deps) {
     const envName = typeof config.tokenEnv === "string" ? config.tokenEnv.trim() : "";
     const fromEnv = envName.length > 0 ? (process.env[envName] ?? "").trim() : "";
     if (fromEnv.length > 0) return { token: fromEnv, source: `env:${envName}` };
-    const tokenFile = config.tokenFile ? expandHome(String(config.tokenFile)) : join9(dataDir, "token");
+    const tokenFile = config.tokenFile ? expandHome(String(config.tokenFile)) : join10(dataDir, "token");
     try {
       const raw = (await readFile6(tokenFile, "utf8")).trim();
       if (raw.length > 0) return { token: raw, source: `file:${tokenFile}` };
@@ -13438,7 +13660,7 @@ ${entry.providerName} (${entry.provider})`);
         await publishStatus({
           state: "waiting-token",
           tokenSource: source,
-          hint: `\u0110\u1EB7t token v\xE0o ${tokenFile ?? join9(dataDir, "token")}, ho\u1EB7c \u0111\u1EB7t bi\u1EBFn m\xF4i tr\u01B0\u1EDDng ${config.tokenEnv}. T\u1EC7p token \u0111\u01B0\u1EE3c \u0111\u1ECDc l\u1EA1i m\u1ED7i v\xF2ng n\xEAn kh\xF4ng c\u1EA7n kh\u1EDFi \u0111\u1ED9ng l\u1EA1i.`
+          hint: `\u0110\u1EB7t token v\xE0o ${tokenFile ?? join10(dataDir, "token")}, ho\u1EB7c \u0111\u1EB7t bi\u1EBFn m\xF4i tr\u01B0\u1EDDng ${config.tokenEnv}. T\u1EC7p token \u0111\u01B0\u1EE3c \u0111\u1ECDc l\u1EA1i m\u1ED7i v\xF2ng n\xEAn kh\xF4ng c\u1EA7n kh\u1EDFi \u0111\u1ED9ng l\u1EA1i.`
         });
         if (!probed) {
           probed = true;
@@ -13549,7 +13771,7 @@ function errorMessage3(error) {
 // src/features/web-remote.ts
 import { mkdir as mkdir7, readFile as readFile8, writeFile as writeFile6 } from "node:fs/promises";
 import { hostname } from "node:os";
-import { join as join11 } from "node:path";
+import { join as join12 } from "node:path";
 
 // src/lib/remote-device.ts
 import {
@@ -13562,7 +13784,7 @@ import {
   verify
 } from "node:crypto";
 import { chmod, mkdir as mkdir6, readFile as readFile7, writeFile as writeFile5 } from "node:fs/promises";
-import { join as join10 } from "node:path";
+import { join as join11 } from "node:path";
 var HELLO_CONTEXT = "dsh-remote-hello";
 function helloSigningText({ v = 1, deviceId, ts, nonce }) {
   return `${HELLO_CONTEXT}|${v}|${deviceId}|${ts}|${nonce}`;
@@ -13582,7 +13804,7 @@ function fingerprintFor(publicKeyBase64) {
 function publicKeyBase64Of(publicKey) {
   return publicKey.export({ type: "spki", format: "der" }).toString("base64");
 }
-async function loadOrCreateIdentity({ dir, keyFile = join10(dir, "device.key") }) {
+async function loadOrCreateIdentity({ dir, keyFile = join11(dir, "device.key") }) {
   await mkdir6(dir, { recursive: true, mode: 448 });
   let pem;
   try {
@@ -14970,10 +15192,10 @@ function mountWebRemote(ctx, config, deps = {}) {
   }
   const sessionController = resolvedController;
   const now = deps.now ?? Date.now;
-  const dataDir = config.dataDir ? expandHome(config.dataDir) : join11(pluginDataDir("personal-hub"), "web-remote");
-  const statusFile = join11(dataDir, "status.json");
-  const tokenFile = join11(dataDir, "refresh-token.json");
-  const stateStore = new JsonStateStore(join11(dataDir, "state.json"), {
+  const dataDir = config.dataDir ? expandHome(config.dataDir) : join12(pluginDataDir("personal-hub"), "web-remote");
+  const statusFile = join12(dataDir, "status.json");
+  const tokenFile = join12(dataDir, "refresh-token.json");
+  const stateStore = new JsonStateStore(join12(dataDir, "state.json"), {
     deviceId: "",
     relayUrl: "",
     pairedAt: 0

@@ -1052,6 +1052,7 @@ test('the automatic-archive form draws the rules and the last pass', async () =>
       skipActive: true,
       archiveRunning: false,
       archiveBlank: true,
+      deleteBranch: false,
       dryRun: false,
       maxPerPass: 50,
     },
@@ -1066,10 +1067,14 @@ test('the automatic-archive form draws the rules and the last pass', async () =>
       failedCount: 0,
       activeCount: 0,
       deferredCount: 0,
+      branchRemovedCount: 0,
+      branchDeletedCount: 0,
+      branchFailedCount: 0,
       archived: [],
       failed: [],
       active: [],
       deferred: [],
+      branchFailed: [],
     },
     writable: true,
     status: 'ready',
@@ -1088,7 +1093,7 @@ test('the automatic-archive form draws the rules and the last pass', async () =>
   assert.match(textOf(form), /aaInactiveDays/)
   assert.match(textOf(form), /aaLast:6,2,0,0/)
   const boxes = findAll(form, (element) => element.type === 'input' && element.props?.type === 'checkbox')
-  assert.equal(boxes.length, 5)
+  assert.equal(boxes.length, 6)
   assert.equal(boxes[0].props?.checked, true)
 
   const days = findAll(form, (element) => element.type === 'input' && element.props?.type === 'number')[0]
@@ -1100,6 +1105,53 @@ test('the automatic-archive form draws the rules and the last pass', async () =>
   assert.equal(minutes.props?.value, 60)
   ;(minutes.props?.onChange as (event: { target: { value: string } }) => void)({ target: { value: '90' } })
   assert.deepEqual(changes[1], { checkMs: 5400000 })
+
+  // With branch cleanup on, the card reports the branches it removed and kept.
+  const withBranches = AutoArchiveForm({
+    t: (key: string, values?: Record<string, string | number>) =>
+      values === undefined ? key : `${key}:${Object.values(values).join(',')}`,
+    settings: {
+      enabled: true,
+      inactiveDays: 2,
+      checkMs: 3600000,
+      skipActive: true,
+      archiveRunning: false,
+      archiveBlank: true,
+      deleteBranch: true,
+      dryRun: false,
+      maxPerPass: 50,
+    },
+    last: {
+      at: 1_700_000_000_000,
+      dryRun: false,
+      scanned: 6,
+      due: 2,
+      recent: 3,
+      pinned: 0,
+      archivedCount: 2,
+      failedCount: 0,
+      activeCount: 0,
+      deferredCount: 0,
+      branchRemovedCount: 1,
+      branchDeletedCount: 1,
+      branchFailedCount: 1,
+      archived: [],
+      failed: [],
+      active: [],
+      deferred: [],
+      branchFailed: [{ sessionId: 'old', branch: 'dsh-old', error: 'the checkout still holds uncommitted work' }],
+    },
+    writable: true,
+    status: 'ready',
+    error: '',
+    notice: '',
+    running: false,
+    onChange: () => {},
+    onSave: () => {},
+    onRun: () => {},
+  })
+  assert.match(textOf(withBranches), /aaBranchResult:1,1/)
+  assert.match(textOf(withBranches), /aaBranchKept:dsh-old,the checkout still holds uncommitted work/)
 })
 
 test('the automatic-archive caller posts to its own route prefix', async () => {

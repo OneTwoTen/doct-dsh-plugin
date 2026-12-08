@@ -16,6 +16,7 @@ const enabled: AutoArchiveSettings = {
   skipActive: true,
   archiveRunning: false,
   archiveBlank: true,
+  deleteBranch: false,
   dryRun: false,
   maxPerPass: 50,
 }
@@ -88,9 +89,11 @@ function fakeStore(initial: Record<string, unknown> = {}) {
 /** A runtime stand-in that records every archive call. */
 function fakeRuntime(facts: AutoArchiveFact[], options: {
   fail?: (sessionId: string) => Error | undefined
+  removeBranch?: (sessionId: string) => Promise<{ removed: number; deleted: string[]; kept: Array<{ branch?: string; reason: string }> }>
 } = {}) {
   const archived: string[] = []
   const stops: boolean[] = []
+  const removals: string[] = []
   let scans = 0
   const runtime: AutoArchiveRuntime = {
     async facts() {
@@ -107,8 +110,16 @@ function fakeRuntime(facts: AutoArchiveFact[], options: {
       stops.push(callOptions.stopActivity)
       return { archived: true }
     },
+    ...(options.removeBranch === undefined
+      ? {}
+      : {
+          async removeBranch(sessionId: string) {
+            removals.push(sessionId)
+            return await options.removeBranch!(sessionId)
+          },
+        }),
   }
-  return { runtime, archived, stops, scans: () => scans }
+  return { runtime, archived, stops, removals, scans: () => scans }
 }
 
 test('one pass archives the idle chats and records the report', async () => {
@@ -205,6 +216,91 @@ test('a refused or failed archive does not stop the pass', async () => {
   assert.equal(report.archivedCount, 1)
 })
 
+test('an archived chat loses its checkout and branch only when the rule asks for it', async () => {
+  const removal = async () => ({ removed: 1, deleted: ['dsh-a'], kept: [] })
+
+  const off = fakeRuntime([fact({ sessionId: 'a' })], { removeBranch: removal })
+  const offReport = (await createAutoArchiver({
+    settings: enabled,
+    logger: quietLogger,
+    store: fakeStore(),
+    runtime: off.runtime,
+  }).runOnce())!
+  assert.deepEqual(off.removals, [])
+  assert.equal(offReport.branchRemovedCount, 0)
+
+  const on = fakeRuntime([fact({ sessionId: 'a' })], { removeBranch: removal })
+  const report = (await createAutoArchiver({
+    settings: { ...enabled, deleteBranch: true },
+    logger: quietLogger,
+    store: fakeStore(),
+    runtime: on.runtime,
+  }).runOnce())!
+  assert.deepEqual(on.archived, ['a'])
+  assert.deepEqual(on.removals, ['a'])
+  assert.equal(report.branchRemovedCount, 1)
+  assert.equal(report.branchDeletedCount, 1)
+  assert.equal(report.branchFailedCount, 0)
+  assert.deepEqual(report.branchFailed, [])
+})
+
+test('a kept branch is reported without undoing the archive', async () => {
+  const fake = fakeRuntime([fact({ sessionId: 'a' })], {
+    removeBranch: async () => ({
+      removed: 0,
+      deleted: [],
+      kept: [{ branch: 'dsh-a', reason: 'the checkout still holds uncommitted work' }],
+    }),
+  })
+  const report = (await createAutoArchiver({
+    settings: { ...enabled, deleteBranch: true },
+    logger: quietLogger,
+    store: fakeStore(),
+    runtime: fake.runtime,
+  }).runOnce())!
+  assert.deepEqual(fake.archived, ['a'])
+  assert.equal(report.archivedCount, 1)
+  assert.equal(report.branchRemovedCount, 0)
+  assert.equal(report.branchFailedCount, 1)
+  assert.equal(report.branchFailed[0].sessionId, 'a')
+  assert.equal(report.branchFailed[0].branch, 'dsh-a')
+  assert.match(report.branchFailed[0].error, /uncommitted work/)
+})
+
+test('a failed branch removal is reported and leaves the chat archived', async () => {
+  const fake = fakeRuntime([fact({ sessionId: 'a' })], {
+    removeBranch: async () => {
+      throw new Error('git is not installed')
+    },
+  })
+  const report = (await createAutoArchiver({
+    settings: { ...enabled, deleteBranch: true },
+    logger: quietLogger,
+    store: fakeStore(),
+    runtime: fake.runtime,
+  }).runOnce())!
+  assert.equal(report.archivedCount, 1)
+  assert.equal(report.archived[0].sessionId, 'a')
+  assert.equal(report.branchFailedCount, 1)
+  assert.match(report.branchFailed[0].error, /git is not installed/)
+})
+
+test('a dry run removes no branch either', async () => {
+  const fake = fakeRuntime([fact({ sessionId: 'a' })], {
+    removeBranch: async () => ({ removed: 1, deleted: ['dsh-a'], kept: [] }),
+  })
+  const report = (await createAutoArchiver({
+    settings: { ...enabled, deleteBranch: true, dryRun: true },
+    logger: quietLogger,
+    store: fakeStore(),
+    runtime: fake.runtime,
+  }).runOnce())!
+  assert.deepEqual(fake.archived, [])
+  assert.deepEqual(fake.removals, [])
+  assert.equal(report.archivedCount, 1)
+  assert.equal(report.branchDeletedCount, 0)
+})
+
 test('a disabled feature neither scans nor archives', async () => {
   const { runtime, archived, scans } = fakeRuntime([fact()])
   const archiver = createAutoArchiver({
@@ -263,6 +359,7 @@ test('normalization fills the automatic-archive defaults and keeps zero meaningf
   assert.equal(defaults.skipActive, true)
   assert.equal(defaults.archiveRunning, false)
   assert.equal(defaults.archiveBlank, true)
+  assert.equal(defaults.deleteBranch, false)
   assert.equal(defaults.dryRun, false)
   assert.equal(defaults.maxPerPass, 50)
   assert.equal(defaults.startupDelayMs, 60000)
@@ -275,6 +372,7 @@ test('normalization fills the automatic-archive defaults and keeps zero meaningf
       maxPerPass: 0,
       startupDelayMs: '5000',
       archiveRunning: 'true',
+      deleteBranch: 'true',
     },
   }).autoArchive
   assert.equal(custom.enabled, true)

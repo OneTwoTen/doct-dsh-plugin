@@ -23,7 +23,7 @@ Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói �
 cần build:
 
 - **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
-  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.13.2`.
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.14.0`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
@@ -590,6 +590,7 @@ autoArchive:
   skipActive: true       # giữ chat đang mở trong cửa sổ này (agent còn nạp trong bộ nhớ)
   archiveRunning: false  # false = bỏ qua chat còn việc chạy; true = dừng việc đó rồi lưu trữ
   archiveBlank: true     # lưu trữ cả chat chưa từng có tin nhắn
+  deleteBranch: false    # xoá worktree + nhánh local của chat khi lưu trữ; tắt mặc định
   dryRun: false          # chỉ báo cáo, không lưu trữ thật
   maxPerPass: 50         # số chat lưu trữ tối đa mỗi lượt; 0 = không giới hạn
 ```
@@ -617,8 +618,27 @@ Lượt kiểm tra chạy lúc mở DSH (sau `startupDelayMs`) rồi mỗi `chec
 DSH sau nhiều ngày thì lượt đầu lưu trữ bù ngay các chat đã quá hạn. Mỗi lượt chỉ lưu trữ tối đa
 `maxPerPass` chat; phần còn lại để lượt sau. `dryRun: true` chỉ ghi báo cáo "sẽ lưu trữ ai".
 
+### Xoá nhánh khi lưu trữ
+
+`deleteBranch: false` là mặc định vì xoá nhánh là thao tác phá huỷ. Bật lên thì mỗi chat được lưu trữ
+có thêm bước thứ hai: bỏ checkout mà chat sở hữu (ghi trong `git.json` của plugin, do tính năng
+worktree tạo ra) rồi xoá nhánh local của nó. Git không cho xoá nhánh đang được checkout, nên phải bỏ
+checkout trước. Chat nhiều repo thì xoá từng checkout của nó; thư mục context được giữ lại.
+
+Nhánh chỉ bị xoá khi **không còn gì để mất**:
+
+- checkout còn thay đổi chưa commit → giữ cả checkout lẫn nhánh;
+- nhánh còn commit mà ref nền (`start` trong bản ghi) chưa nhận → giữ cả checkout lẫn nhánh;
+- chat không có bản ghi checkout (chưa từng mở worktree) → chỉ lưu trữ như cũ.
+
+Chat vẫn được lưu trữ trong cả ba trường hợp trên; báo cáo của lượt chạy ghi số nhánh đã xoá, số nhánh
+bị giữ và lý do. `dryRun` không xoá nhánh. Vì checkout đã mất, khôi phục chat đó sẽ mở ở thư mục gốc
+của repo, và lần sửa đầu tiên có thể tạo checkout mới. Bản ghi `git.json` của chat được dọn theo, nên
+bảng Worktree không còn dòng mồ côi.
+
 Thẻ cấu hình trong **Plugins** có đủ công tắc, số ngày, nhịp kiểm tra, nút **Lưu** và **Chạy ngay**,
-kèm báo cáo lượt gần nhất (quét bao nhiêu, đã lưu trữ, còn việc chạy, lỗi). Báo cáo và giờ chạy nằm ở
+kèm báo cáo lượt gần nhất (quét bao nhiêu, đã lưu trữ, còn việc chạy, lỗi; khi bật `deleteBranch` thì
+thêm số nhánh đã xoá và số nhánh bị giữ kèm lý do). Báo cáo và giờ chạy nằm ở
 `<DSH_HOME>/personal-hub/auto-archive/state.json`. Thẻ gọi ba route POST
 `/api/personal-hub-auto-archive/{state,settingsSet,runNow}`, nên bật/tắt và chạy thử không cần sửa tay
 `cordis.patch.yml` hay khởi động lại DSH.
@@ -780,6 +800,7 @@ Toàn bộ mã nằm trong `src/` và viết bằng TypeScript:
 | `src/features/auto-archive.ts` | Tự động lưu trữ: quét `sessionController.list()`, lịch kiểm tra, lớp bảo vệ |
 | `src/features/auto-archive-routes.ts` | Ba route `/api/personal-hub-auto-archive/*` cho thẻ cấu hình |
 | `src/lib/auto-archive.ts` | Quyết định thuần và runner lưu trữ, test được không cần Host |
+| `src/lib/session-checkout.ts` | Bỏ checkout và xoá nhánh local của chat đã lưu trữ, test được không cần Host |
 | `src/lib/remote-*.ts` | Giao thức v1, identity Ed25519, pairing, WebSocket transport |
 | `src/lib/` | Phần thuần: đọc Git, forge, soạn PR/commit, worktree, text, state store |
 | `src/shared/protocol.ts` | Kiểu dữ liệu dùng chung giữa Host và trình duyệt |
@@ -851,11 +872,13 @@ Test Web Remote dùng fixture trong `protocol/fixtures/`: codec frame, chữ ký
 route `/api/personal-hub-web-remote/*` (trạng thái, lưu thiết lập, ghép cặp, huỷ, ngắt) và render
 thẻ bằng React giả. Không có test nào cần relay hay mạng thật.
 
-Tự động lưu trữ có test riêng ở ba lớp: `test/auto-archive.test.ts` cho quyết định thuần (tuổi, ghim,
-đang mở, đang chạy, chat trắng, giới hạn mỗi lượt, chạy thử, lỗi từng chat) và việc chuẩn hoá cấu
-hình; `test/auto-archive-routes.test.ts` cho ba route (đọc, lưu, chạy ngay, từ chối dữ liệu sai);
-`test/auto-archive-feature.test.ts` mount cả feature trên `sessionController`/`workspaceRegistry` giả,
-chạy một lượt thật và đọc lại báo cáo trong `state.json`.
+Tự động lưu trữ có test riêng ở bốn lớp: `test/auto-archive.test.ts` cho quyết định thuần (tuổi, ghim,
+đang mở, đang chạy, chat trắng, giới hạn mỗi lượt, chạy thử, lỗi từng chat, xoá nhánh) và việc chuẩn
+hoá cấu hình; `test/auto-archive-routes.test.ts` cho ba route (đọc, lưu, chạy ngay, từ chối dữ liệu
+sai); `test/session-checkout.test.ts` trên kho Git thật (xoá nhánh, worktree bẩn bị giữ, nhánh còn
+commit chưa gộp bị giữ, dọn bản ghi context); `test/auto-archive-feature.test.ts` mount cả feature
+trên `sessionController`/`workspaceRegistry` giả, chạy một lượt thật và đọc lại báo cáo trong
+`state.json`.
 
 Gói tiếng Việt có test riêng trong `test/vi-language-pack.test.ts`: ngôn ngữ được thêm đúng id/label/
 fallback, mọi namespace đăng ký ở locale `vi`, placeholder giữ nguyên, không có ký tự zero-width,
@@ -1012,9 +1035,11 @@ Invoke-RestMethod -Uri $endpoint.url -Method Post -Headers @{ Authorization = "B
 - Dọn dẹp sau khi gộp chỉ chạy khi PR đó đã được plugin nhìn thấy (do chính nó tạo, hoặc đọc được ở
   chip PR của nhánh lúc bảng làm mới) và khi `git.merged.enabled` bật.
 - Tự động lưu trữ chỉ chạy **khi DSH đang mở**: lịch kiểm tra nằm trong tiến trình Host, và một lượt
-  đầu chạy bù sau `startupDelayMs` khi mở lại. Nó lưu trữ (không xoá) nên luôn khôi phục được; chat
-  được ghim thì không bao giờ bị lưu trữ. Bật `archiveRunning: true` sẽ **dừng** lượt, job, subagent và
-  nhắc đã lên lịch của chat đó, đúng như thao tác **Dừng và lưu trữ** trong giao diện.
+  đầu chạy bù sau `startupDelayMs` khi mở lại. Nó lưu trữ hội thoại (không xoá phiên) nên luôn khôi
+  phục được; bật `deleteBranch` thì worktree/nhánh local của chat bị xoá kèm (nhánh còn việc thì giữ
+  lại), nên chat khôi phục sẽ mở ở thư mục gốc của repo. Chat được ghim thì không bao giờ bị lưu trữ.
+  Bật `archiveRunning: true` sẽ **dừng** lượt, job, subagent và nhắc đã lên lịch của chat đó, đúng như
+  thao tác **Dừng và lưu trữ** trong giao diện.
 - Diff dừng sau 4000 dòng và bị cắt theo `maxDiffBytes` để giao diện giữ được nhịp.
 - Renderer Markdown là tập con GFM: chưa có setext heading, HTML thô (bị bỏ thay vì chạy), link
   dạng tham chiếu `[x][ref]`, chú thích chân trang hay tô màu cú pháp trong khối mã; tiêu đề mục

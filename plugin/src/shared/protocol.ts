@@ -406,6 +406,8 @@ export interface WorktreeRecord {
   remote?: string | null
   /** The branch the checkout started from, when the manager created it. */
   base?: string
+  /** The ref the checkout started from, for example `refs/remotes/origin/main`. */
+  start?: string
   /** Whether it started from a local or a fetched remote branch. */
   source?: 'local' | 'remote'
   namedAt?: number
@@ -1334,6 +1336,12 @@ export interface AutoArchiveSettings {
   archiveRunning: boolean
   /** Archive a chat that never received a prompt. */
   archiveBlank: boolean
+  /**
+   * Remove the chat's checkout and delete its local branch when it is archived.
+   * A checkout holding uncommitted work, or a branch with commits its base
+   * never received, is kept whole and reported instead.
+   */
+  deleteBranch: boolean
   /** Report what would be archived without archiving. */
   dryRun: boolean
   /** Chats archived in one pass; 0 means no bound. */
@@ -1351,6 +1359,14 @@ export interface AutoArchiveEntry {
 
 /** One chat a pass could not archive, with the reason. */
 export interface AutoArchiveFailure extends AutoArchiveEntry {
+  error: string
+}
+
+/** One checkout branch a pass kept, and why it was not deleted. */
+export interface AutoArchiveBranchFailure {
+  sessionId: string
+  /** The local branch, when the checkout record named one. */
+  branch?: string
   error: string
 }
 
@@ -1374,10 +1390,18 @@ export interface AutoArchiveReport {
   activeCount: number
   /** Due chats left for the next pass because of `maxPerPass`. */
   deferredCount: number
+  /** Checkouts removed for the chats this pass archived. */
+  branchRemovedCount: number
+  /** Local branches deleted for the chats this pass archived. */
+  branchDeletedCount: number
+  /** Branches kept because their checkout still held work, or the removal failed. */
+  branchFailedCount: number
   archived: AutoArchiveEntry[]
   failed: AutoArchiveFailure[]
   active: AutoArchiveEntry[]
   deferred: AutoArchiveEntry[]
+  /** The kept branches, up to the report limit. */
+  branchFailed: AutoArchiveBranchFailure[]
 }
 
 /** One settings edit from the card. */
@@ -1388,6 +1412,7 @@ export interface AutoArchiveSettingsPatch {
   skipActive?: boolean
   archiveRunning?: boolean
   archiveBlank?: boolean
+  deleteBranch?: boolean
   dryRun?: boolean
   maxPerPass?: number
 }

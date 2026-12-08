@@ -18,6 +18,10 @@ import { join } from 'node:path'
 import type { DshContext, Disposer, Logger } from '../host/dsh.ts'
 import type { AutoArchiveConfig } from '../lib/config.ts'
 import { createAutoArchiver } from '../lib/auto-archive.ts'
+import type { AutoArchiveBranchRemoval } from '../lib/auto-archive.ts'
+import { createCommandRunner } from '../lib/git-run.ts'
+import { gitStateStore } from '../lib/git-state.ts'
+import { pruneSessionCheckouts, removeSessionCheckouts, sessionCheckouts, syncContextManifest } from '../lib/session-checkout.ts'
 import { AUTO_ARCHIVE_PATH_PREFIX, mountAutoArchiveRoutes } from './auto-archive-routes.ts'
 import { pluginDataDir } from '../lib/paths.ts'
 import { JsonStateStore } from '../lib/state-store.ts'
@@ -30,6 +34,9 @@ import type { AutoArchiveReport, AutoArchiveSettings } from '../shared/protocol.
 /** The private data directory this feature keeps its state in. */
 const DATA_DIR_NAME = 'personal-hub'
 const STATE_DIR_NAME = 'auto-archive'
+
+/** How long one Git removal may take before it is reported as a failure. */
+const CHECKOUT_TIMEOUT_MS = 120000
 
 /** One Session row the Host's list answers. */
 interface SessionSummaryLike {
@@ -144,6 +151,10 @@ function mountWithRegistry(
     return () => {}
   }
 
+  // Branch cleanup runs only when the operator turns it on, so the runner is
+  // built here and stays idle otherwise.
+  const runner = createCommandRunner({ ctx, logger, timeoutMs: CHECKOUT_TIMEOUT_MS })
+
   // The runner keeps this object and re-reads it every pass, so a settings save
   // applies to the next pass without waiting for the plugin row to remount.
   const settings: AutoArchiveConfig = { ...config }
@@ -215,6 +226,45 @@ function mountWithRegistry(
         throw error
       }
     },
+
+    /**
+     * Remove the checkout an archived chat owned and delete its local branch.
+     *
+     * The record is read from the Git feature's own store, so the panel and
+     * this pass always agree on which checkout a chat owns. A chat with no
+     * record (or no checkout) has nothing to remove and is not an error.
+     *
+     * @param sessionId the chat this pass just archived.
+     */
+    async removeBranch(sessionId: string): Promise<AutoArchiveBranchRemoval> {
+      const store = gitStateStore()
+      await store.load()
+      const record = store.state.worktrees?.[sessionId]
+      if (record === undefined) return { removed: 0, deleted: [], kept: [] }
+      const checkouts = sessionCheckouts(record)
+      if (checkouts.length === 0) return { removed: 0, deleted: [], kept: [] }
+
+      const removals = await removeSessionCheckouts(runner, { checkouts, timeoutMs: CHECKOUT_TIMEOUT_MS })
+      const pruned = pruneSessionCheckouts(record, removals)
+      if (pruned !== record) {
+        await store.update((state) => {
+          state.worktrees ??= {}
+          if (pruned === undefined) delete state.worktrees[sessionId]
+          else state.worktrees[sessionId] = pruned
+        })
+        if (pruned !== undefined) await syncContextManifest(pruned)
+      }
+      return {
+        removed: removals.filter((removal) => removal.removed).length,
+        deleted: removals.filter((removal) => removal.branchDeleted).map((removal) => removal.branch),
+        kept: removals
+          .filter((removal) => removal.reason !== undefined)
+          .map((removal) => ({
+            ...(removal.branch.length > 0 ? { branch: removal.branch } : {}),
+            reason: removal.error === undefined ? String(removal.reason) : `${String(removal.reason)}: ${removal.error}`,
+          })),
+      }
+    },
   }
 
   const archiver = createAutoArchiver({
@@ -234,6 +284,7 @@ function mountWithRegistry(
       skipActive: settings.skipActive,
       archiveRunning: settings.archiveRunning,
       archiveBlank: settings.archiveBlank,
+      deleteBranch: settings.deleteBranch,
       dryRun: settings.dryRun,
       maxPerPass: settings.maxPerPass,
     }

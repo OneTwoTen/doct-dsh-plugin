@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -7,6 +8,8 @@ import { test } from 'node:test'
 import { mountAutoArchive } from '../src/features/auto-archive.ts'
 import { AUTO_ARCHIVE_PATH_PREFIX } from '../src/features/auto-archive-routes.ts'
 import type { AutoArchiveConfig } from '../src/lib/config.ts'
+import { createCommandRunner } from '../src/lib/git-run.ts'
+import { createWorktree } from '../src/lib/worktree.ts'
 import type { Logger } from '../src/host/dsh.ts'
 
 const quietLogger: Logger = { info() {}, warn() {}, error() {} }
@@ -19,6 +22,7 @@ const config: AutoArchiveConfig = {
   skipActive: true,
   archiveRunning: false,
   archiveBlank: true,
+  deleteBranch: false,
   dryRun: false,
   maxPerPass: 50,
   startupDelayMs: 3600000,
@@ -288,5 +292,66 @@ test('a Workspace registry that loads later still gets the feature', async () =>
     dispose()
     process.env.DSH_HOME = previousHome
     await rm(home, { recursive: true, force: true })
+  }
+})
+
+/** A project with one commit on `main`, for the branch-cleanup pass. */
+async function makeRepository() {
+  const root = await mkdtemp(join(tmpdir(), 'personal-hub-auto-archive-repo-'))
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  git('init', '-q')
+  git('config', 'user.email', 'archive@example.com')
+  git('config', 'user.name', 'Archive Tester')
+  git('config', 'commit.gpgsign', 'false')
+  await writeFile(join(root, 'a.txt'), 'one\n', 'utf8')
+  git('add', '-A')
+  git('commit', '-qm', 'first commit')
+  git('branch', '-M', 'main')
+  return { root, git }
+}
+
+test('deleteBranch removes the archived chat\'s checkout and local branch', async () => {
+  const { root, git } = await makeRepository()
+  const runner = createCommandRunner({ ctx: { get: () => undefined }, logger: quietLogger, timeoutMs: 30000 })
+  const created = await createWorktree(runner, {
+    repoRoot: root,
+    name: 'dsh-due-1111',
+    base: 'main',
+    config: { directory: '.agents/worktrees' },
+  })
+  const feature = await mountFeature({ items: [summary('due')] })
+  try {
+    // Seed the Git feature's record exactly as the checkout-creating pass would.
+    await mkdir(join(feature.home, 'personal-hub'), { recursive: true })
+    await writeFile(join(feature.home, 'personal-hub', 'git.json'), JSON.stringify({
+      worktrees: {
+        due: {
+          path: created.path,
+          branch: created.branch,
+          name: created.name,
+          repositoryRoot: root,
+          sessionId: 'due',
+          createdAt: Date.now(),
+        },
+      },
+    }), 'utf8')
+
+    await feature.call('settingsSet', { deleteBranch: true })
+    const answer = await feature.call('runNow')
+    assert.equal(answer.ok, true)
+    assert.deepEqual(feature.calls, [{ sessionId: 'due', stopActivity: false }])
+    assert.equal(answer.value.last.archivedCount, 1)
+    assert.equal(answer.value.last.branchRemovedCount, 1)
+    assert.equal(answer.value.last.branchDeletedCount, 1)
+    assert.equal(answer.value.last.branchFailedCount, 0)
+
+    // The branch, the checkout and the Git feature's record are all gone.
+    assert.equal(git('branch', '--list', created.branch).trim(), '')
+    assert.equal(await stat(created.path).catch(() => undefined), undefined)
+    const stored = JSON.parse(await readFile(join(feature.home, 'personal-hub', 'git.json'), 'utf8'))
+    assert.deepEqual(stored.worktrees, {})
+  } finally {
+    await feature.cleanup()
+    await rm(root, { recursive: true, force: true })
   }
 })

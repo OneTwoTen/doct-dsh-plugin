@@ -609,6 +609,10 @@
     aaSkipActive: "Keep the chat open in this window",
     aaBlank: "Also archive chats that never got a message",
     aaRunning: "Archive even while work is running (stops that work)",
+    aaDeleteBranch: "Delete the checkout and its local branch when archiving",
+    aaDeleteBranchHint: "The branch goes only when its checkout is clean and the branch has no commits of its own; uncommitted work or commits the base never received keep it, and the result says why. A restored chat then opens at the repository root.",
+    aaBranchResult: "Branches: {deleted} deleted, {kept} kept.",
+    aaBranchKept: "{branch}: {error}",
     aaDryRun: "Dry run: report what would be archived, archive nothing",
     aaSave: "Save",
     aaSaving: "Saving\u2026",
@@ -1162,6 +1166,10 @@
     aaSkipActive: "Gi\u1EEF chat \u0111ang m\u1EDF trong c\u1EEDa s\u1ED5 n\xE0y",
     aaBlank: "L\u01B0u tr\u1EEF c\u1EA3 chat ch\u01B0a t\u1EEBng c\xF3 tin nh\u1EAFn",
     aaRunning: "L\u01B0u tr\u1EEF c\u1EA3 khi \u0111ang c\xF3 vi\u1EC7c ch\u1EA1y (d\u1EEBng vi\u1EC7c \u0111\xF3)",
+    aaDeleteBranch: "Xo\xE1 worktree v\xE0 nh\xE1nh local khi l\u01B0u tr\u1EEF",
+    aaDeleteBranchHint: "Ch\u1EC9 xo\xE1 nh\xE1nh khi worktree s\u1EA1ch v\xE0 nh\xE1nh kh\xF4ng c\xF2n commit ri\xEAng; c\xF2n thay \u0111\u1ED5i ch\u01B0a commit ho\u1EB7c commit ch\u01B0a g\u1ED9p th\xEC nh\xE1nh \u0111\u01B0\u1EE3c gi\u1EEF l\u1EA1i v\xE0 k\u1EBFt qu\u1EA3 ghi r\xF5 l\xFD do. Chat kh\xF4i ph\u1EE5c sau \u0111\xF3 s\u1EBD m\u1EDF \u1EDF th\u01B0 m\u1EE5c g\u1ED1c c\u1EE7a repo.",
+    aaBranchResult: "Nh\xE1nh: \u0111\xE3 xo\xE1 {deleted}, gi\u1EEF {kept}.",
+    aaBranchKept: "{branch}: {error}",
     aaDryRun: "Ch\u1EA1y th\u1EED: ch\u1EC9 b\xE1o c\xE1o s\u1EBD l\u01B0u tr\u1EEF g\xEC, kh\xF4ng l\u01B0u tr\u1EEF th\u1EADt",
     aaSave: "L\u01B0u",
     aaSaving: "\u0110ang l\u01B0u\u2026",
@@ -2897,6 +2905,7 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
     skipActive: true,
     archiveRunning: false,
     archiveBlank: true,
+    deleteBranch: false,
     dryRun: false,
     maxPerPass: 50
   };
@@ -3079,6 +3088,18 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
         { className: "ph-check-row" },
         h("input", {
           type: "checkbox",
+          checked: settings.deleteBranch,
+          disabled: disabled || !settings.enabled,
+          onChange: (event) => props.onChange({ deleteBranch: event.target.checked })
+        }),
+        h("span", null, t("aaDeleteBranch"))
+      ),
+      h("p", { className: "ph-hint" }, t("aaDeleteBranchHint")),
+      h(
+        "label",
+        { className: "ph-check-row" },
+        h("input", {
+          type: "checkbox",
           checked: settings.dryRun,
           disabled: disabled || !settings.enabled,
           onChange: (event) => props.onChange({ dryRun: event.target.checked })
@@ -3111,6 +3132,18 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
           active: props.last.activeCount
         })
       ),
+      settings.enabled && settings.deleteBranch && props.last !== null && props.last.dryRun !== true ? h("p", { className: "ph-hint" }, t("aaBranchResult", {
+        deleted: props.last.branchDeletedCount ?? 0,
+        kept: props.last.branchFailedCount ?? 0
+      })) : null,
+      settings.enabled && settings.deleteBranch && props.last !== null && props.last.dryRun !== true ? (props.last.branchFailed ?? []).slice(0, 5).map((failure) => h(
+        "p",
+        { className: "ph-hint" },
+        `\u2022 ${t("aaBranchKept", {
+          branch: failure.branch ?? failure.sessionId,
+          error: failure.error
+        })}`
+      )) : null,
       settings.enabled ? null : h("p", { className: "ph-hint" }, t("aaOffHint")),
       h("p", { className: "ph-hint" }, t("aaRestoreHint")),
       props.error.length > 0 ? h("p", { className: "ph-error-text" }, props.error) : null,
