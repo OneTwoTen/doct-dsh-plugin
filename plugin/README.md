@@ -897,9 +897,9 @@ Cấu hình trong `cordis.patch.yml`:
 
 ## 13. MCP server — agent khác gọi vào DSH
 
-Plugin có thể phơi DSH thành một **MCP server** để Claude Code, Codex, Cursor, Gemini CLI, Cline…
-giao việc cho DSH. Mỗi task là một Session DSH thật, nên bạn **thấy và tiếp quản được trong GUI**.
-Server chỉ chạy trên loopback và **mặc định tắt**.
+Plugin có thể phơi DSH thành một **MCP server** để Claude Code, Codex, Cursor, Gemini CLI, Cline,
+Google Antigravity… giao việc cho DSH. Mỗi task là một Session DSH thật, nên bạn **thấy và tiếp
+quản được trong GUI**. Server chỉ chạy trên loopback và **mặc định tắt**.
 
 ### Bật
 
@@ -976,6 +976,26 @@ $token = (Get-Content "$env:USERPROFILE\.dsh\personal-hub\mcp\token").Trim()
 Invoke-RestMethod -Uri $endpoint.url -Method Post -Headers @{ Authorization = "Bearer $token" } `
   -ContentType 'application/json' -Body '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
+
+#### Google Antigravity
+
+Antigravity nhận MCP server **Streamable HTTP** qua `serverUrl` (không dùng `httpUrl`/`sseUrl`), cấu
+hình ở `~/.gemini/config/mcp_config.json` (toàn cục) hoặc `<workspace>/.agents/mcp_config.json`:
+
+```jsonc
+{ "mcpServers": { "dsh": {
+  "serverUrl": "http://127.0.0.1:<cổng>/mcp",
+  "headers": { "Authorization": "Bearer <token>" },
+  "timeoutSeconds": 600      // mặc định 180s mỗi tool call
+} } }
+```
+
+Antigravity lazy-load tool và gọi qua `call_mcp_tool` với `ServerName: "dsh"`, nên cần nạp thêm bộ
+quy tắc điều phối để agent chính giao việc cho DSH thay vì tự đọc/sửa code: dán
+[`docs/antigravity-global-rules.md`](../docs/antigravity-global-rules.md) vào
+`~/.gemini/AGENTS.md` (hoặc `~/.gemini/config/rules/*.md` kèm frontmatter `trigger: always_on`).
+Hướng dẫn đầy đủ — cấu hình, nạp quy tắc, kiểm tra và lỗi thường gặp:
+[`docs/huong-dan-antigravity-mcp.md`](../docs/huong-dan-antigravity-mcp.md).
 
 ### An toàn
 
