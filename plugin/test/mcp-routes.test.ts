@@ -43,6 +43,7 @@ const CATALOG: McpCatalogView = {
  */
 function mountFeature(options: {
   settings?: Partial<McpSettingsView>
+  cleanupSettings?: Partial<McpCleanupStateView['settings']>
   catalog?: McpCatalogView
   catalogThrows?: boolean
   withConfigEditor?: boolean
@@ -108,10 +109,12 @@ function mountFeature(options: {
       archiveSession: true,
       removeWorktree: true,
       deleteBranch: true,
+      ...options.cleanupSettings,
     },
     last: null,
   }
   const cleanupRuns: Array<{ dryRun?: boolean; sessionIds?: string[] }> = []
+  const appliedCleanup: McpCleanupStateView['settings'][] = []
   const deps: McpRouteDeps = {
     logger: quietLogger,
     settings: () => settings,
@@ -126,6 +129,10 @@ function mountFeature(options: {
     server: () => server,
     cleanup: {
       state: async () => cleanupState,
+      applySettings: (next) => {
+        cleanupState.settings = next
+        appliedCleanup.push(next)
+      },
       run: async (request) => {
         cleanupRuns.push(request)
         const report: McpCleanupReport = {
@@ -147,6 +154,7 @@ function mountFeature(options: {
     routes,
     edits,
     applied,
+    appliedCleanup,
     cleanupRuns,
     dispose,
     row: () => row,
@@ -280,6 +288,77 @@ test('an effort-only edit keeps the configured route', async () => {
     model: 'deepseek-v4-flash',
     reasoningEffort: 'low',
   }])
+  feature.dispose()
+})
+
+test('cleanupSet turns the schedule on and writes only the cleanup keys', async () => {
+  const feature = mountFeature({ cleanupSettings: { enabled: false, afterHours: 24 } })
+  const answer = await feature.call('cleanupSet', { enabled: true })
+  assert.equal(answer.ok, true)
+  assert.equal(answer.value.cleanup.settings.enabled, true)
+  assert.equal(answer.value.cleanup.settings.afterHours, 24)
+  assert.deepEqual(feature.appliedCleanup, [{
+    enabled: true,
+    afterHours: 24,
+    archiveSession: true,
+    removeWorktree: true,
+    deleteBranch: true,
+  }])
+  const row = feature.row() as Record<string, any>
+  assert.equal(row.mcp.cleanup.enabled, true)
+  assert.equal(row.mcp.cleanup.afterHours, 24)
+  assert.equal(row.mcp.enabled, true)
+  assert.equal(row.mcp.port, 1234)
+  assert.equal(row.mcp.unknownKey, 'kept')
+  assert.deepEqual(row.telegram, { token: 'kept' })
+  assert.deepEqual(row.git, { merged: { enabled: true } })
+  feature.dispose()
+})
+
+test('cleanupSet keeps a rule it did not edit and preserves the existing row', async () => {
+  const feature = mountFeature({
+    cleanupSettings: { enabled: false, afterHours: 24 },
+    row: {
+      mcp: {
+        enabled: true,
+        cleanup: { enabled: false, afterHours: 24, checkMs: 600000, stopActivity: true, custom: 'kept' },
+      },
+    },
+  })
+  const answer = await feature.call('cleanupSet', { afterHours: 6 })
+  assert.equal(answer.ok, true)
+  assert.equal(answer.value.cleanup.settings.enabled, false)
+  assert.equal(answer.value.cleanup.settings.afterHours, 6)
+  const row = feature.row() as Record<string, any>
+  assert.equal(row.mcp.cleanup.enabled, false)
+  assert.equal(row.mcp.cleanup.afterHours, 6)
+  assert.equal(row.mcp.cleanup.checkMs, 600000)
+  assert.equal(row.mcp.cleanup.stopActivity, true)
+  assert.equal(row.mcp.cleanup.custom, 'kept')
+  feature.dispose()
+})
+
+test('cleanupSet refuses a payload the Host cannot read', async () => {
+  const feature = mountFeature()
+  const wrongSwitch = await feature.call('cleanupSet', { enabled: 'yes' })
+  assert.equal(wrongSwitch.ok, false)
+  assert.equal(wrongSwitch.error?.code, 'input/invalid')
+  const fraction = await feature.call('cleanupSet', { afterHours: 1.5 })
+  assert.equal(fraction.ok, false)
+  assert.equal(fraction.error?.code, 'input/invalid')
+  const negative = await feature.call('cleanupSet', { afterHours: -1 })
+  assert.equal(negative.ok, false)
+  assert.equal(negative.error?.code, 'input/invalid')
+  assert.equal(feature.edits.length, 0)
+  feature.dispose()
+})
+
+test('an unchanged cleanup form does not reload the plugin row', async () => {
+  const feature = mountFeature({ cleanupSettings: { enabled: true, afterHours: 24 } })
+  const answer = await feature.call('cleanupSet', { enabled: true, afterHours: 24 })
+  assert.equal(answer.ok, true)
+  assert.equal(feature.edits.length, 0)
+  assert.equal(feature.appliedCleanup.length, 0)
   feature.dispose()
 })
 

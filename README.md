@@ -34,8 +34,8 @@ Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
   bộ, theo dõi, lấy kết quả, huỷ, và **dọn dẹp** chat/worktree/nhánh do MCP tạo. Mỗi task là một
   phiên DSH nên hiện và tiếp quản được trong GUI; server chỉ loopback, mặc định tắt, có token riêng.
   **Model mặc định cho task MCP** chọn được trong thẻ cấu hình của plugin (hoặc
-  `mcp.provider`/`mcp.model` trong YAML); thẻ có nút dọn dẹp và YAML có `mcp.cleanup` để dọn tự
-  động. Nghiên cứu/thiết kế:
+  `mcp.provider`/`mcp.model` trong YAML); thẻ có nút dọn dẹp, công tắc **Tự động dọn dẹp** kèm số
+  giờ, và YAML vẫn có `mcp.cleanup` cho cùng cấu hình. Nghiên cứu/thiết kế:
   [`docs/nghien-cuu-dsh-mcp-server.md`](docs/nghien-cuu-dsh-mcp-server.md); hướng dẫn Antigravity:
   [`docs/huong-dan-antigravity-mcp.md`](docs/huong-dan-antigravity-mcp.md).
 - **Tiếng Việt cho giao diện DSH** — thêm ngôn ngữ `vi` vào Settings → General → Language và đăng

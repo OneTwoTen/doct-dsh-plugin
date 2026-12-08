@@ -167,6 +167,7 @@ function createTools(options: { defaultModel?: () => McpModelSelection | undefin
     },
     start() {},
     stop() {},
+    dispose() {},
   }
   const tools = createMcpTools({
     driver,

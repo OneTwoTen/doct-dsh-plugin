@@ -76,8 +76,10 @@ export interface McpCleanup {
   runDue(): Promise<McpCleanupReport | null>
   /** Start the automatic pass. */
   start(): void
-  /** Stop the automatic pass. */
+  /** Stop the automatic pass, keeping the runner ready to start again. */
   stop(): void
+  /** Stop the automatic pass for good; called when the feature unmounts. */
+  dispose(): void
 }
 
 /** Everything the cleanup runner is built from. */
@@ -293,6 +295,10 @@ export function createMcpCleanup({ registry, runtime, settings, logger, now = Da
       )
     },
     stop(): void {
+      if (timer !== undefined) clearInterval(timer)
+      timer = undefined
+    },
+    dispose(): void {
       disposed = true
       if (timer !== undefined) clearInterval(timer)
       timer = undefined

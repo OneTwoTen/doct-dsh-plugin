@@ -602,6 +602,12 @@
     mcpCleanupPending: "{count} MCP-created chat(s) finished and can be cleaned.",
     mcpCleanupAuto: "Automatic cleanup runs {hours} hour(s) after a task finishes.",
     mcpCleanupAutoOff: "Automatic cleanup is off; this button cleans now.",
+    mcpCleanupAutoLabel: "Automatic cleanup",
+    mcpCleanupAfterHours: "Clean after (hours)",
+    mcpCleanupAfterHoursHint: "0 cleans a chat as soon as its task finishes.",
+    mcpCleanupSave: "Save cleanup",
+    mcpCleanupSaved: "Cleanup settings saved.",
+    mcpCleanupSaveFailed: "Cannot save cleanup settings: {message}",
     mcpCleanupHint: "Cleanup archives the chat (it stays restorable), removes its worktree, and deletes the local branch only when that branch holds no unmerged commits. A checkout with uncommitted work is kept.",
     mcpCleanupRun: "Clean up now",
     mcpCleanupRunning: "Cleaning up\u2026",
@@ -1170,6 +1176,12 @@
     mcpCleanupPending: "{count} chat do MCP t\u1EA1o \u0111\xE3 xong v\xE0 c\xF3 th\u1EC3 d\u1ECDn d\u1EB9p.",
     mcpCleanupAuto: "T\u1EF1 \u0111\u1ED9ng d\u1ECDn d\u1EB9p sau {hours} gi\u1EDD k\u1EC3 t\u1EEB khi task xong.",
     mcpCleanupAutoOff: "T\u1EF1 \u0111\u1ED9ng d\u1ECDn d\u1EB9p \u0111ang t\u1EAFt; n\xFAt n\xE0y d\u1ECDn ngay.",
+    mcpCleanupAutoLabel: "T\u1EF1 \u0111\u1ED9ng d\u1ECDn d\u1EB9p",
+    mcpCleanupAfterHours: "D\u1ECDn sau (gi\u1EDD)",
+    mcpCleanupAfterHoursHint: "0 l\xE0 d\u1ECDn ngay khi task xong.",
+    mcpCleanupSave: "L\u01B0u d\u1ECDn d\u1EB9p",
+    mcpCleanupSaved: "\u0110\xE3 l\u01B0u c\xE0i \u0111\u1EB7t d\u1ECDn d\u1EB9p.",
+    mcpCleanupSaveFailed: "Kh\xF4ng l\u01B0u \u0111\u01B0\u1EE3c c\xE0i \u0111\u1EB7t d\u1ECDn d\u1EB9p: {message}",
     mcpCleanupHint: "D\u1ECDn d\u1EB9p s\u1EBD l\u01B0u tr\u1EEF chat (v\u1EABn kh\xF4i ph\u1EE5c \u0111\u01B0\u1EE3c), xo\xE1 worktree c\u1EE7a chat, v\xE0 ch\u1EC9 xo\xE1 nh\xE1nh local khi nh\xE1nh \u0111\xF3 kh\xF4ng c\xF2n commit ch\u01B0a g\u1ED9p. Worktree c\xF2n thay \u0111\u1ED5i ch\u01B0a commit s\u1EBD \u0111\u01B0\u1EE3c gi\u1EEF l\u1EA1i.",
     mcpCleanupRun: "D\u1ECDn d\u1EB9p ngay",
     mcpCleanupRunning: "\u0110ang d\u1ECDn d\u1EB9p\u2026",
@@ -1288,6 +1300,7 @@
       state: (payload) => call("state", payload),
       catalog: (payload) => call("catalog", payload),
       settingsSet: (payload) => call("settingsSet", payload),
+      cleanupSet: (payload) => call("cleanupSet", payload),
       cleanup: (payload) => call("cleanup", payload)
     };
   }
@@ -3215,6 +3228,11 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
     if (slash <= 0 || slash === value.length - 1) return void 0;
     return { provider: value.slice(0, slash), model: value.slice(slash + 1) };
   }
+  var MAX_CLEANUP_HOURS = 8760;
+  function clampHours(value) {
+    if (!Number.isFinite(value)) return 0;
+    return Math.min(MAX_CLEANUP_HOURS, Math.max(0, Math.round(value)));
+  }
   function findModel(groups, provider, model) {
     return groups.find((group) => group.id === provider)?.models.find((candidate) => candidate.id === model);
   }
@@ -3225,6 +3243,8 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
     const [catalogError, setCatalogError] = useState("");
     const [draft, setDraft] = useState(void 0);
     const [dirty, setDirty] = useState(false);
+    const [cleanupDraft, setCleanupDraft] = useState(void 0);
+    const [cleanupDirty, setCleanupDirty] = useState(false);
     const [busy, setBusy] = useState("");
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
@@ -3273,9 +3293,22 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
       if (loaded === void 0 || dirty) return;
       setDraft(draftOf2(loaded.settings));
     }, [loaded, dirty]);
+    useEffect(() => {
+      if (loaded === void 0 || cleanupDirty) return;
+      setCleanupDraft(loaded.cleanup.settings);
+    }, [loaded, cleanupDirty]);
     const changeDraft = (patch) => {
       setDraft((current) => ({ ...current ?? draftOf2(emptyMcpCardState().settings), ...patch }));
       setDirty(true);
+      setNotice("");
+      setError("");
+    };
+    const changeCleanupDraft = (patch) => {
+      setCleanupDraft((current) => ({
+        ...current ?? loaded?.cleanup.settings ?? emptyMcpCardState().cleanup.settings,
+        ...patch
+      }));
+      setCleanupDirty(true);
       setNotice("");
       setError("");
     };
@@ -3298,6 +3331,35 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
             setNotice(t("mcpSaved"));
           } else {
             setError(t("mcpSaveFailed", { message: messageOf(failure) }));
+          }
+        } finally {
+          setBusy("");
+        }
+      })();
+    };
+    const saveCleanup = () => {
+      const value = cleanupDraft ?? loaded?.cleanup.settings;
+      if (value === void 0) return;
+      setBusy("cleanupSettings");
+      setError("");
+      setNotice("");
+      void (async () => {
+        try {
+          const answer = await api.cleanupSet({
+            enabled: value.enabled,
+            afterHours: value.afterHours
+          });
+          setLoaded((current) => current === void 0 ? current : { ...current, cleanup: answer.cleanup });
+          setCleanupDraft(answer.cleanup.settings);
+          setCleanupDirty(false);
+          setNotice(t("mcpCleanupSaved"));
+        } catch (failure) {
+          const code = codeOf(failure);
+          if (code === "connection/failed" || code === "connection/empty") {
+            setCleanupDirty(false);
+            setNotice(t("mcpCleanupSaved"));
+          } else {
+            setError(t("mcpCleanupSaveFailed", { message: messageOf(failure) }));
           }
         } finally {
           setBusy("");
@@ -3343,6 +3405,10 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
       onDraft: changeDraft,
       onSave: save,
       onReloadCatalog: () => void reloadCatalog(),
+      cleanupDraft: cleanupDraft ?? loaded.cleanup.settings,
+      cleanupDirty,
+      onCleanupDraft: changeCleanupDraft,
+      onCleanupSave: saveCleanup,
       onCleanup: runCleanup
     });
   }
@@ -3357,6 +3423,9 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
     const effortKnown = draft.reasoningEffort.length === 0 || efforts.some((effort) => effort.id === draft.reasoningEffort);
     const disabled = !state.writable || props.busy.length > 0;
     const cleanup = state.cleanup ?? emptyMcpCardState().cleanup;
+    const cleanupSettings = props.cleanupDraft ?? cleanup.settings;
+    const cleanupChanged = props.cleanupDirty === true;
+    const cleanupSaving = props.busy === "cleanupSettings";
     const cleanupBusy = props.busy === "cleanup";
     const status = describeServer(state, t);
     const chooseModel = (event) => {
@@ -3472,12 +3541,50 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
       h(
         "p",
         { className: "ph-hint" },
-        cleanup.settings.enabled ? t("mcpCleanupAuto", { hours: cleanup.settings.afterHours }) : t("mcpCleanupAutoOff")
+        cleanupSettings.enabled ? t("mcpCleanupAuto", { hours: cleanupSettings.afterHours }) : t("mcpCleanupAutoOff")
+      ),
+      h(
+        "label",
+        { className: "ph-check-row" },
+        h("input", {
+          type: "checkbox",
+          checked: cleanupSettings.enabled,
+          disabled,
+          onChange: (event) => {
+            if (!disabled) props.onCleanupDraft?.({ enabled: event?.target?.checked === true });
+          }
+        }),
+        h("span", null, t("mcpCleanupAutoLabel"))
+      ),
+      h(
+        "label",
+        { className: "ph-field" },
+        h("span", { className: "ph-field-label" }, t("mcpCleanupAfterHours")),
+        h("input", {
+          className: "ph-input",
+          type: "number",
+          min: 0,
+          max: MAX_CLEANUP_HOURS,
+          value: cleanupSettings.afterHours,
+          disabled: disabled || !cleanupSettings.enabled,
+          onChange: (event) => {
+            if (!disabled) props.onCleanupDraft?.({ afterHours: clampHours(Number(event?.target?.value)) });
+          }
+        }),
+        h("span", { className: "ph-hint" }, t("mcpCleanupAfterHoursHint"))
       ),
       h("p", { className: "ph-hint" }, t("mcpCleanupHint")),
       h(
         "div",
-        { className: "ph-row" },
+        { style: { display: "flex", gap: "6px", flexWrap: "wrap" } },
+        h("button", {
+          className: "ph-primary",
+          type: "button",
+          disabled: disabled || !cleanupChanged,
+          onClick: () => {
+            if (!disabled && cleanupChanged) props.onCleanupSave?.();
+          }
+        }, cleanupSaving ? t("saving") : t("mcpCleanupSave")),
         h("button", {
           className: "ph-button",
           type: "button",

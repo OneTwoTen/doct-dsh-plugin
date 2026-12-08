@@ -995,10 +995,10 @@ việc là để lại 20 chat, 20 checkout và 20 nhánh. Có ba cách dọn:
 
 - **Agent gọi `dsh_cleanup`** sau khi xong việc, với `task_ids` của nó (hoặc `session_ids`,
   hoặc `all: true`). `dry_run: true` để xem trước.
-- **Thẻ cấu hình MCP** có mục *Dọn dẹp chat do MCP tạo*: đếm số chat đã xong, nút **Dọn dẹp ngay**,
-  và dòng tóm tắt lần gần nhất.
-- **Tự động**: bật `mcp.cleanup.enabled`; mỗi `checkMs` plugin dọn những chat đã xong từ
-  `afterHours` giờ trở lên.
+- **Thẻ cấu hình MCP** có mục *Dọn dẹp chat do MCP tạo*: đếm số chat đã xong, công tắc **Tự động
+  dọn dẹp** kèm số giờ, nút **Lưu dọn dẹp**, nút **Dọn dẹp ngay**, và dòng tóm tắt lần gần nhất.
+- **Tự động**: bật công tắc đó trong thẻ (hoặc `mcp.cleanup.enabled` trong YAML); mỗi `checkMs`
+  plugin dọn những chat đã xong từ `afterHours` giờ trở lên.
 
 Quy tắc an toàn:
 

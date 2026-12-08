@@ -10606,6 +10606,10 @@ function createMcpCleanup({ registry, runtime, settings, logger, now = Date.now 
       );
     },
     stop() {
+      if (timer !== void 0) clearInterval(timer);
+      timer = void 0;
+    },
+    dispose() {
       disposed = true;
       if (timer !== void 0) clearInterval(timer);
       timer = void 0;
@@ -12094,7 +12098,7 @@ function messageOf12(error) {
 
 // src/features/mcp-routes.ts
 var MCP_PATH_PREFIX = "/api/personal-hub-mcp";
-var MCP_ENDPOINTS = ["state", "catalog", "settingsSet", "cleanup"];
+var MCP_ENDPOINTS = ["state", "catalog", "settingsSet", "cleanupSet", "cleanup"];
 var ROW_PACKAGE2 = "@onetwoten/doct-dsh-plugin";
 var MAX_ID = 200;
 var MAX_EFFORT = 100;
@@ -12182,6 +12186,8 @@ async function dispatch2(ctx, deps, endpoint, payload) {
         return { ok: true, value: await catalogOf(deps) };
       case "settingsSet":
         return { ok: true, value: await settingsSet2(ctx, deps, payload) };
+      case "cleanupSet":
+        return { ok: true, value: await cleanupSet(ctx, deps, payload) };
       case "cleanup":
         return { ok: true, value: await cleanupRun(deps, payload) };
       default:
@@ -12266,6 +12272,47 @@ async function settingsSet2(ctx, deps, payload) {
   }
   return { settings: next };
 }
+async function cleanupSet(ctx, deps, payload) {
+  const editor = editorOf2(ctx);
+  if (editor === void 0) {
+    throw new ProtocolError("config/unavailable", "This build cannot edit configuration from the UI");
+  }
+  const current = await deps.cleanup.state();
+  const next = mergeCleanup(current.settings, payload);
+  if (sameCleanup(current.settings, next)) return { cleanup: current };
+  const entry = editor.entries().find((row) => row?.options?.name === ROW_PACKAGE2);
+  if (entry === void 0) {
+    throw new ProtocolError("config/unknown-entry", "The plugin row is missing from this profile configuration");
+  }
+  await editor.edit(entry, (raw) => writeCleanupRow(raw, next));
+  try {
+    deps.cleanup.applySettings(next);
+  } catch (error) {
+    deps.logger.warn("mcp: the saved cleanup settings could not be adopted in place: %s", messageOf13(error));
+  }
+  return { cleanup: { ...current, settings: next } };
+}
+function mergeCleanup(current, payload) {
+  const enabled = payload.enabled === void 0 ? current.enabled : asBoolean2(payload.enabled, "enabled");
+  const afterHours = payload.afterHours === void 0 ? current.afterHours : wholeNumber(payload.afterHours, "afterHours", 0, 8760);
+  return { ...current, enabled, afterHours };
+}
+function asBoolean2(value, name2) {
+  if (typeof value !== "boolean") throw new ProtocolError("input/invalid", `${name2} must be true or false`);
+  return value;
+}
+function wholeNumber(value, name2, min, max) {
+  if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value)) {
+    throw new ProtocolError("input/invalid", `${name2} must be a whole number`);
+  }
+  if (value < min || value > max) {
+    throw new ProtocolError("input/invalid", `${name2} must be between ${min} and ${max}`);
+  }
+  return value;
+}
+function sameCleanup(left, right) {
+  return left.enabled === right.enabled && left.afterHours === right.afterHours;
+}
 function editorOf2(ctx) {
   const service = ctx.get("configEditor");
   return service !== void 0 && typeof service.edit === "function" && typeof service.entries === "function" ? service : void 0;
@@ -12299,6 +12346,21 @@ function writeRow2(raw, settings) {
       provider: settings.provider,
       model: settings.model,
       reasoningEffort: settings.reasoningEffort
+    }
+  };
+}
+function writeCleanupRow(raw, settings) {
+  const row = record2(raw);
+  const mcp = record2(row.mcp);
+  return {
+    ...row,
+    mcp: {
+      ...mcp,
+      cleanup: {
+        ...record2(mcp.cleanup),
+        enabled: settings.enabled,
+        afterHours: settings.afterHours
+      }
     }
   };
 }
@@ -12434,12 +12496,18 @@ function mountMcpServer(ctx, config, deps) {
     server: serverView,
     cleanup: {
       state: cleanupState,
+      applySettings: (next) => {
+        cleanupSettings.enabled = next.enabled;
+        cleanupSettings.afterHours = next.afterHours;
+        if (cleanupSettings.enabled) cleanupRunner?.start();
+        else cleanupRunner?.stop();
+      },
       run: async (request) => await cleanupRunner.run(request)
     }
   });
   void registryReady.then(() => cleanupRunner?.start());
   const shutdown = () => {
-    cleanupRunner?.stop();
+    cleanupRunner?.dispose();
     routesDisposer();
     manager.dispose();
   };
@@ -12576,7 +12644,7 @@ function mountMcpServer(ctx, config, deps) {
   return () => {
     if (disposed) return;
     disposed = true;
-    cleanupRunner?.stop();
+    cleanupRunner?.dispose();
     routesDisposer();
     void ready.then(() => teardown()).catch((error) => {
       logger.warn("mcp: teardown failed: %s", messageOf14(error));

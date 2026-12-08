@@ -1295,6 +1295,14 @@ export interface McpServerStatusView {
   tasks: { total: number; running: number }
 }
 
+/** One automatic-cleanup edit from the MCP card. */
+export interface McpCleanupSettingsPatch {
+  /** Whether finished MCP chats are cleaned without a manual call. */
+  enabled?: boolean
+  /** Hours after a task finished before it is cleaned; 0 cleans as soon as it finishes. */
+  afterHours?: number
+}
+
 /** What one MCP cleanup pass may do to a chat it created. */
 export interface McpCleanupSettingsView {
   /** Whether automatic cleanup runs. */
@@ -1373,6 +1381,7 @@ export interface McpApi {
   state(payload?: Record<string, never>): Promise<McpCardState>
   catalog(payload?: Record<string, never>): Promise<McpCatalogView>
   settingsSet(payload: McpSettingsPatch): Promise<{ settings: McpSettingsView }>
+  cleanupSet(payload: McpCleanupSettingsPatch): Promise<{ cleanup: McpCleanupStateView }>
   cleanup(payload?: McpCleanupCall): Promise<McpCleanupReport>
 }
 
