@@ -98,13 +98,15 @@ export function sessionCheckouts(record: Partial<WorktreeRecord> | null | undefi
  */
 export async function removeSessionCheckouts(
   runner: GitRunner,
-  { checkouts, timeoutMs, force = false, protectCommits = true, signal }: {
+  { checkouts, timeoutMs, force = false, protectCommits = true, deleteBranch = true, signal }: {
     checkouts: readonly SessionCheckout[]
     timeoutMs?: number
     /** Remove even a checkout holding uncommitted work. */
     force?: boolean
     /** Keep a branch that still has commits its base never received. */
     protectCommits?: boolean
+    /** Delete the checkout's local branch; off keeps the branch even when the checkout is gone. */
+    deleteBranch?: boolean
     signal?: AbortSignal
   },
 ): Promise<SessionCheckoutRemoval[]> {
@@ -119,7 +121,9 @@ export async function removeSessionCheckouts(
       })
       continue
     }
-    const ahead = protectCommits ? await commitsAhead(runner, checkout, timeoutMs, signal) : 0
+    // A branch that is already safe from deletion needs no commit check: the
+    // checkout can go while the branch keeps its work.
+    const ahead = protectCommits && deleteBranch ? await commitsAhead(runner, checkout, timeoutMs, signal) : 0
     if (ahead > 0) {
       results.push({
         ...checkout,
@@ -134,7 +138,7 @@ export async function removeSessionCheckouts(
         repoRoot: checkout.repositoryRoot,
         path: checkout.path,
         branch: checkout.branch,
-        deleteBranch: true,
+        deleteBranch,
         force,
         timeoutMs,
         signal,
@@ -142,13 +146,14 @@ export async function removeSessionCheckouts(
       const named = checkout.branch.length > 0
       // A branch already absent is a success, not a refusal: older records can
       // outlive a hand-deleted branch, and the checkout is gone either way.
-      const branchDeleted = removal.branchDeleted || (named && !(await branchExists(runner, checkout, timeoutMs, signal)))
+      const branchDeleted = deleteBranch
+        && (removal.branchDeleted || (named && !(await branchExists(runner, checkout, timeoutMs, signal))))
       results.push({
         ...checkout,
         removed: removal.removed,
         branchDeleted,
         // A record that names no branch kept nothing: there was nothing to delete.
-        ...(named && !branchDeleted ? { reason: 'Git refused to delete the branch' } : {}),
+        ...(deleteBranch && named && !branchDeleted ? { reason: 'Git refused to delete the branch' } : {}),
       })
     } catch (error) {
       const failure = error instanceof Error ? error : new Error(String(error))

@@ -9,6 +9,7 @@
 import type { ChangeSummary, SessionEvent } from '../turn-report.ts'
 import { assistantText, isAppendEvent } from '../turn-report.ts'
 import type { McpModelSelection, McpSessionDriver } from './driver.ts'
+import type { McpSessionRegistry } from './sessions.ts'
 import type { Logger } from '../../host/dsh.ts'
 
 /** Every state a task may be in. */
@@ -132,6 +133,10 @@ export interface McpTaskManagerOptions {
   waitTimeoutMs: number
   /** Route new Sessions run when the caller names none; absent keeps the Session default. */
   defaultModel?: McpModelSelection
+  /** Durable record of the Sessions this server created, so cleanup survives a restart. */
+  history?: McpSessionRegistry
+  /** Called after a task settles, so automatic cleanup can run without waiting for its own tick. */
+  onTaskFinished?: () => void
   now?: () => number
   newId?: () => string
   /** Pause used between `needs_input` polls; injected so tests stay instant. */
@@ -157,6 +162,8 @@ export class McpTaskManager {
   readonly #now: () => number
   readonly #newId: () => string
   readonly #sleep: (ms: number) => Promise<void>
+  readonly #history: McpSessionRegistry | undefined
+  readonly #onTaskFinished: (() => void) | undefined
   /** Configured default route, adopted live when the card saves an edit. */
   #defaultModel: McpModelSelection | undefined
 
@@ -183,6 +190,8 @@ export class McpTaskManager {
     this.#now = options.now ?? Date.now
     this.#newId = options.newId ?? defaultId
     this.#sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms).unref?.()))
+    this.#history = options.history
+    this.#onTaskFinished = options.onTaskFinished
     this.#defaultModel = usableSelection(options.defaultModel)
   }
 
@@ -376,6 +385,7 @@ export class McpTaskManager {
         this.#logger.warn('mcp: cancel failed: %s', messageOf(error))
       }
     }
+    await this.#recordFinish(task)
     this.#notify()
     return this.snapshot(task)
   }
@@ -460,6 +470,9 @@ export class McpTaskManager {
       })).sessionId
       task.sessionId = sessionId
       this.#bySession.set(sessionId, task.id)
+      // Only a Session this server created belongs to us; one the caller passed
+      // in already has an owner, and cleanup must not archive it later.
+      if (task.requestedSessionId === undefined) await this.#remember(task)
       if (task.provider !== undefined && task.model !== undefined) {
         await this.#driver.selectModel({
           sessionId,
@@ -489,11 +502,11 @@ export class McpTaskManager {
       })
       await this.#pumpUntilSettled(task, signal)
       if (signal.aborted) return
-      this.#finish(task, 'completed', 'idle')
+      await this.#finish(task, 'completed', 'idle')
     } catch (error) {
       if (signal.aborted) return
       this.#logger.warn('mcp: task %s failed: %s', task.id, messageOf(error))
-      this.#finish(task, 'failed', messageOf(error))
+      await this.#finish(task, 'failed', messageOf(error))
     } finally {
       this.#active.delete(task.id)
       if (task.sessionId.length > 0) this.#bySession.delete(task.sessionId)
@@ -588,7 +601,7 @@ export class McpTaskManager {
   }
 
   /** Mark a task terminal and settle its summary. */
-  #finish(task: McpTask, status: 'completed' | 'failed', reason: string): void {
+  async #finish(task: McpTask, status: 'completed' | 'failed', reason: string): Promise<void> {
     task.status = status
     task.reason = reason
     task.finishedAt = this.#now()
@@ -599,7 +612,47 @@ export class McpTaskManager {
     } else {
       task.error = reason
     }
+    // Wake waiters first: the durable record is bookkeeping, not progress.
     this.#notify()
+    await this.#recordFinish(task)
+  }
+
+  /**
+   * Write one Session's creation into the durable record.
+   *
+   * The record is a convenience for cleanup, never a reason to fail work, so a
+   * read-only home logs a warning and the task continues.
+   *
+   * @param task the task whose Session was just created.
+   */
+  async #remember(task: McpTask): Promise<void> {
+    if (this.#history === undefined || task.sessionId.length === 0) return
+    try {
+      await this.#history.record({
+        sessionId: task.sessionId,
+        taskId: task.id,
+        title: task.title,
+        cwd: task.cwd,
+        createdAt: this.#now(),
+      })
+    } catch (error) {
+      this.#logger.warn('mcp: cannot record Session %s for cleanup: %s', task.sessionId, messageOf(error))
+    }
+  }
+
+  /** Write one Session's terminal status into the durable record. */
+  async #recordFinish(task: McpTask): Promise<void> {
+    if (this.#history === undefined || task.sessionId.length === 0) return
+    try {
+      await this.#history.finish(task.sessionId, task.status, task.finishedAt ?? this.#now())
+    } catch (error) {
+      this.#logger.warn('mcp: cannot record the end of Session %s: %s', task.sessionId, messageOf(error))
+    }
+    try {
+      this.#onTaskFinished?.()
+    } catch (error) {
+      this.#logger.warn('mcp: the task-finished hook failed: %s', messageOf(error))
+    }
   }
 
   /** Read the changed-file summary at the last workspace cursor. */

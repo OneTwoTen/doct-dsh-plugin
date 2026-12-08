@@ -572,7 +572,7 @@
     webRemoteStateDisconnected: "Disconnected",
     /* MCP server */
     mcpTitle: "MCP server",
-    mcpSummary: "Other coding agents call this DSH through a local MCP server; pick the model their tasks run.",
+    mcpSummary: "Other coding agents call this DSH through a local MCP server; pick the model their tasks run and clean up the chats they leave.",
     mcpStateDisabled: "MCP server is off. Turn it on in the plugin configuration, then reload.",
     mcpStateStarting: "Starting\u2026",
     mcpStateListening: "Listening at {url}",
@@ -597,6 +597,17 @@
     mcpSave: "Save MCP settings",
     mcpSaved: "MCP settings saved.",
     mcpSaveFailed: "Cannot save MCP settings: {message}",
+    mcpCleanupTitle: "Cleanup of MCP chats",
+    mcpCleanupEmpty: "No MCP-created chat is waiting for cleanup.",
+    mcpCleanupPending: "{count} MCP-created chat(s) finished and can be cleaned.",
+    mcpCleanupAuto: "Automatic cleanup runs {hours} hour(s) after a task finishes.",
+    mcpCleanupAutoOff: "Automatic cleanup is off; this button cleans now.",
+    mcpCleanupHint: "Cleanup archives the chat (it stays restorable), removes its worktree, and deletes the local branch only when that branch holds no unmerged commits. A checkout with uncommitted work is kept.",
+    mcpCleanupRun: "Clean up now",
+    mcpCleanupRunning: "Cleaning up\u2026",
+    mcpCleanupDone: "Cleaned {count} MCP chat(s).",
+    mcpCleanupFailed: "Cleanup failed: {message}",
+    mcpCleanupLast: "Last pass: cleaned {cleaned}, skipped {skipped}, failed {failed}.",
     /* Automatic archive */
     aaTitle: "Automatic archive",
     aaSummary: "Archive chats nobody has written to for a while",
@@ -1129,7 +1140,7 @@
     webRemoteStateDisconnected: "\u0110\xE3 ng\u1EAFt k\u1EBFt n\u1ED1i",
     /* MCP server */
     mcpTitle: "MCP server",
-    mcpSummary: "Agent coding kh\xE1c g\u1ECDi v\xE0o DSH qua MCP server n\u1ED9i b\u1ED9; ch\u1ECDn model cho c\xE1c task c\u1EE7a h\u1ECD.",
+    mcpSummary: "Agent coding kh\xE1c g\u1ECDi v\xE0o DSH qua MCP server n\u1ED9i b\u1ED9; ch\u1ECDn model cho task c\u1EE7a h\u1ECD v\xE0 d\u1ECDn nh\u1EEFng chat h\u1ECD \u0111\u1EC3 l\u1EA1i.",
     mcpStateDisabled: "MCP server \u0111ang t\u1EAFt. B\u1EADt trong c\u1EA5u h\xECnh plugin r\u1ED3i t\u1EA3i l\u1EA1i.",
     mcpStateStarting: "\u0110ang kh\u1EDFi \u0111\u1ED9ng\u2026",
     mcpStateListening: "\u0110ang nghe t\u1EA1i {url}",
@@ -1154,6 +1165,17 @@
     mcpSave: "L\u01B0u c\u1EA5u h\xECnh MCP",
     mcpSaved: "\u0110\xE3 l\u01B0u c\u1EA5u h\xECnh MCP.",
     mcpSaveFailed: "Kh\xF4ng l\u01B0u \u0111\u01B0\u1EE3c c\u1EA5u h\xECnh MCP: {message}",
+    mcpCleanupTitle: "D\u1ECDn d\u1EB9p chat do MCP t\u1EA1o",
+    mcpCleanupEmpty: "Kh\xF4ng c\xF3 chat n\xE0o do MCP t\u1EA1o \u0111ang ch\u1EDD d\u1ECDn d\u1EB9p.",
+    mcpCleanupPending: "{count} chat do MCP t\u1EA1o \u0111\xE3 xong v\xE0 c\xF3 th\u1EC3 d\u1ECDn d\u1EB9p.",
+    mcpCleanupAuto: "T\u1EF1 \u0111\u1ED9ng d\u1ECDn d\u1EB9p sau {hours} gi\u1EDD k\u1EC3 t\u1EEB khi task xong.",
+    mcpCleanupAutoOff: "T\u1EF1 \u0111\u1ED9ng d\u1ECDn d\u1EB9p \u0111ang t\u1EAFt; n\xFAt n\xE0y d\u1ECDn ngay.",
+    mcpCleanupHint: "D\u1ECDn d\u1EB9p s\u1EBD l\u01B0u tr\u1EEF chat (v\u1EABn kh\xF4i ph\u1EE5c \u0111\u01B0\u1EE3c), xo\xE1 worktree c\u1EE7a chat, v\xE0 ch\u1EC9 xo\xE1 nh\xE1nh local khi nh\xE1nh \u0111\xF3 kh\xF4ng c\xF2n commit ch\u01B0a g\u1ED9p. Worktree c\xF2n thay \u0111\u1ED5i ch\u01B0a commit s\u1EBD \u0111\u01B0\u1EE3c gi\u1EEF l\u1EA1i.",
+    mcpCleanupRun: "D\u1ECDn d\u1EB9p ngay",
+    mcpCleanupRunning: "\u0110ang d\u1ECDn d\u1EB9p\u2026",
+    mcpCleanupDone: "\u0110\xE3 d\u1ECDn {count} chat MCP.",
+    mcpCleanupFailed: "Kh\xF4ng d\u1ECDn d\u1EB9p \u0111\u01B0\u1EE3c: {message}",
+    mcpCleanupLast: "L\u1EA7n g\u1EA7n nh\u1EA5t: \u0111\xE3 d\u1ECDn {cleaned}, b\u1ECF qua {skipped}, l\u1ED7i {failed}.",
     /* Tự động lưu trữ */
     aaTitle: "T\u1EF1 \u0111\u1ED9ng l\u01B0u tr\u1EEF",
     aaSummary: "L\u01B0u tr\u1EEF chat l\xE2u ng\xE0y kh\xF4ng c\xF3 tin nh\u1EAFn m\u1EDBi",
@@ -1265,7 +1287,8 @@
     return {
       state: (payload) => call("state", payload),
       catalog: (payload) => call("catalog", payload),
-      settingsSet: (payload) => call("settingsSet", payload)
+      settingsSet: (payload) => call("settingsSet", payload),
+      cleanup: (payload) => call("cleanup", payload)
     };
   }
   function createGitApi(call) {
@@ -3163,6 +3186,17 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
         url: null,
         lastError: null,
         tasks: { total: 0, running: 0 }
+      },
+      cleanup: {
+        pending: 0,
+        settings: {
+          enabled: false,
+          afterHours: 0,
+          archiveSession: true,
+          removeWorktree: true,
+          deleteBranch: true
+        },
+        last: null
       }
     };
   }
@@ -3270,6 +3304,22 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
         }
       })();
     };
+    const runCleanup = () => {
+      setBusy("cleanup");
+      setError("");
+      setNotice("");
+      void (async () => {
+        try {
+          const report = await api.cleanup({});
+          setNotice(t("mcpCleanupDone", { count: report.cleaned }));
+          await reload();
+        } catch (failure) {
+          setError(t("mcpCleanupFailed", { message: messageOf(failure) }));
+        } finally {
+          setBusy("");
+        }
+      })();
+    };
     if (props.view === "summary") return h("span", null, t("mcpSummary"));
     if (loaded === void 0) {
       return h(
@@ -3292,7 +3342,8 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
       stale: loadError.length > 0,
       onDraft: changeDraft,
       onSave: save,
-      onReloadCatalog: () => void reloadCatalog()
+      onReloadCatalog: () => void reloadCatalog(),
+      onCleanup: runCleanup
     });
   }
   function McpSettingsForm(props) {
@@ -3305,6 +3356,8 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
     const efforts = selectedModel?.reasoning?.efforts ?? [];
     const effortKnown = draft.reasoningEffort.length === 0 || efforts.some((effort) => effort.id === draft.reasoningEffort);
     const disabled = !state.writable || props.busy.length > 0;
+    const cleanup = state.cleanup ?? emptyMcpCardState().cleanup;
+    const cleanupBusy = props.busy === "cleanup";
     const status = describeServer(state, t);
     const chooseModel = (event) => {
       const route = splitModelValue(String(event?.target?.value ?? ""));
@@ -3410,6 +3463,35 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
           }
         }, t("mcpRefreshCatalog"))
       ),
+      h("div", { className: "ph-setting-head" }, t("mcpCleanupTitle")),
+      h(
+        "p",
+        { className: "ph-hint" },
+        cleanup.pending === 0 ? t("mcpCleanupEmpty") : t("mcpCleanupPending", { count: cleanup.pending })
+      ),
+      h(
+        "p",
+        { className: "ph-hint" },
+        cleanup.settings.enabled ? t("mcpCleanupAuto", { hours: cleanup.settings.afterHours }) : t("mcpCleanupAutoOff")
+      ),
+      h("p", { className: "ph-hint" }, t("mcpCleanupHint")),
+      h(
+        "div",
+        { className: "ph-row" },
+        h("button", {
+          className: "ph-button",
+          type: "button",
+          disabled: cleanup.pending === 0 || props.busy.length > 0,
+          onClick: () => {
+            if (cleanup.pending > 0 && props.busy.length === 0) props.onCleanup();
+          }
+        }, cleanupBusy ? t("mcpCleanupRunning") : t("mcpCleanupRun"))
+      ),
+      cleanup.last !== null && cleanup.last.dry_run !== true ? h("p", { className: "ph-hint" }, t("mcpCleanupLast", {
+        cleaned: cleanup.last.cleaned,
+        skipped: cleanup.last.skipped,
+        failed: cleanup.last.failed
+      })) : null,
       props.notice.length > 0 ? h("p", { className: "ph-ok" }, props.notice) : null,
       props.error.length > 0 ? h("p", { className: "ph-error-text" }, props.error) : null,
       !state.writable ? h("p", { className: "ph-hint" }, t("mcpReadOnly")) : null,

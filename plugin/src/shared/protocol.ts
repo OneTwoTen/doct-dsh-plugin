@@ -1295,11 +1295,77 @@ export interface McpServerStatusView {
   tasks: { total: number; running: number }
 }
 
+/** What one MCP cleanup pass may do to a chat it created. */
+export interface McpCleanupSettingsView {
+  /** Whether automatic cleanup runs. */
+  enabled: boolean
+  /** Hours after a task finished before it is cleaned; 0 cleans as soon as it finishes. */
+  afterHours: number
+  /** Archive the chat, hiding it from the Session list but keeping it restorable. */
+  archiveSession: boolean
+  /** Remove the checkout the chat owns. */
+  removeWorktree: boolean
+  /** Delete the local branch behind that checkout when it is safe. */
+  deleteBranch: boolean
+}
+
+/** One branch a cleanup kept, and why. */
+export interface McpCleanupKept {
+  branch?: string
+  reason: string
+}
+
+/** What one cleanup did to one chat. */
+export interface McpCleanupItemView {
+  session_id: string
+  title?: string
+  status?: string
+  /** The chat is archived; DSH keeps it restorable instead of deleting it. */
+  archived: boolean
+  worktree_removed: number
+  branches_deleted: string[]
+  /** Branches kept because they held work the repository never received. */
+  kept: McpCleanupKept[]
+  /** Why this chat was not cleaned, when it was skipped. */
+  skipped?: string
+  error?: string
+}
+
+/** The outcome of one cleanup selection. */
+export interface McpCleanupReport {
+  at: number
+  dry_run: boolean
+  items: McpCleanupItemView[]
+  /** Chats cleaned without an error. */
+  cleaned: number
+  /** Chats left alone, with the reason on each item. */
+  skipped: number
+  /** Chats whose cleanup failed. */
+  failed: number
+}
+
+/** What the MCP card's cleanup section shows. */
+export interface McpCleanupStateView {
+  /** MCP-created chats that finished and have not been cleaned yet. */
+  pending: number
+  settings: McpCleanupSettingsView
+  last: McpCleanupReport | null
+}
+
+/** One cleanup request from the card. */
+export interface McpCleanupCall {
+  /** Report what would be cleaned without changing anything. */
+  dryRun?: boolean
+  /** Clean these Sessions instead of every finished MCP chat. */
+  sessionIds?: string[]
+}
+
 /** What the MCP card reads: settings, server status, and whether it may edit. */
 export interface McpCardState {
   writable: boolean
   settings: McpSettingsView
   server: McpServerStatusView
+  cleanup: McpCleanupStateView
 }
 
 /** Every route the MCP card may call. */
@@ -1307,6 +1373,7 @@ export interface McpApi {
   state(payload?: Record<string, never>): Promise<McpCardState>
   catalog(payload?: Record<string, never>): Promise<McpCatalogView>
   settingsSet(payload: McpSettingsPatch): Promise<{ settings: McpSettingsView }>
+  cleanup(payload?: McpCleanupCall): Promise<McpCleanupReport>
 }
 
 /** The name of one callable MCP route. */

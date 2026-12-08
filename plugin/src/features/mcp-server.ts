@@ -15,6 +15,14 @@ import { join } from 'node:path'
 
 import type { DshContext, Disposer, Logger, WebServerService } from '../host/dsh.ts'
 import type { McpConfig } from '../lib/config.ts'
+import { createCommandRunner } from '../lib/git-run.ts'
+import { gitStateStore } from '../lib/git-state.ts'
+import {
+  pruneSessionCheckouts,
+  removeSessionCheckouts,
+  sessionCheckouts,
+  syncContextManifest,
+} from '../lib/session-checkout.ts'
 import {
   createMcpFetchHandler,
   isLoopbackHost,
@@ -25,12 +33,15 @@ import type { FetchHandler } from '../lib/mcp/http.ts'
 import { McpProtocol, SUPPORTED_PROTOCOL_VERSIONS } from '../lib/mcp/protocol.ts'
 import { createDshDriver } from '../lib/mcp/driver.ts'
 import type { McpModelSelection } from '../lib/mcp/driver.ts'
+import { createMcpCleanup } from '../lib/mcp/cleanup.ts'
+import type { McpCleanup, McpCleanupRuntime } from '../lib/mcp/cleanup.ts'
+import { McpSessionRegistry } from '../lib/mcp/sessions.ts'
 import { MCP_INSTRUCTIONS, createMcpTools } from '../lib/mcp/tools.ts'
 import { McpTaskManager } from '../lib/mcp/tasks.ts'
 import type { SessionEvent } from '../lib/turn-report.ts'
 import { expandHome, pluginDataDir } from '../lib/paths.ts'
 import { writeJsonFile } from '../lib/state-store.ts'
-import type { McpServerStatusView, McpSettingsView } from '../shared/protocol.ts'
+import type { McpCleanupStateView, McpServerStatusView, McpSettingsView } from '../shared/protocol.ts'
 import { mountMcpRoutes } from './mcp-routes.ts'
 
 /** Identity this server publishes in `initialize` and `server/discover`. */
@@ -43,6 +54,14 @@ export const MCP_SERVER_INFO = {
 
 /** Credential reference the token is also stored under, when the store is writable. */
 export const MCP_TOKEN_CREDENTIAL = 'DSH_MCP_TOKEN'
+
+/** How long one Git checkout removal may take before it is reported as a failure. */
+const CHECKOUT_TIMEOUT_MS = 120000
+
+/** The `workspaceRegistry` surface cleanup calls. */
+interface WorkspaceRegistryLike {
+  archiveSession?(sessionId: string, options?: { stopActivity?: boolean }): Promise<unknown>
+}
 
 /** What the feature receives. */
 export interface McpServerDeps {
@@ -111,6 +130,22 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
     model: config.model,
     reasoningEffort: config.reasoningEffort,
   }
+  const cleanupSettings = { ...config.cleanup }
+  const sessionRegistry = new McpSessionRegistry(join(dataDir, 'sessions.json'))
+  // A task can only run in this process, so anything the previous process left
+  // marked `running` is interrupted and must become cleanable.
+  const registryReady = sessionRegistry.load()
+    .then(async () => {
+      const settled = await sessionRegistry.reconcileRunning(Date.now())
+      if (settled > 0) logger.info('mcp: settled %d interrupted MCP chat(s) from a previous run', settled)
+    })
+    .catch((error: unknown) => {
+      logger.warn('mcp: cannot reconcile the MCP session record: %s', messageOf(error))
+    })
+  const gitRunner = createCommandRunner({ ctx, logger, timeoutMs: CHECKOUT_TIMEOUT_MS })
+  const cleanupRuntime = createCleanupRuntime(ctx, logger, gitRunner)
+  let cleanupRunner: McpCleanup | undefined
+
   const defaultSelection = defaultSelectionOf(settings)
   const manager = new McpTaskManager({
     driver: sessionDriver,
@@ -121,8 +156,39 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
     defaultApproval: config.approval,
     executeTimeoutMs: config.executeTimeoutMs,
     waitTimeoutMs: config.waitTimeoutMs,
+    history: sessionRegistry,
+    onTaskFinished: () => {
+      // A finished task may already be past its delay (afterHours: 0), so try
+      // right away instead of waiting for the next schedule tick.
+      void cleanupRunner?.runDue().catch((error: unknown) => {
+        logger.warn('mcp: cleanup after a finished task failed: %s', messageOf(error))
+      })
+    },
     ...(defaultSelection === undefined ? {} : { defaultModel: defaultSelection }),
   })
+  cleanupRunner = createMcpCleanup({
+    registry: sessionRegistry,
+    runtime: cleanupRuntime,
+    settings: cleanupSettings,
+    logger,
+  })
+
+  const cleanupView = (): McpCleanupStateView => ({
+    pending: 0,
+    settings: {
+      enabled: cleanupSettings.enabled,
+      afterHours: cleanupSettings.afterHours,
+      archiveSession: cleanupSettings.archiveSession,
+      removeWorktree: cleanupSettings.removeWorktree,
+      deleteBranch: cleanupSettings.deleteBranch,
+    },
+    last: null,
+  })
+  const cleanupState = async (): Promise<McpCleanupStateView> => {
+    const pending = await sessionRegistry.pending()
+    const last = await sessionRegistry.last()
+    return { ...cleanupView(), pending: pending.length, last }
+  }
 
   const serverView = (): McpServerStatusView => ({
     enabled: config.enabled,
@@ -149,22 +215,27 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
     },
     catalog: () => sessionDriver.modelCatalog(),
     server: serverView,
+    cleanup: {
+      state: cleanupState,
+      run: async (request) => await cleanupRunner!.run(request),
+    },
   })
+  // Settle interrupted records before any automatic pass can read them.
+  void registryReady.then(() => cleanupRunner?.start())
+  const shutdown = (): void => {
+    cleanupRunner?.stop()
+    routesDisposer()
+    manager.dispose()
+  }
   if (!config.enabled) {
     logger.info('mcp: disabled by configuration')
-    return () => {
-      routesDisposer()
-      manager.dispose()
-    }
+    return shutdown
   }
   if (!isLoopbackHost(config.host)) {
     logger.error('mcp: host "%s" is not a loopback address; the server stays off', config.host)
     status.state = 'error'
     status.lastError = `host "${config.host}" is not a loopback address`
-    return () => {
-      routesDisposer()
-      manager.dispose()
-    }
+    return shutdown
   }
 
   const tools = createMcpTools({
@@ -174,6 +245,7 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
     executeTimeoutMs: config.executeTimeoutMs,
     waitTimeoutMs: config.waitTimeoutMs,
     defaultModel: () => manager.defaultModel,
+    cleanup: cleanupRunner,
   })
   const protocol = new McpProtocol({
     tools,
@@ -204,6 +276,7 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
   }
 
   const initialize = async (): Promise<void> => {
+    await registryReady
     await mkdir(dataDir, { recursive: true })
     const token = await resolveToken(ctx, tokenFile, logger)
     handler = createMcpFetchHandler({
@@ -302,6 +375,7 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
   return () => {
     if (disposed) return
     disposed = true
+    cleanupRunner?.stop()
     routesDisposer()
     void ready.then(() => teardown()).catch((error: unknown) => {
       logger.warn('mcp: teardown failed: %s', messageOf(error))
@@ -369,4 +443,86 @@ function defaultSelectionOf(settings: McpSettingsView): McpModelSelection | unde
     model,
     ...(effort.length === 0 ? {} : { reasoningEffort: effort }),
   }
+}
+
+/**
+ * Build the Host/Git half of a cleanup pass.
+ *
+ * The archive service may mount after this row, so it is resolved at call time
+ * instead of captured here. Checkouts come from the Git feature's own store, so
+ * the panel, automatic archive, and MCP cleanup always agree on which checkout a
+ * chat owns.
+ *
+ * @param ctx harness plugin context.
+ * @param logger the bundle's logger.
+ * @param runner Git command runner.
+ */
+function createCleanupRuntime(
+  ctx: DshContext,
+  logger: Logger,
+  runner: ReturnType<typeof createCommandRunner>,
+): McpCleanupRuntime {
+  return {
+    async archive(sessionId, options) {
+      const registry = ctx.get<WorkspaceRegistryLike>('workspaceRegistry')
+      if (typeof registry?.archiveSession !== 'function') {
+        return { archived: false, error: 'this harness build exposes no chat archive API' }
+      }
+      try {
+        await registry.archiveSession(sessionId, options.stopActivity ? { stopActivity: true } : {})
+        return { archived: true }
+      } catch (error) {
+        // The registry refuses a chat with running work unless the caller asked
+        // to stop it; that is a protection, not an unexpected failure.
+        if (errorName(error) === 'WorkspaceActiveSessionError') {
+          return { archived: false, active: true, error: 'the chat still has running work; cancel the task first' }
+        }
+        return { archived: false, error: messageOf(error) }
+      }
+    },
+
+    async removeCheckouts(sessionId, options) {
+      const store = gitStateStore()
+      await store.load()
+      const record = store.state.worktrees?.[sessionId]
+      if (record === undefined) return { removed: 0, branchesDeleted: [], kept: [] }
+      const checkouts = sessionCheckouts(record)
+      if (checkouts.length === 0) return { removed: 0, branchesDeleted: [], kept: [] }
+
+      const removals = await removeSessionCheckouts(runner, {
+        checkouts,
+        timeoutMs: CHECKOUT_TIMEOUT_MS,
+        force: options.force,
+        deleteBranch: options.deleteBranch,
+      })
+      const pruned = pruneSessionCheckouts(record, removals)
+      if (pruned !== record) {
+        await store.update((state) => {
+          state.worktrees ??= {}
+          if (pruned === undefined) delete state.worktrees[sessionId]
+          else state.worktrees[sessionId] = pruned
+        })
+        if (pruned !== undefined) await syncContextManifest(pruned)
+        logger.info('mcp: cleanup removed the checkout(s) of %s', sessionId)
+      }
+      return {
+        removed: removals.filter((removal) => removal.removed).length,
+        branchesDeleted: removals.filter((removal) => removal.branchDeleted).map((removal) => removal.branch),
+        kept: removals
+          .filter((removal) => removal.reason !== undefined)
+          .map((removal) => ({
+            ...(removal.branch.length > 0 ? { branch: removal.branch } : {}),
+            reason: removal.error === undefined
+              ? String(removal.reason)
+              : `${String(removal.reason)}: ${removal.error}`,
+          })),
+      }
+    },
+  }
+}
+
+/** The class name of a thrown value, for the archive refusal. */
+function errorName(error: unknown): string {
+  const name = (error as { name?: unknown } | null | undefined)?.name
+  return typeof name === 'string' ? name : ''
 }

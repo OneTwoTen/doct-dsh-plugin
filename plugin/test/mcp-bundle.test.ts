@@ -167,8 +167,9 @@ test('the built bundle serves MCP on a loopback listener and cleans up', async (
       body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
     })
     const tools = await listed.json() as { result: { tools: Array<{ name: string }> } }
-    assert.equal(tools.result.tools.length, 9)
+    assert.equal(tools.result.tools.length, 10)
     assert.ok(tools.result.tools.some((tool) => tool.name === 'dsh_execute'))
+    assert.ok(tools.result.tools.some((tool) => tool.name === 'dsh_cleanup'))
 
     // The whole caller prompt must reach the Session behind a cancellation
     // signal: a task used to fail on admission (`throwIfAborted` of an absent
@@ -276,6 +277,105 @@ test('a disabled MCP server still serves its settings card routes', async () => 
     assert.equal(answer.value.server.state, 'disabled')
   } finally {
     for (const dispose of disposers.splice(0)) dispose()
+    process.env.DSH_HOME = previousHome
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
+
+test('dsh_cleanup archives the chat MCP created and records it', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'personal-hub-mcp-cleanup-'))
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  const disposers: Array<() => void> = []
+  const controller = fakeSessionController()
+  const archived: string[] = []
+
+  const ctx = {
+    get(name: string): unknown {
+      if (name === 'sessionController') return controller
+      if (name === 'workspaceRegistry') {
+        return {
+          async archiveSession(sessionId: string) {
+            archived.push(sessionId)
+          },
+        }
+      }
+      return undefined
+    },
+    logger() {
+      return quietLogger
+    },
+    effect(fn: () => (() => void) | void) {
+      const dispose = fn()
+      if (typeof dispose === 'function') disposers.push(dispose)
+    },
+    on() {
+      return () => {}
+    },
+  }
+
+  try {
+    const { apply } = await import('../dist/index.js') as {
+      apply(value: unknown, config: unknown): void
+    }
+    apply(ctx, {
+      telegram: { enabled: false },
+      git: { enabled: false },
+      webRemote: { enabled: false },
+      autoArchive: { enabled: false },
+      mcp: { enabled: true, port: 0, cleanup: { enabled: false } },
+    })
+
+    const dataDir = join(home, 'personal-hub', 'mcp')
+    const endpoint = await waitFor(async () => {
+      try {
+        const raw = JSON.parse(await readFile(join(dataDir, 'endpoint.json'), 'utf8')) as { url?: string }
+        return raw.url
+      } catch {
+        return undefined
+      }
+    })
+    const token = (await readFile(join(dataDir, 'token'), 'utf8')).trim()
+    const call = async (id: number, name: string, args: Record<string, unknown>) => {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }),
+      })
+      return await response.json() as {
+        result: { structuredContent: Record<string, unknown>; content: Array<{ text: string }>; isError?: boolean }
+      }
+    }
+
+    const executed = await call(1, 'dsh_execute', { prompt: 'short task', timeout_ms: 5000 })
+    const sessionId = String((executed.result.structuredContent as { session_id: string }).session_id)
+    assert.ok(sessionId.length > 0)
+
+    const cleaned = await call(2, 'dsh_cleanup', { all: true })
+    const report = cleaned.result.structuredContent as {
+      cleaned: number
+      failed: number
+      items: Array<{ session_id: string; archived: boolean }>
+    }
+    assert.equal(report.failed, 0, cleaned.result.content[0]?.text)
+    assert.equal(report.cleaned, 1)
+    assert.equal(report.items[0]?.session_id, sessionId)
+    assert.equal(report.items[0]?.archived, true)
+    assert.deepEqual(archived, [sessionId])
+
+    // The durable record is what makes cleanup survive a restart.
+    const stored = JSON.parse(await readFile(join(dataDir, 'sessions.json'), 'utf8')) as {
+      sessions: Record<string, { status: string; cleanedAt?: number }>
+      last: { cleaned: number } | null
+    }
+    assert.equal(stored.sessions[sessionId]?.status, 'completed')
+    assert.ok(stored.sessions[sessionId]?.cleanedAt)
+    assert.equal(stored.last?.cleaned, 1)
+  } finally {
+    for (const dispose of disposers.splice(0)) dispose()
+    const dataDir = join(home, 'personal-hub', 'mcp')
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    await rm(join(dataDir, 'endpoint.json'), { force: true })
     process.env.DSH_HOME = previousHome
     await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }

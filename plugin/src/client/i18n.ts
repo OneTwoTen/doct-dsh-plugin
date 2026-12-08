@@ -605,7 +605,7 @@ export const en: Record<string, string> = {
 
   /* MCP server */
   mcpTitle: 'MCP server',
-  mcpSummary: 'Other coding agents call this DSH through a local MCP server; pick the model their tasks run.',
+  mcpSummary: 'Other coding agents call this DSH through a local MCP server; pick the model their tasks run and clean up the chats they leave.',
   mcpStateDisabled: 'MCP server is off. Turn it on in the plugin configuration, then reload.',
   mcpStateStarting: 'Starting…',
   mcpStateListening: 'Listening at {url}',
@@ -630,6 +630,17 @@ export const en: Record<string, string> = {
   mcpSave: 'Save MCP settings',
   mcpSaved: 'MCP settings saved.',
   mcpSaveFailed: 'Cannot save MCP settings: {message}',
+  mcpCleanupTitle: 'Cleanup of MCP chats',
+  mcpCleanupEmpty: 'No MCP-created chat is waiting for cleanup.',
+  mcpCleanupPending: '{count} MCP-created chat(s) finished and can be cleaned.',
+  mcpCleanupAuto: 'Automatic cleanup runs {hours} hour(s) after a task finishes.',
+  mcpCleanupAutoOff: 'Automatic cleanup is off; this button cleans now.',
+  mcpCleanupHint: 'Cleanup archives the chat (it stays restorable), removes its worktree, and deletes the local branch only when that branch holds no unmerged commits. A checkout with uncommitted work is kept.',
+  mcpCleanupRun: 'Clean up now',
+  mcpCleanupRunning: 'Cleaning up…',
+  mcpCleanupDone: 'Cleaned {count} MCP chat(s).',
+  mcpCleanupFailed: 'Cleanup failed: {message}',
+  mcpCleanupLast: 'Last pass: cleaned {cleaned}, skipped {skipped}, failed {failed}.',
 
   /* Automatic archive */
   aaTitle: 'Automatic archive',
@@ -1182,7 +1193,7 @@ export const vi: Record<string, string> = {
 
   /* MCP server */
   mcpTitle: 'MCP server',
-  mcpSummary: 'Agent coding khác gọi vào DSH qua MCP server nội bộ; chọn model cho các task của họ.',
+  mcpSummary: 'Agent coding khác gọi vào DSH qua MCP server nội bộ; chọn model cho task của họ và dọn những chat họ để lại.',
   mcpStateDisabled: 'MCP server đang tắt. Bật trong cấu hình plugin rồi tải lại.',
   mcpStateStarting: 'Đang khởi động…',
   mcpStateListening: 'Đang nghe tại {url}',
@@ -1207,6 +1218,17 @@ export const vi: Record<string, string> = {
   mcpSave: 'Lưu cấu hình MCP',
   mcpSaved: 'Đã lưu cấu hình MCP.',
   mcpSaveFailed: 'Không lưu được cấu hình MCP: {message}',
+  mcpCleanupTitle: 'Dọn dẹp chat do MCP tạo',
+  mcpCleanupEmpty: 'Không có chat nào do MCP tạo đang chờ dọn dẹp.',
+  mcpCleanupPending: '{count} chat do MCP tạo đã xong và có thể dọn dẹp.',
+  mcpCleanupAuto: 'Tự động dọn dẹp sau {hours} giờ kể từ khi task xong.',
+  mcpCleanupAutoOff: 'Tự động dọn dẹp đang tắt; nút này dọn ngay.',
+  mcpCleanupHint: 'Dọn dẹp sẽ lưu trữ chat (vẫn khôi phục được), xoá worktree của chat, và chỉ xoá nhánh local khi nhánh đó không còn commit chưa gộp. Worktree còn thay đổi chưa commit sẽ được giữ lại.',
+  mcpCleanupRun: 'Dọn dẹp ngay',
+  mcpCleanupRunning: 'Đang dọn dẹp…',
+  mcpCleanupDone: 'Đã dọn {count} chat MCP.',
+  mcpCleanupFailed: 'Không dọn dẹp được: {message}',
+  mcpCleanupLast: 'Lần gần nhất: đã dọn {cleaned}, bỏ qua {skipped}, lỗi {failed}.',
 
   /* Tự động lưu trữ */
   aaTitle: 'Tự động lưu trữ',

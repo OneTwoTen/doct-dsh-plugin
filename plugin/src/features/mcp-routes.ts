@@ -7,6 +7,7 @@
  *   state        the model settings, the runtime status, and whether the card may edit
  *   catalog      the Host model catalog the model picker renders
  *   settingsSet  persist the default provider/model into the profile row
+ *   cleanup      clean the chats, checkouts, and branches this server created
  *
  * Configuration edits go through the configuration editor, which reloads the
  * plugin row through the normal Loader path; the settings fields converge on
@@ -19,6 +20,8 @@ import type {
   FailureInfo,
   McpCardState,
   McpCatalogView,
+  McpCleanupReport,
+  McpCleanupStateView,
   McpServerStatusView,
   McpSettingsPatch,
   McpSettingsView,
@@ -28,7 +31,7 @@ import type {
 export const MCP_PATH_PREFIX = '/api/personal-hub-mcp'
 
 /** Every route this module registers, in one place so a rename stays in sync. */
-export const MCP_ENDPOINTS = ['state', 'catalog', 'settingsSet'] as const
+export const MCP_ENDPOINTS = ['state', 'catalog', 'settingsSet', 'cleanup'] as const
 
 /** One endpoint name. */
 type Endpoint = typeof MCP_ENDPOINTS[number]
@@ -53,6 +56,11 @@ export interface McpRouteDeps {
   catalog(): Promise<McpCatalogView>
   /** The runtime state of the server, for the card's status line. */
   server(): McpServerStatusView
+  /** What the cleanup section shows, and the pass it runs. */
+  cleanup: {
+    state(): Promise<McpCleanupStateView>
+    run(request: { dryRun?: boolean; sessionIds?: string[] }): Promise<McpCleanupReport>
+  }
 }
 
 /**
@@ -170,11 +178,13 @@ async function dispatch(
   try {
     switch (endpoint) {
       case 'state':
-        return { ok: true, value: cardState(ctx, deps) }
+        return { ok: true, value: await cardState(ctx, deps) }
       case 'catalog':
         return { ok: true, value: await catalogOf(deps) }
       case 'settingsSet':
         return { ok: true, value: await settingsSet(ctx, deps, payload) }
+      case 'cleanup':
+        return { ok: true, value: await cleanupRun(deps, payload) }
       default:
         return failure('input/unknown-endpoint', `Unknown MCP route "${String(endpoint)}"`)
     }
@@ -185,12 +195,69 @@ async function dispatch(
 }
 
 /** The model settings, the runtime status, and whether this composition may edit them. */
-function cardState(ctx: DshContext, deps: McpRouteDeps): McpCardState {
+async function cardState(ctx: DshContext, deps: McpRouteDeps): Promise<McpCardState> {
+  let cleanup: McpCleanupStateView
+  try {
+    cleanup = await deps.cleanup.state()
+  } catch (error) {
+    deps.logger.warn('mcp: cannot read the cleanup state: %s', messageOf(error))
+    cleanup = {
+      pending: 0,
+      settings: {
+        enabled: false,
+        afterHours: 0,
+        archiveSession: true,
+        removeWorktree: true,
+        deleteBranch: true,
+      },
+      last: null,
+    }
+  }
   return {
     writable: editorOf(ctx) !== undefined,
     settings: deps.settings(),
     server: deps.server(),
+    cleanup,
   }
+}
+
+/**
+ * Run one cleanup pass from the card.
+ *
+ * The card sends no options: it uses the profile's configured `mcp.cleanup`
+ * rules, so the button can never archive a chat the operator told the server to
+ * leave alone.
+ *
+ * @param deps the feature's cleanup runner.
+ * @param payload the card's request.
+ */
+async function cleanupRun(deps: McpRouteDeps, payload: Record<string, unknown>): Promise<McpCleanupReport> {
+  const dryRun = payload.dryRun === undefined
+    ? false
+    : typeof payload.dryRun === 'boolean' ? payload.dryRun : invalid('dryRun must be true or false')
+  const sessionIds = optionalIds(payload.sessionIds)
+  return await deps.cleanup.run({
+    dryRun,
+    ...(sessionIds === undefined ? {} : { sessionIds }),
+  })
+}
+
+/** One optional list of bounded ids. */
+function optionalIds(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) return invalid('sessionIds must be an array of strings')
+  if (value.length > 100) return invalid('sessionIds has more than 100 entries')
+  return value.map((item) => {
+    if (typeof item !== 'string' || item.trim().length === 0) {
+      return invalid('sessionIds must contain non-empty strings')
+    }
+    return item.trim()
+  })
+}
+
+/** Throw the card's validation failure. */
+function invalid(message: string): never {
+  throw new ProtocolError('input/invalid', message)
 }
 
 /**

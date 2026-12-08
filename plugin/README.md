@@ -23,7 +23,7 @@ Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói �
 cần build:
 
 - **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
-  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.14.0`.
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.15.0`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
@@ -943,6 +943,13 @@ Thêm vào hàng `personal-hub` trong `$DSH_HOME/profiles/desktop/cordis.patch.y
       provider: deepseek-official
       model: deepseek-v4-pro
       reasoningEffort: high   # để trống = mức mặc định của model
+      cleanup:                # dọn chat/worktree/nhánh do MCP tạo (mặc định tắt)
+        enabled: false
+        afterHours: 24        # dọn sau khi task xong N giờ; 0 = dọn ngay
+        archiveSession: true  # lưu trữ chat (khôi phục được)
+        removeWorktree: true  # xoá worktree của chat
+        deleteBranch: true    # xoá nhánh local khi không còn commit chưa gộp
+        stopActivity: false   # false = bỏ qua chat còn việc chạy
 ```
 
 Model mặc định cũng chọn được trong GUI, không cần sửa YAML: **Plugins → hàng personal-hub →
@@ -954,15 +961,16 @@ catalog (provider bị gỡ, chưa đăng nhập…) hoặc `reasoningEffort` kh
 chạy** với model mặc định của phiên / effort mặc định của model và ghi cảnh báo vào log — việc đã
 giao không bị gãy. Task nối tiếp một `session_id` cũ giữ model hiện có của phiên đó.
 
-Khi chạy, feature ghi ba tệp trong `%USERPROFILE%\.dsh\personal-hub\mcp\`:
+Khi chạy, feature ghi bốn tệp trong `%USERPROFILE%\.dsh\personal-hub\mcp\`:
 
 | Tệp | Nội dung |
 |---|---|
 | `endpoint.json` | URL đầy đủ tới `/mcp`, transport (`web-server` khi mượn cổng GUI, `listener` khi mở cổng riêng), đường dẫn token |
 | `token` | Bearer token sinh ở lần mount đầu (0600) |
 | `status.json` | `state`, lỗi gần nhất, số task đang chạy |
+| `sessions.json` | Chat do server tạo, trạng thái task, lần dọn gần nhất — để dọn dẹp sống qua lần khởi động lại |
 
-### 9 tool
+### 10 tool
 
 | Tool | Việc |
 |---|---|
@@ -975,9 +983,34 @@ Khi chạy, feature ghi ba tệp trong `%USERPROFILE%\.dsh\personal-hub\mcp\`:
 | `dsh_wait_tasks` | Chờ có trần, trả `timed_out` thay vì treo |
 | `dsh_list_tasks` | Danh sách task, lọc theo status/cwd |
 | `dsh_cancel_task` | Huỷ task (idempotent) |
+| `dsh_cleanup` | Dọn chat/worktree/nhánh do MCP tạo: lưu trữ chat, xoá worktree, xoá nhánh khi an toàn; nhận `task_ids`, `session_ids`, hoặc `all: true` |
 
 Giao thức: JSON-RPC 2.0, phục vụ cả legacy `2025-11-25` (initialize) lẫn modern `2026-07-28`
 (stateless + `server/discover`); response `application/json`, chưa có SSE.
+
+### Dọn dẹp chat, worktree và nhánh do MCP tạo
+
+Mỗi task là một Session DSH, và Git panel có thể cấp cho Session đó một worktree riêng. Giao 20
+việc là để lại 20 chat, 20 checkout và 20 nhánh. Có ba cách dọn:
+
+- **Agent gọi `dsh_cleanup`** sau khi xong việc, với `task_ids` của nó (hoặc `session_ids`,
+  hoặc `all: true`). `dry_run: true` để xem trước.
+- **Thẻ cấu hình MCP** có mục *Dọn dẹp chat do MCP tạo*: đếm số chat đã xong, nút **Dọn dẹp ngay**,
+  và dòng tóm tắt lần gần nhất.
+- **Tự động**: bật `mcp.cleanup.enabled`; mỗi `checkMs` plugin dọn những chat đã xong từ
+  `afterHours` giờ trở lên.
+
+Quy tắc an toàn:
+
+- DSH **chưa có API xoá Session**, nên "dọn chat" = **lưu trữ**: chat biến khỏi danh sách phiên
+  nhưng vẫn khôi phục được từ Archive.
+- Worktree bị xoá, nhưng checkout còn thay đổi chưa commit thì **giữ nguyên** (trừ khi
+  `force: true`).
+- Nhánh local chỉ bị xoá khi không còn commit mà nhánh nền chưa nhận; nhánh còn commit chưa gộp
+  được **giữ lại** và báo lý do trong kết quả.
+- Task chưa kết thúc bị bỏ qua; `force: true` cho phép dừng việc đang chạy rồi lưu trữ.
+- Chỉ Session do chính server tạo mới được ghi vào `sessions.json`; `session_id` do caller truyền
+  vào (chat có sẵn của người dùng) **không** bị dọn.
 
 ### Nối client
 
@@ -1032,10 +1065,11 @@ Hướng dẫn đầy đủ — cấu hình, nạp quy tắc, kiểm tra và l�
 ### Giới hạn bản này
 
 - Registry task **in-memory**: khởi động lại DSH thì `dsh_get_status` không còn task cũ (Session vẫn
-  nằm trong lịch sử GUI). Persist là việc tiếp theo.
+  nằm trong lịch sử GUI). Riêng **record để dọn dẹp** (`sessions.json`) là bền vững, nên chat cũ vẫn
+  dọn được sau restart.
 - Chưa có stdio shim: client chỉ biết stdio cần transport HTTP hoặc chờ bản sau.
-- Chưa có tool trả lời approval/question từ phía MCP; thẻ cấu hình trong GUI mới có model mặc định
-  (bật/tắt, cổng, approval… vẫn sửa trong `cordis.patch.yml`).
+- Chưa có tool trả lời approval/question từ phía MCP; thẻ cấu hình trong GUI có model mặc định và
+  nút dọn dẹp (bật/tắt, cổng, approval, luật dọn tự động… vẫn sửa trong `cordis.patch.yml`).
 - Transcript lấy từ digest trong bộ nhớ, trang theo `cursor`; không đọc lại toàn bộ log sau restart.
 
 ## Giới hạn hiện tại
