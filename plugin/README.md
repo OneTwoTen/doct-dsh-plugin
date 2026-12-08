@@ -279,8 +279,11 @@ request**, hoặc mục trong menu là plugin chạy luôn — không mở hộp
 Mô tả do model viết phải có **ba phần**: đoạn tóm tắt, danh sách thay đổi theo tệp/hành vi, và phần
 kiểm thử (hoặc nói rõ là chưa chạy). Câu trả lời mơ hồ — tiêu đề chung chung như "Update files", thân
 bài một dòng, thiếu phần — sẽ được **hỏi lại một lần** với chỉ dẫn cụ thể; nếu vẫn không đạt thì plugin
-dựng bản nháp từ commit và ghi lý do, chứ không mở PR với mô tả rỗng. Ngôn ngữ bám theo ngôn ngữ UI
-(`vi` → tiếng Việt, còn lại → tiếng Anh), kể cả bản dựng từ commit.
+dựng bản nháp từ commit và ghi lý do, chứ không mở PR với mô tả rỗng. Tiêu đề không bao giờ lấy nguyên
+văn subject của commit: commit merge và commit chỉ ghi nhận "không có thay đổi"/bookkeeping bị bỏ qua;
+bản dựng từ commit lấy tên nhánh có nghĩa, rồi tên tệp thay đổi nhiều nhất, trước khi lùi về cặp
+nhánh/nhánh nền. Ngôn ngữ bám theo ngôn ngữ UI (`vi` → tiếng Việt, còn lại → tiếng Anh), kể cả bản dựng
+từ commit.
 
 Nếu không gọi được model (chưa có LLM, model lỗi, timeout) thì plugin vẫn dựng bản nháp từ commit và
 tên tệp (ghi lý do vào kết quả) — không chặn thao tác. Nhánh chưa có commit mới so với nhánh nền sẽ bị

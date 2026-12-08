@@ -93,7 +93,7 @@ export function changeRequestSystemPrompt(locale = 'en'): string {
     'You are a senior engineer writing the title and description of a pull request that is about to be opened against its base branch.',
     'You receive JSON: the branch, its base, how many commits it adds, the commit subjects, the changed files with line counts, and a unified diff. The diff is the source of truth; commit subjects may be terse or written in another language.',
     'Answer with one JSON object and nothing else: {"title": string, "body": string}.',
-    `The title is one line of at most 90 characters in ${language}, without a trailing period. Name the concrete user-visible change. Never use a generic title such as "Update files", "Changes", "Fix bug", "WIP", or the branch name.`,
+    `The title is one line of at most 90 characters in ${language}, without a trailing period. Name the concrete user-visible change the whole diff makes, not just one commit. Never copy a commit subject, never begin with a commit prefix such as "chore:", "ci:", or "build:", and ignore merge commits or commits that only record an empty diff or bookkeeping. Never use a generic title such as "Update files", "Changes", "Fix bug", "WIP", or the branch name, and never append a pull-request or issue number.`,
     `The body is Markdown written in ${language}. It has exactly three sections, in this order, with their headings translated into ${language}:`,
     '1. a short summary paragraph (two to four sentences) that says what changes and why, supported by the diff;',
     '2. a "Changes" section with three to six bullets, each naming the affected file, module, or behavior and what changed;',
@@ -166,6 +166,11 @@ export function parseChangeRequestDraft(text: string, options: { fallbackTitle?:
       const title = normalizeTitle(String(record.title ?? ''))
       const body = normalizeBody(String(record.body ?? record.description ?? ''))
       if (title.length > 0) return { title, body, parsed: 'json' }
+      // A draft-shaped object with no usable title is an unusable answer:
+      // falling through to the raw text would publish the JSON as the title.
+      if ('title' in record || 'body' in record || 'description' in record) {
+        return { title: fallbackTitle, body, parsed: 'fallback' }
+      }
     } catch {
       // A malformed object still leaves the readable text below.
     }
@@ -239,6 +244,94 @@ export function normalizeBody(text: string): string {
 /** Titles that name nothing, so a draft carrying one is retried. */
 const GENERIC_TITLE = /^(update|updates|change|changes|fix|fixes|bug ?fix|wip|tmp|temp|test|tests|patch|misc|miscellaneous|edit|edits|refactor)(\s+(files?|code|stuff|things?|bugs?|changes?|repo|project|branch|panel))?$/i
 
+/** A merge commit names branches, not the change the request carries. */
+const MERGE_TITLE = /^merge\b/i
+
+/** A subject that only records that the tree was empty, or that nothing changed. */
+const EMPTY_CHANGE_TITLE = /(?:không có thay đổi|không thay đổi|chưa có thay đổi|no changes?|nothing (?:to )?(?:commit|change)|empty (?:diff|staged)|dàn dựng rỗng|staged rỗng|diff rỗng)/i
+
+/**
+ * Whether a title names a change a reviewer can recognize.
+ *
+ * Bookkeeping commit messages are rejected here as well as in the model
+ * prompt: a branch whose newest commit is the automation's "no changes"
+ * message must never publish that message as the pull-request title.
+ *
+ * @param title the normalized title.
+ * @param branch the branch the request opens, when known.
+ */
+function titleIsUseful(title: string, branch = ''): boolean {
+  const clean = normalizeTitle(title)
+  if (clean.length < 12) return false
+  if (GENERIC_TITLE.test(clean)) return false
+  if (MERGE_TITLE.test(clean)) return false
+  if (EMPTY_CHANGE_TITLE.test(clean)) return false
+  if (branch.length > 0 && clean.toLowerCase() === branch.trim().toLowerCase()) return false
+  return true
+}
+
+/** Last path segment, tolerant of both separator styles. */
+function basenameOf(path: string): string {
+  const normalized = String(path ?? '').replace(/[\\/]+$/, '')
+  const index = Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'))
+  return index < 0 ? normalized : normalized.slice(index + 1)
+}
+
+/**
+ * A readable title from a semantic branch name, when it has one.
+ *
+ * `fix/autoplay-without-opening-effect` becomes "Autoplay without opening
+ * effect"; the random `dsh-<hex>` and `t3/<id>` automation branches return an
+ * empty string because they name nothing.
+ *
+ * @param branch the branch the request opens.
+ */
+function branchTitle(branch: string): string {
+  const slug = String(branch ?? '').split('/').slice(-1)[0]?.trim() ?? ''
+  if (slug.length < 4) return ''
+  if (['main', 'master', 'develop', 'development', 'dev'].includes(slug.toLowerCase())) return ''
+  if (/^dsh[-_][0-9a-f]{6,}/i.test(slug) || /^[0-9a-f]{16,}$/i.test(slug)) return ''
+  if (!/[a-z]/i.test(slug)) return ''
+  const words = slug.replace(/[-_.]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (words.length < 4) return ''
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`
+}
+
+/**
+ * The title a commit-derived draft uses when the model did not answer.
+ *
+ * Preference order: a meaningful commit subject, a semantic branch name, the
+ * most-changed file's name, then the branch/base pair. Merge commits and
+ * bookkeeping messages such as "chore: ghi nhận không có thay đổi" are never
+ * used, even when they are the branch's only commit.
+ *
+ * @param facts the branch, its commits, and its files.
+ * @param vietnamese whether the reader's language is Vietnamese.
+ */
+function offlineTitle(
+  facts: Pick<ChangeRequestFacts, 'branch' | 'base' | 'commits' | 'files'>,
+  vietnamese: boolean,
+): string {
+  const branch = String(facts.branch ?? '')
+  const meaningful = (facts.commits ?? []).find((commit) => titleIsUseful(commit.subject, branch))
+  if (meaningful !== undefined) return normalizeTitle(meaningful.subject)
+
+  const fromBranch = branchTitle(branch)
+  if (fromBranch.length > 0) return fromBranch
+
+  const files = facts.files ?? []
+  if (files.length > 0) {
+    const biggest = files.reduce((best, file) => {
+      const size = file.additions + file.deletions
+      const bestSize = best.additions + best.deletions
+      return size > bestSize ? file : best
+    })
+    const name = basenameOf(biggest.path)
+    if (name.length > 0) return vietnamese ? `Cập nhật ${name}` : `Update ${name}`
+  }
+  return vietnamese ? `Gộp ${branch} vào ${facts.base}` : `Merge ${branch} into ${facts.base}`
+}
+
 /**
  * Whether a parsed draft is concrete enough to open a pull request with.
  *
@@ -247,12 +340,12 @@ const GENERIC_TITLE = /^(update|updates|change|changes|fix|fixes|bug ?fix|wip|tm
  *
  * @param title the normalized title.
  * @param body the normalized description.
+ * @param branch the branch the request opens, so its name is not reused.
  */
-export function draftIsUsable(title: string, body: string): boolean {
+export function draftIsUsable(title: string, body: string, branch = ''): boolean {
   const cleanTitle = normalizeTitle(title)
   const cleanBody = normalizeBody(body)
-  if (cleanTitle.length < 12) return false
-  if (GENERIC_TITLE.test(cleanTitle)) return false
+  if (!titleIsUseful(cleanTitle, branch)) return false
   if (cleanBody.length < 80) return false
   if (!cleanBody.includes('\n')) return false
   if (!(/^#{1,3}\s+\S/m.test(cleanBody) || /^\s*[-*+]\s+\S/m.test(cleanBody))) return false
@@ -284,10 +377,7 @@ export function offlineDraft(
   const vietnamese = languageName(locale) === 'Vietnamese'
   const commits = facts.commits ?? []
   const files = facts.files ?? []
-  const title = normalizeTitle(
-    commits[0]?.subject
-      ?? (vietnamese ? `Gộp ${facts.branch} vào ${facts.base}` : `Merge ${facts.branch} into ${facts.base}`),
-  )
+  const title = normalizeTitle(offlineTitle(facts, vietnamese))
   const lines = vietnamese
     ? [
         commits.length === 0
@@ -390,16 +480,16 @@ export async function draftChangeRequest({
     let draft = await ask('')
     // A title-only, generic, or one-line answer is rewritten once with a
     // pointed correction; publishing a vague description is worse than a retry.
-    if (!draftIsUsable(draft.title, draft.body)) {
+    if (!draftIsUsable(draft.title, draft.body, branch)) {
       logger?.warn?.('pr: the first change-request draft was unusable, retrying')
       draft = await ask([
         'Your previous answer was not usable as a pull request description.',
-        `Return the JSON object again with a concrete title that names this change (not "Update", "Changes", or "${branch}")`,
+        `Return the JSON object again with a concrete title that names this change (not "Update", "Changes", "${branch}", a merge message, or a commit subject)`,
         'and a body of at least three sentences plus the three required sections and their bullets, written in the requested language.',
       ].join(' '))
     }
     if (draft.parsed === 'fallback') return { ...fallback, error: 'unparsed-answer' }
-    if (!draftIsUsable(draft.title, draft.body)) return { ...fallback, error: 'unusable-answer' }
+    if (!draftIsUsable(draft.title, draft.body, branch)) return { ...fallback, error: 'unusable-answer' }
     return {
       title: draft.title,
       body: draft.body,
