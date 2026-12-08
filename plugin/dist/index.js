@@ -12270,10 +12270,8 @@ async function cardState2(ctx, deps) {
 async function cleanupRun(deps, payload) {
   const dryRun = payload.dryRun === void 0 ? false : typeof payload.dryRun === "boolean" ? payload.dryRun : invalid("dryRun must be true or false");
   const sessionIds = optionalIds(payload.sessionIds);
-  return await deps.cleanup.run({
-    dryRun,
-    ...sessionIds === void 0 ? {} : { sessionIds }
-  });
+  const selection = sessionIds === void 0 || sessionIds.length === 0 ? { all: true } : { sessionIds };
+  return await deps.cleanup.run({ dryRun, ...selection });
 }
 function optionalIds(value) {
   if (value === void 0 || value === null) return void 0;

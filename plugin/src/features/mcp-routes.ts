@@ -17,6 +17,7 @@
 import type { ConfigEditorService, ConnectionService, DshContext, Disposer, FetchRoute, Logger } from '../host/dsh.ts'
 import { jsonResponse, readJsonPayload } from '../lib/host-http.ts'
 import { ProtocolError } from '../lib/remote-protocol.ts'
+import type { McpCleanup } from '../lib/mcp/cleanup.ts'
 import type {
   FailureInfo,
   McpCardState,
@@ -64,7 +65,7 @@ export interface McpRouteDeps {
     state(): Promise<McpCleanupStateView>
     /** Adopt a saved cleanup edit without waiting for the row to remount. */
     applySettings(next: McpCleanupSettingsView): void
-    run(request: { dryRun?: boolean; sessionIds?: string[] }): Promise<McpCleanupReport>
+    run: McpCleanup['run']
   }
 }
 
@@ -231,9 +232,12 @@ async function cardState(ctx: DshContext, deps: McpRouteDeps): Promise<McpCardSt
 /**
  * Run one cleanup pass from the card.
  *
- * The card sends no options: it uses the profile's configured `mcp.cleanup`
- * rules, so the button can never archive a chat the operator told the server to
- * leave alone.
+ * The card sends no selection: "Dọn dẹp ngay" is the manual pass, so it cleans
+ * every finished chat the registry still lists as pending — the same set the
+ * card counts under the button. An explicit `sessionIds` limits the pass to
+ * those chats; either way the profile's `mcp.cleanup` rules decide what happens
+ * to each chat, and the configured `afterHours` delay only governs the
+ * automatic pass, never this button.
  *
  * @param deps the feature's cleanup runner.
  * @param payload the card's request.
@@ -243,10 +247,12 @@ async function cleanupRun(deps: McpRouteDeps, payload: Record<string, unknown>):
     ? false
     : typeof payload.dryRun === 'boolean' ? payload.dryRun : invalid('dryRun must be true or false')
   const sessionIds = optionalIds(payload.sessionIds)
-  return await deps.cleanup.run({
-    dryRun,
-    ...(sessionIds === undefined ? {} : { sessionIds }),
-  })
+  // The runner asks for an explicit selection; with no ids named, that is
+  // every finished chat still waiting, not an empty request.
+  const selection = sessionIds === undefined || sessionIds.length === 0
+    ? { all: true as const }
+    : { sessionIds }
+  return await deps.cleanup.run({ dryRun, ...selection })
 }
 
 /** One optional list of bounded ids. */

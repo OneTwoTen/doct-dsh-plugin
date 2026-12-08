@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { MCP_ENDPOINTS, MCP_PATH_PREFIX, mountMcpRoutes } from '../src/features/mcp-routes.ts'
 import type { McpRouteDeps } from '../src/features/mcp-routes.ts'
+import { createMcpCleanup } from '../src/lib/mcp/cleanup.ts'
+import type { McpCleanupRequest } from '../src/lib/mcp/cleanup.ts'
+import { McpSessionRegistry } from '../src/lib/mcp/sessions.ts'
+import type { McpCleanupConfig } from '../src/lib/config.ts'
 import type {
   McpCatalogView,
   McpCleanupReport,
@@ -49,6 +56,8 @@ function mountFeature(options: {
   withConfigEditor?: boolean
   hasConnection?: boolean
   row?: Record<string, unknown>
+  /** Replace the fake pass, to run the routes against the real runner. */
+  runCleanup?: McpRouteDeps['cleanup']['run']
 } = {}) {
   let settings: McpSettingsView = {
     enabled: true,
@@ -113,7 +122,7 @@ function mountFeature(options: {
     },
     last: null,
   }
-  const cleanupRuns: Array<{ dryRun?: boolean; sessionIds?: string[] }> = []
+  const cleanupRuns: McpCleanupRequest[] = []
   const appliedCleanup: McpCleanupStateView['settings'][] = []
   const deps: McpRouteDeps = {
     logger: quietLogger,
@@ -133,18 +142,18 @@ function mountFeature(options: {
         cleanupState.settings = next
         appliedCleanup.push(next)
       },
-      run: async (request) => {
+      run: options.runCleanup ?? (async (request) => {
         cleanupRuns.push(request)
         const report: McpCleanupReport = {
           at: 1,
           dry_run: request.dryRun === true,
           items: [],
-          cleaned: 2,
+          cleaned: request.all === true || (request.sessionIds?.length ?? 0) > 0 ? 2 : 0,
           skipped: 0,
           failed: 0,
         }
         return report
-      },
+      }),
     },
   }
 
@@ -368,7 +377,7 @@ test('cleanup runs the pass the card asked for and reports its outcome', async (
   assert.equal(answer.ok, true)
   assert.equal(answer.value.cleaned, 2)
   assert.equal(answer.value.dry_run, false)
-  assert.deepEqual(feature.cleanupRuns, [{ dryRun: false }])
+  assert.deepEqual(feature.cleanupRuns, [{ dryRun: false, all: true }])
   feature.dispose()
 })
 
@@ -378,6 +387,14 @@ test('cleanup forwards a dry run and a Session selection', async () => {
   assert.equal(answer.ok, true)
   assert.equal(answer.value.dry_run, true)
   assert.deepEqual(feature.cleanupRuns, [{ dryRun: true, sessionIds: ['session-a'] }])
+  feature.dispose()
+})
+
+test('cleanup treats an empty Session selection as every pending chat', async () => {
+  const feature = mountFeature()
+  const answer = await feature.call('cleanup', { sessionIds: [] })
+  assert.equal(answer.ok, true)
+  assert.deepEqual(feature.cleanupRuns, [{ dryRun: false, all: true }])
   feature.dispose()
 })
 
@@ -391,4 +408,55 @@ test('cleanup refuses a payload the Host cannot read', async () => {
   assert.equal(wrongBoolean.error?.code, 'input/invalid')
   assert.equal(feature.cleanupRuns.length, 0)
   feature.dispose()
+})
+
+test('the card cleanup button cleans the chats the registry still lists', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'personal-hub-mcp-card-'))
+  try {
+    const registry = new McpSessionRegistry(join(home, 'sessions.json'))
+    const archived: string[] = []
+    const cleanupConfig: McpCleanupConfig = {
+      enabled: false,
+      afterHours: 6,
+      checkMs: 60000,
+      archiveSession: true,
+      removeWorktree: false,
+      deleteBranch: false,
+      stopActivity: false,
+    }
+    const runner = createMcpCleanup({
+      registry,
+      runtime: {
+        async archive(sessionId) {
+          archived.push(sessionId)
+          return { archived: true }
+        },
+        async removeCheckouts() {
+          return { removed: 0, branchesDeleted: [], kept: [] }
+        },
+      },
+      settings: cleanupConfig,
+      logger: quietLogger,
+    })
+    for (const sessionId of ['session-a', 'session-b']) {
+      await registry.record({ sessionId, taskId: `task_${sessionId}`, title: sessionId, cwd: '/repo', createdAt: 1 })
+      await registry.finish(sessionId, 'completed', 2)
+    }
+
+    const feature = mountFeature({ runCleanup: (request) => runner.run(request) })
+    const answer = await feature.call('cleanup', {})
+    assert.equal(answer.ok, true, JSON.stringify(answer.error))
+    assert.equal(answer.value.cleaned, 2)
+    assert.deepEqual(archived.sort(), ['session-a', 'session-b'])
+    assert.equal((await registry.pending()).length, 0, 'the finished chats are no longer pending')
+
+    // The card counted pending when it rendered; a second click has nothing
+    // left, so it must answer an empty report instead of the runner's refusal.
+    const again = await feature.call('cleanup', {})
+    assert.equal(again.ok, true)
+    assert.equal(again.value.cleaned, 0)
+    feature.dispose()
+  } finally {
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
 })
