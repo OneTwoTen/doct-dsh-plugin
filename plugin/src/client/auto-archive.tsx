@@ -20,6 +20,7 @@ const EMPTY_SETTINGS: AutoArchiveSettings = {
   skipActive: true,
   archiveRunning: false,
   archiveBlank: true,
+  deleteBranch: false,
   dryRun: false,
   maxPerPass: 50,
 }
@@ -233,6 +234,16 @@ export function AutoArchiveForm(props: AutoArchiveFormProps): ReturnType<typeof 
     h('label', { className: 'ph-check-row' },
       h('input', {
         type: 'checkbox',
+        checked: settings.deleteBranch,
+        disabled: disabled || !settings.enabled,
+        onChange: (event: { target: { checked: boolean } }) => props.onChange({ deleteBranch: event.target.checked }),
+      }),
+      h('span', null, t('aaDeleteBranch'))),
+    h('p', { className: 'ph-hint' }, t('aaDeleteBranchHint')),
+
+    h('label', { className: 'ph-check-row' },
+      h('input', {
+        type: 'checkbox',
         checked: settings.dryRun,
         disabled: disabled || !settings.enabled,
         onChange: (event: { target: { checked: boolean } }) => props.onChange({ dryRun: event.target.checked }),
@@ -264,6 +275,19 @@ export function AutoArchiveForm(props: AutoArchiveFormProps): ReturnType<typeof 
               failed: props.last.failedCount,
               active: props.last.activeCount,
             })),
+    settings.enabled && settings.deleteBranch && props.last !== null && props.last.dryRun !== true
+      ? h('p', { className: 'ph-hint' }, t('aaBranchResult', {
+          deleted: props.last.branchDeletedCount ?? 0,
+          kept: props.last.branchFailedCount ?? 0,
+        }))
+      : null,
+    settings.enabled && settings.deleteBranch && props.last !== null && props.last.dryRun !== true
+      ? (props.last.branchFailed ?? []).slice(0, 5).map((failure) => h('p', { className: 'ph-hint' },
+          `• ${t('aaBranchKept', {
+            branch: failure.branch ?? failure.sessionId,
+            error: failure.error,
+          })}`))
+      : null,
     settings.enabled ? null : h('p', { className: 'ph-hint' }, t('aaOffHint')),
     h('p', { className: 'ph-hint' }, t('aaRestoreHint')),
     props.error.length > 0 ? h('p', { className: 'ph-error-text' }, props.error) : null,

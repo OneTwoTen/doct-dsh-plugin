@@ -34,6 +34,7 @@ function mountFeature(options: {
     skipActive: true,
     archiveRunning: false,
     archiveBlank: true,
+    deleteBranch: false,
     dryRun: false,
     maxPerPass: 50,
     ...options.settings,
@@ -49,10 +50,14 @@ function mountFeature(options: {
     failedCount: 0,
     activeCount: 0,
     deferredCount: 0,
+    branchRemovedCount: 0,
+    branchDeletedCount: 0,
+    branchFailedCount: 0,
     archived: [{ sessionId: 'old', idleDays: 3 }],
     failed: [],
     active: [],
     deferred: [],
+    branchFailed: [],
   }
   let last: AutoArchiveReport | null = options.last === undefined ? report : options.last
 
@@ -172,11 +177,13 @@ test('settingsSet writes only the autoArchive fields into the profile row', asyn
       enabled: true,
       inactiveDays: 5,
       dryRun: true,
+      deleteBranch: true,
       checkMs: 7200000,
     })
     assert.equal(answer.ok, true)
     assert.equal(answer.value.settings.inactiveDays, 5)
     assert.equal(answer.value.settings.dryRun, true)
+    assert.equal(answer.value.settings.deleteBranch, true)
     assert.equal(feature.edits.length, 1)
     const next = feature.edits[0].next as Record<string, any>
     assert.deepEqual(next.telegram, { token: 'kept' })
@@ -185,6 +192,7 @@ test('settingsSet writes only the autoArchive fields into the profile row', asyn
     assert.equal(next.autoArchive.enabled, true)
     assert.equal(next.autoArchive.inactiveDays, 5)
     assert.equal(next.autoArchive.dryRun, true)
+    assert.equal(next.autoArchive.deleteBranch, true)
     // A field the card does not own survives the write.
     assert.equal(next.autoArchive.unknownKey, 'kept')
     assert.deepEqual(feature.applied[0], answer.value.settings)
@@ -202,6 +210,7 @@ test('an unchanged form writes nothing', async () => {
       skipActive: true,
       archiveRunning: false,
       archiveBlank: true,
+      deleteBranch: false,
       dryRun: false,
       maxPerPass: 50,
     })
@@ -226,6 +235,10 @@ test('invalid edits are refused with a readable code', async () => {
     const fraction = await feature.call('settingsSet', { maxPerPass: 1.5 })
     assert.equal(fraction.ok, false)
     assert.equal(feature.edits.length, 0)
+
+    const deleteBranch = await feature.call('settingsSet', { deleteBranch: 'yes' })
+    assert.equal(deleteBranch.ok, false)
+    assert.equal(deleteBranch.error?.code, 'input/invalid')
   } finally {
     feature.dispose()
   }
@@ -272,6 +285,7 @@ test('routes wait for the Connection service when it loads later', async () => {
     skipActive: true,
     archiveRunning: false,
     archiveBlank: true,
+    deleteBranch: false,
     dryRun: false,
     maxPerPass: 50,
   }

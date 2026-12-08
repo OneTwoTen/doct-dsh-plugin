@@ -441,6 +441,11 @@ export const AUTO_ARCHIVE_DEFAULTS = Object.freeze({
   archiveRunning: false,
   /** Archive a chat that never received a prompt. */
   archiveBlank: true,
+  /**
+   * Remove the chat's checkout and delete its local branch when it is archived.
+   * Off by default: deleting a branch is destructive, so it is opt-in.
+   */
+  deleteBranch: false,
   /** Report what would be archived without archiving. */
   dryRun: false,
   /** Chats archived in one pass; 0 means no bound. */
@@ -687,6 +692,7 @@ export function normalizeConfig(raw: unknown): HubConfig {
       skipActive: asBoolean(autoArchive.skipActive, AUTO_ARCHIVE_DEFAULTS.skipActive),
       archiveRunning: asBoolean(autoArchive.archiveRunning, AUTO_ARCHIVE_DEFAULTS.archiveRunning),
       archiveBlank: asBoolean(autoArchive.archiveBlank, AUTO_ARCHIVE_DEFAULTS.archiveBlank),
+      deleteBranch: asBoolean(autoArchive.deleteBranch, AUTO_ARCHIVE_DEFAULTS.deleteBranch),
       dryRun: asBoolean(autoArchive.dryRun, AUTO_ARCHIVE_DEFAULTS.dryRun),
       maxPerPass: asWholeNumber(autoArchive.maxPerPass, AUTO_ARCHIVE_DEFAULTS.maxPerPass, { min: 0, max: 500 }),
       startupDelayMs: asWholeNumber(autoArchive.startupDelayMs, AUTO_ARCHIVE_DEFAULTS.startupDelayMs, { min: 0, max: 3600000 }),

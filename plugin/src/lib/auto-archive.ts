@@ -11,6 +11,7 @@
  * to for the configured number of days, not one the assistant did not speak in.
  */
 import type {
+  AutoArchiveBranchFailure,
   AutoArchiveEntry,
   AutoArchiveFailure,
   AutoArchiveReport,
@@ -102,12 +103,27 @@ export interface AutoArchiveArchiveResult {
   error?: string
 }
 
+/** What removing one archived chat's checkout and branch did. */
+export interface AutoArchiveBranchRemoval {
+  /** Checkouts the removal took out of the repository. */
+  removed: number
+  /** Local branches it deleted; one per removed checkout at most. */
+  deleted: string[]
+  /** Branches it kept, each with the reason the removal did not happen. */
+  kept: Array<{ branch?: string; reason: string }>
+}
+
 /** The surface the runner reads from the running plugin. */
 export interface AutoArchiveRuntime {
   /** Every Session the Host lists, with the archive and pin sets already applied. */
   facts(signal?: AbortSignal): Promise<AutoArchiveFact[]>
   /** Archive one Session, optionally stopping its work. */
   archive(sessionId: string, options: { stopActivity: boolean }): Promise<AutoArchiveArchiveResult>
+  /**
+   * Remove the checkout an archived Session owned and delete its local branch.
+   * Absent on a composition that manages no checkouts.
+   */
+  removeBranch?(sessionId: string): Promise<AutoArchiveBranchRemoval>
 }
 
 /** The store a pass loads, reads, and updates. */
@@ -191,6 +207,9 @@ export function createAutoArchiver({
       const archived: AutoArchiveEntry[] = []
       const failed: AutoArchiveFailure[] = []
       const active: AutoArchiveEntry[] = []
+      const branchFailed: AutoArchiveBranchFailure[] = []
+      let branchRemoved = 0
+      let branchDeleted = 0
 
       for (const entry of attempted) {
         if (settings.dryRun === true) {
@@ -202,6 +221,29 @@ export function createAutoArchiver({
           if (result.archived) {
             archived.push(entry)
             logger.info('auto-archive: archived %s after %d days without a prompt', entry.sessionId, entry.idleDays)
+            // A chat is hidden before its checkout goes: the archive is the rule
+            // the user asked for, and branch removal is a best-effort follow-up.
+            if (settings.deleteBranch === true && typeof runtime.removeBranch === 'function') {
+              try {
+                const removal = await runtime.removeBranch(entry.sessionId)
+                branchRemoved += removal.removed
+                branchDeleted += removal.deleted.length
+                for (const branch of removal.deleted) {
+                  logger.info('auto-archive: deleted branch %s of %s', branch, entry.sessionId)
+                }
+                for (const kept of removal.kept) {
+                  branchFailed.push({
+                    sessionId: entry.sessionId,
+                    ...(kept.branch === undefined || kept.branch.length === 0 ? {} : { branch: kept.branch }),
+                    error: kept.reason,
+                  })
+                  logger.warn('auto-archive: kept branch %s of %s: %s', kept.branch ?? '(unnamed)', entry.sessionId, kept.reason)
+                }
+              } catch (error) {
+                branchFailed.push({ sessionId: entry.sessionId, error: messageOf(error) })
+                logger.warn('auto-archive: cannot remove the branch of %s: %s', entry.sessionId, messageOf(error))
+              }
+            }
           } else if (result.active === true) {
             active.push(entry)
           } else {
@@ -225,10 +267,14 @@ export function createAutoArchiver({
         failedCount: failed.length,
         activeCount: active.length,
         deferredCount: deferred.length,
+        branchRemovedCount: branchRemoved,
+        branchDeletedCount: branchDeleted,
+        branchFailedCount: branchFailed.length,
         archived: archived.slice(0, AUTO_ARCHIVE_REPORT_LIMIT),
         failed: failed.slice(0, AUTO_ARCHIVE_REPORT_LIMIT),
         active: active.slice(0, AUTO_ARCHIVE_REPORT_LIMIT),
         deferred: deferred.slice(0, AUTO_ARCHIVE_REPORT_LIMIT),
+        branchFailed: branchFailed.slice(0, AUTO_ARCHIVE_REPORT_LIMIT),
       }
       await store.update((state) => {
         state.last = report

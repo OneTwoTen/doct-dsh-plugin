@@ -59,10 +59,9 @@ import { draftCommitMessage } from '../lib/commit-draft.ts'
 import { draftChangeRequest as draftModelChangeRequest, offlineDraft } from '../lib/pr-draft.ts'
 import type { ChangeRequestFacts } from '../lib/pr-draft.ts'
 import { createMergeWatcher, isPullSet, lostArchives, mayAdoptBranchPull, reconcileCheckouts } from '../lib/merge-watch.ts'
-import type { MergeStoreState } from '../lib/merge-watch.ts'
-import { pluginDataDir } from '../lib/paths.ts'
+import { gitStateStore } from '../lib/git-state.ts'
+import type { GitState } from '../lib/git-state.ts'
 import { jsonResponse, readJsonPayload } from '../lib/host-http.ts'
-import { JsonStateStore } from '../lib/state-store.ts'
 import { createWorktreeCleanup } from '../lib/worktree-cleanup.ts'
 import { suggestBranchName } from '../lib/worktree-name.ts'
 import {
@@ -85,7 +84,6 @@ import { resolveAutoFeatureBranchName, sanitizeBranchFragment, sanitizeFeatureBr
 import type {
   ActionStateRequest,
   CheckoutStateResult,
-  CleanupRunResult,
   CommitRequestPayload,
   CreateBranchRequest,
   CreatePullRequest,
@@ -158,16 +156,6 @@ const RECONCILE_INTERVAL_MS = 5 * 60 * 1000
 const RECONCILE_MERGE_AGE_MS = 7 * 24 * 60 * 60 * 1000
 /** How many merged change requests one repository is asked for during reconciliation. */
 const RECONCILE_PULL_LIMIT = 50
-
-/** The durable state this feature keeps between restarts. */
-type GitState = MergeStoreState & {
-  worktrees?: Record<string, WorktreeRecord>
-  /** What the next message of a Session should do about its own checkout. */
-  worktreeRequests?: Record<string, WorktreeRequest>
-  probe?: { at: number; sessionId: string; directory: string; root: string; supported: boolean }
-  cleanup?: CleanupRunResult | null
-  runtime?: { mountedAt: number; routes: number; backend: string }
-}
 
 /** One action the Host is running, mutable while it runs. */
 interface MutableProgress extends GitActionProgress {
@@ -280,10 +268,7 @@ function mountRoutes(
 
   logger.info('git: mounted over %s, code host %s', runner.backend, config.forge)
 
-  const store = new JsonStateStore<GitState>(
-    join(pluginDataDir('personal-hub'), 'git.json'),
-    { worktrees: {}, pulls: {} },
-  )
+  const store = gitStateStore()
 
   /** Read this plugin's durable git state, loading it once. */
   async function state(): Promise<GitState> {

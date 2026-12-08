@@ -264,6 +264,7 @@ function mergeSettings(current: AutoArchiveSettings, payload: AutoArchiveSetting
     skipActive: boolean(current.skipActive, payload.skipActive, 'skipActive'),
     archiveRunning: boolean(current.archiveRunning, payload.archiveRunning, 'archiveRunning'),
     archiveBlank: boolean(current.archiveBlank, payload.archiveBlank, 'archiveBlank'),
+    deleteBranch: boolean(current.deleteBranch, payload.deleteBranch, 'deleteBranch'),
     dryRun: boolean(current.dryRun, payload.dryRun, 'dryRun'),
     maxPerPass: whole(payload.maxPerPass, current.maxPerPass, 'maxPerPass'),
   }
@@ -297,12 +298,13 @@ function sameSettings(left: AutoArchiveSettings, right: AutoArchiveSettings): bo
     && left.skipActive === right.skipActive
     && left.archiveRunning === right.archiveRunning
     && left.archiveBlank === right.archiveBlank
+    && left.deleteBranch === right.deleteBranch
     && left.dryRun === right.dryRun
     && left.maxPerPass === right.maxPerPass
 }
 
 /**
- * Write the card's eight fields into one profile row, leaving every other key
+ * Write the card's nine fields into one profile row, leaving every other key
  * — Git, Telegram, and Web Remote settings included — untouched.
  *
  * @param raw the row as the configuration editor holds it.
