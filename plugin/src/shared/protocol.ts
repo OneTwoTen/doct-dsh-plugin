@@ -1414,8 +1414,8 @@ export interface AutoArchiveSettings {
   archiveBlank: boolean
   /**
    * Remove the chat's checkout and delete its local branch when it is archived.
-   * A checkout holding uncommitted work, or a branch with commits its base
-   * never received, is kept whole and reported instead.
+   * Uncommitted work does not keep the checkout; a branch with commits its base
+   * never received is kept whole and reported instead.
    */
   deleteBranch: boolean
   /** Report what would be archived without archiving. */

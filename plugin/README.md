@@ -23,7 +23,7 @@ Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói �
 cần build:
 
 - **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
-  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.17.0`.
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.17.1`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
@@ -398,7 +398,7 @@ git:
 
 Chỉ xoá checkout do plugin tạo. Phiên đang mở luôn được giữ; `keepChanges: tracked` giữ khi còn
 thay đổi chưa commit của tệp được theo dõi, `any` giữ cả khi chỉ có tệp chưa theo dõi, `none` bỏ qua
-cả hai. "Không hoạt động" đo bằng thời điểm tạo checkout và mtime thư mục. Kết quả mỗi lượt được ghi
+cả hai và xoá checkout dù còn tệp local (Git được gọi với `--force`). "Không hoạt động" đo bằng thời điểm tạo checkout và mtime thư mục. Kết quả mỗi lượt được ghi
 vào `cleanup` trong `git.json`, và thẻ cấu hình có nút **Dọn ngay** cùng dòng tóm tắt lần gần nhất.
 
 Ngoài các quy tắc theo tuổi, một **checkout trùng** bị xoá ngay khi sạch: chat vốn đã đứng sẵn trong
@@ -637,16 +637,28 @@ có thêm bước thứ hai: bỏ checkout mà chat sở hữu (ghi trong `git.j
 worktree tạo ra) rồi xoá nhánh local của nó. Git không cho xoá nhánh đang được checkout, nên phải bỏ
 checkout trước. Chat nhiều repo thì xoá từng checkout của nó; thư mục context được giữ lại.
 
-Nhánh chỉ bị xoá khi **không còn gì để mất**:
+Worktree của chat bị lưu trữ luôn bị xoá, kể cả khi còn thay đổi chưa commit: chat đã không được
+nhắn tới nhiều ngày và bạn đã bật `deleteBranch`, nên giữ lại checkout chỉ để dồn thêm rác. Nhánh chỉ bị
+xoá khi **không còn gì để mất**:
 
-- checkout còn thay đổi chưa commit → giữ cả checkout lẫn nhánh;
-- nhánh còn commit mà ref nền (`start` trong bản ghi) chưa nhận → giữ cả checkout lẫn nhánh;
+- nhánh còn commit mà ref nền (`start` trong bản ghi) chưa nhận → giữ cả checkout lẫn nhánh (nhánh là
+  bản sao duy nhất của công việc đó);
 - chat không có bản ghi checkout (chưa từng mở worktree) → chỉ lưu trữ như cũ.
 
-Chat vẫn được lưu trữ trong cả ba trường hợp trên; báo cáo của lượt chạy ghi số nhánh đã xoá, số nhánh
+Chat vẫn được lưu trữ trong cả hai trường hợp trên; báo cáo của lượt chạy ghi số nhánh đã xoá, số nhánh
 bị giữ và lý do. `dryRun` không xoá nhánh. Vì checkout đã mất, khôi phục chat đó sẽ mở ở thư mục gốc
 của repo, và lần sửa đầu tiên có thể tạo checkout mới. Bản ghi `git.json` của chat được dọn theo, nên
 bảng Worktree không còn dòng mồ côi.
+
+### Lưu trữ thủ công
+
+Lưu trữ một chat bằng nút trong sidebar (hoặc `/archive` bên Telegram) cũng dọn checkout của chat đó:
+plugin nghe sự kiện `workspace/session-archived`, nên không cần bật tự động lưu trữ. Worktree bị
+xoá kể cả khi còn thay đổi chưa commit, nhánh local bị xoá khi không còn commit mà ref nền chưa
+nhận, và bản ghi trong `git.json` được dọn theo nên bảng Worktree không còn dòng mồ côi. Ba đường
+lưu trữ tự động của plugin (tự động lưu trữ, dọn sau khi gộp, dọn MCP) đánh dấu chat trong lúc gọi
+archive để listener không giành mất việc của chúng. Huỷ lưu trữ ngay sau đó sẽ huỷ luôn lượt dọn
+còn đang chạy.
 
 Thẻ cấu hình trong **Plugins** có đủ công tắc, số ngày, nhịp kiểm tra, nút **Lưu** và **Chạy ngay**,
 kèm báo cáo lượt gần nhất (quét bao nhiêu, đã lưu trữ, còn việc chạy, lỗi; khi bật `deleteBranch` thì
@@ -1102,8 +1114,10 @@ Hướng dẫn đầy đủ — cấu hình, nạp quy tắc, kiểm tra và l�
   chip PR của nhánh lúc bảng làm mới) và khi `git.merged.enabled` bật.
 - Tự động lưu trữ chỉ chạy **khi DSH đang mở**: lịch kiểm tra nằm trong tiến trình Host, và một lượt
   đầu chạy bù sau `startupDelayMs` khi mở lại. Nó lưu trữ hội thoại (không xoá phiên) nên luôn khôi
-  phục được; bật `deleteBranch` thì worktree/nhánh local của chat bị xoá kèm (nhánh còn việc thì giữ
-  lại), nên chat khôi phục sẽ mở ở thư mục gốc của repo. Chat được ghim thì không bao giờ bị lưu trữ.
+  phục được; bật `deleteBranch` thì worktree của chat bị xoá kèm, kể cả khi còn thay đổi chưa commit
+  (nhánh còn commit chưa gộp thì giữ lại), nên chat khôi phục sẽ mở ở thư mục gốc của repo. Lưu trữ
+  **thủ công** (sidebar hoặc `/archive` bên Telegram) cũng xoá worktree và nhánh local như vậy,
+  không cần bật tự động lưu trữ. Chat được ghim thì không bao giờ bị lưu trữ.
   Bật `archiveRunning: true` sẽ **dừng** lượt, job, subagent và nhắc đã lên lịch của chat đó, đúng như
   thao tác **Dừng và lưu trữ** trong giao diện.
 - Diff dừng sau 4000 dòng và bị cắt theo `maxDiffBytes` để giao diện giữ được nhịp.

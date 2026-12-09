@@ -25,8 +25,10 @@ Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
 - **Dọn dẹp sau khi gộp** — tùy chọn trong cấu hình: PR của phiên được gộp thì xoá worktree, ẩn phiên.
 - **Tự động lưu trữ chat** — bật sẵn: chat không có tin nhắn mới trong 2 ngày tự ẩn khỏi danh sách
   phiên; chat ghim, chat đang mở và chat còn việc chạy được giữ lại, và mọi chat đã lưu trữ đều khôi
-  phục được. Tuỳ chọn **xoá worktree + nhánh local** khi lưu trữ (tắt mặc định; giữ lại nhánh còn thay
-  đổi chưa commit hoặc commit chưa gộp). Đổi số ngày, tắt, hoặc chạy thử ngay trong thẻ cấu hình.
+  phục được. Tuỳ chọn **xoá worktree + nhánh local** khi lưu trữ (tắt mặc định; worktree vẫn bị xoá
+  dù còn thay đổi chưa commit, chỉ nhánh còn commit chưa gộp được giữ lại). Lưu trữ thủ công một
+  chat (sidebar hoặc `/archive` bên Telegram) cũng xoá worktree và nhánh local của chat đó. Đổi số
+  ngày, tắt, hoặc chạy thử ngay trong thẻ cấu hình.
 - **Web Remote** — điều khiển DSH từ điện thoại qua WebChat: plugin nối ra ngoài tới relay, không
   mở port trên máy. Phase 1 (bridge Host + giao thức v1 + thẻ cấu hình/ghép cặp trong DSH), dev
   relay và **relay production bằng Zig (`server/`)** đã có; web client SvelteKit là Phase 3.
@@ -98,7 +100,7 @@ Bundle được phát hành lên npm với tên **`@onetwoten/doct-dsh-plugin`**
 chỉ cần bấm cập nhật trong DSH:
 
 ```text
-plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.17.0
+plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.17.1
 ```
 
 Hoặc trong giao diện: **Plugins → Thêm plugin → dán `@onetwoten/doct-dsh-plugin` → Cài**.
@@ -269,8 +271,11 @@ node tools/schema.mjs C:\tmp\dsh-asar\dsh\node_modules\@deepseek-ai\dsh-api-sess
   còn lệnh `/archive` trong Telegram cần `/cancel` hoặc đợi lượt xong.
 - Tự động lưu trữ chỉ chạy khi DSH đang mở, và một lượt chạy bù khi mở lại. Chat được ghim không bao giờ
   bị lưu trữ; bật `archiveRunning` sẽ dừng lượt, job, subagent và nhắc đã lên lịch của chat bị lưu trữ.
-  Bật `autoArchive.deleteBranch` thì chat bị lưu trữ mất luôn worktree và nhánh local; nhánh còn thay
-  đổi chưa commit hoặc commit chưa gộp được giữ lại và ghi trong báo cáo.
+  Bật `autoArchive.deleteBranch` thì chat bị lưu trữ mất luôn worktree và nhánh local, kể cả khi
+  worktree còn thay đổi chưa commit; chỉ nhánh còn commit mà nhánh nền chưa có được giữ lại và ghi
+  trong báo cáo.
+- Lưu trữ **thủ công** một chat (sidebar hoặc `/archive` bên Telegram) cũng xoá worktree và nhánh
+  local của chat đó, không phụ thuộc cấu hình tự động lưu trữ.
 - Bảng Git giờ **đọc và ghi**: commit (chọn tệp), stage/unstage/huỷ thay đổi từng tệp, push, pull,
   đổi/tạo nhánh, tạo PR, gộp PR (merge/squash/rebase), publish; diff dừng sau 4000 dòng mỗi tệp.
   Chưa có amend, rebase tương tác hay stage từng hunk.

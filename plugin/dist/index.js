@@ -2134,6 +2134,18 @@ async function locateRepository(runner, cwd, signal) {
   return same ? resolve(cwd) : absolute;
 }
 
+// src/lib/archive-guard.ts
+var marking = /* @__PURE__ */ new Set();
+function markPluginArchive(sessionId) {
+  marking.add(sessionId);
+  return () => {
+    marking.delete(sessionId);
+  };
+}
+function isPluginArchive(sessionId) {
+  return marking.has(sessionId);
+}
+
 // src/lib/git-state.ts
 import { join as join3 } from "node:path";
 
@@ -2983,6 +2995,40 @@ async function removeSessionCheckouts(runner, { checkouts, timeoutMs, force = fa
   }
   return results;
 }
+async function removeChatCheckouts(runner, { store, sessionId, timeoutMs, force = false, protectCommits = true, deleteBranch = true, signal }) {
+  await store.load?.();
+  const state = store.state;
+  const record4 = state.worktrees?.[sessionId];
+  if (record4 === void 0) return { removed: 0, deleted: [], kept: [] };
+  const checkouts = sessionCheckouts(record4);
+  if (checkouts.length === 0) return { removed: 0, deleted: [], kept: [] };
+  const removals = await removeSessionCheckouts(runner, {
+    checkouts,
+    timeoutMs,
+    force,
+    protectCommits,
+    deleteBranch,
+    signal
+  });
+  const pruned = pruneSessionCheckouts(record4, removals);
+  if (pruned !== record4) {
+    await store.update((current) => {
+      const target = current;
+      target.worktrees ??= {};
+      if (pruned === void 0) delete target.worktrees[sessionId];
+      else target.worktrees[sessionId] = pruned;
+    });
+    if (pruned !== void 0) await syncContextManifest(pruned);
+  }
+  return {
+    removed: removals.filter((removal) => removal.removed).length,
+    deleted: removals.filter((removal) => removal.branchDeleted).map((removal) => removal.branch),
+    kept: removals.filter((removal) => removal.reason !== void 0).map((removal) => ({
+      ...removal.branch.length > 0 ? { branch: removal.branch } : {},
+      reason: removal.error === void 0 ? String(removal.reason) : `${String(removal.reason)}: ${removal.error}`
+    }))
+  };
+}
 async function commitsAhead(runner, checkout, timeoutMs, signal) {
   const start = String(checkout.start ?? "").trim();
   const branch = checkout.branch.trim();
@@ -3624,12 +3670,15 @@ function mountWithRegistry(ctx, config, deps, registry) {
     },
     /** Archive one Session, classifying the registry's activity refusal. */
     async archive(sessionId, options) {
+      const release = markPluginArchive(sessionId);
       try {
         await registry.archiveSession(sessionId, options.stopActivity ? { stopActivity: true } : {});
         return { archived: true };
       } catch (error) {
         if (errorName(error) === "WorkspaceActiveSessionError") return { archived: false, active: true };
         throw error;
+      } finally {
+        release();
       }
     },
     /**
@@ -3642,30 +3691,12 @@ function mountWithRegistry(ctx, config, deps, registry) {
      * @param sessionId the chat this pass just archived.
      */
     async removeBranch(sessionId) {
-      const store2 = gitStateStore();
-      await store2.load();
-      const record4 = store2.state.worktrees?.[sessionId];
-      if (record4 === void 0) return { removed: 0, deleted: [], kept: [] };
-      const checkouts = sessionCheckouts(record4);
-      if (checkouts.length === 0) return { removed: 0, deleted: [], kept: [] };
-      const removals = await removeSessionCheckouts(runner, { checkouts, timeoutMs: CHECKOUT_TIMEOUT_MS });
-      const pruned = pruneSessionCheckouts(record4, removals);
-      if (pruned !== record4) {
-        await store2.update((state) => {
-          state.worktrees ??= {};
-          if (pruned === void 0) delete state.worktrees[sessionId];
-          else state.worktrees[sessionId] = pruned;
-        });
-        if (pruned !== void 0) await syncContextManifest(pruned);
-      }
-      return {
-        removed: removals.filter((removal) => removal.removed).length,
-        deleted: removals.filter((removal) => removal.branchDeleted).map((removal) => removal.branch),
-        kept: removals.filter((removal) => removal.reason !== void 0).map((removal) => ({
-          ...removal.branch.length > 0 ? { branch: removal.branch } : {},
-          reason: removal.error === void 0 ? String(removal.reason) : `${String(removal.reason)}: ${removal.error}`
-        }))
-      };
+      return await removeChatCheckouts(runner, {
+        store: gitStateStore(),
+        sessionId,
+        timeoutMs: CHECKOUT_TIMEOUT_MS,
+        force: true
+      });
     }
   };
   const archiver = createAutoArchiver({
@@ -6087,7 +6118,7 @@ async function inspectWorktree(runner, record4, at = Date.now()) {
   const entries = status.code === 0 ? String(status.stdout ?? "").split("\0").filter((entry) => entry.length > 0) : [];
   const trackedChanges = entries.filter((entry) => !entry.startsWith("??")).length;
   const start = String(record4?.start ?? "").length > 0 ? String(record4.start) : String(record4?.base ?? "").length > 0 ? `refs/heads/${String(record4.base)}` : "HEAD";
-  const count = await runner.run("git", ["rev-list", "--count", `${start}...HEAD`], { cwd: path });
+  const count = await runner.run("git", ["rev-list", "--count", `${start}..HEAD`], { cwd: path });
   const commitsAhead2 = count.code === 0 ? Number.parseInt(String(count.stdout ?? "").trim(), 10) || 0 : 0;
   return {
     missing: false,
@@ -6155,6 +6186,10 @@ function createWorktreeCleanup({ runner, config, logger, store, runtime, now = D
                 path: String(checkout.path ?? ""),
                 branch: checkout.branch,
                 deleteBranch: settings.deleteBranch === true,
+                // The decision above already applied `keepChanges`, so a
+                // checkout it lets go may still hold untracked files (or
+                // tracked ones under `none`); Git needs the force to remove it.
+                force: true,
                 timeoutMs
               });
               delete record4.repos[repoId];
@@ -6198,6 +6233,9 @@ function createWorktreeCleanup({ runner, config, logger, store, runtime, now = D
             path: String(record4.path ?? ""),
             branch: record4.branch,
             deleteBranch: settings.deleteBranch === true,
+            // `keepChanges` already decided whether local work blocks the
+            // removal; forcing here lets the pass finish the removal it chose.
+            force: true,
             timeoutMs
           });
           await store.update((state) => {
@@ -6837,8 +6875,13 @@ function mountRoutes(ctx, connection, config, deps) {
       async archiveSession(sessionId) {
         const registry = ctx.get("workspaceRegistry");
         if (typeof registry?.archiveSession !== "function") return false;
-        await registry.archiveSession(sessionId, { stopActivity: true });
-        return true;
+        const release = markPluginArchive(sessionId);
+        try {
+          await registry.archiveSession(sessionId, { stopActivity: true });
+          return true;
+        } finally {
+          release();
+        }
       },
       /**
        * Whether the Session is standing inside the checkout right now.
@@ -6892,11 +6935,14 @@ function mountRoutes(ctx, connection, config, deps) {
     const archivedIds = registry?.archivedSessionIds;
     if (archivedIds !== void 0 && typeof registry?.archiveSession === "function") {
       for (const sessionId of lostArchives(value.pulls, archivedIds, Date.now())) {
+        const release = markPluginArchive(sessionId);
         try {
           await registry.archiveSession(sessionId, { stopActivity: true });
           logger.info("git: archived %s again: the archive set had lost it", sessionId);
         } catch (error) {
           logger.warn("git: cannot archive %s again: %s", sessionId, messageOf8(error));
+        } finally {
+          release();
         }
       }
     }
@@ -9571,12 +9617,14 @@ The checkout starts from the fetched base; re-read files from the path above bef
   reconciling();
   const reconcileTimer = setInterval(reconciling, RECONCILE_INTERVAL_MS);
   reconcileTimer.unref?.();
+  const archivedWork = /* @__PURE__ */ new Map();
   let stopUnarchive;
   if (typeof ctx.on === "function") {
     try {
       stopUnarchive = ctx.on("workspace/session-unarchiving", ((request) => {
         const sessionId = String(request?.sessionId ?? "");
         if (sessionId.length === 0) return;
+        archivedWork.get(sessionId)?.abort();
         void store.update((current) => {
           const binding = current.pulls?.[sessionId];
           if (binding === void 0) return;
@@ -9596,6 +9644,39 @@ The checkout starts from the fetched base; re-read files from the path above bef
       }));
     } catch (error) {
       logger.warn("git: cannot watch session unarchive: %s", messageOf8(error));
+    }
+  }
+  let stopArchived;
+  if (typeof ctx.on === "function") {
+    try {
+      stopArchived = ctx.on("workspace/session-archived", ((request) => {
+        const sessionId = String(request?.sessionId ?? "");
+        if (sessionId.length === 0 || isPluginArchive(sessionId)) return;
+        const controller = new AbortController();
+        archivedWork.set(sessionId, controller);
+        void removeChatCheckouts(runner, {
+          store,
+          sessionId,
+          timeoutMs: config.worktreeTimeoutMs,
+          force: true,
+          deleteBranch: true,
+          signal: controller.signal
+        }).then((removal) => {
+          if (removal.removed > 0) {
+            logger.info("git: removed %d checkout(s) of archived %s", removal.removed, sessionId);
+          }
+          for (const kept of removal.kept) {
+            logger.warn("git: kept the checkout of archived %s: %s", sessionId, kept.reason);
+          }
+        }).catch((error) => {
+          if (controller.signal.aborted) return;
+          logger.warn("git: cannot clean the checkout of archived %s: %s", sessionId, messageOf8(error));
+        }).finally(() => {
+          if (archivedWork.get(sessionId) === controller) archivedWork.delete(sessionId);
+        });
+      }));
+    } catch (error) {
+      logger.warn("git: cannot watch session archive: %s", messageOf8(error));
     }
   }
   let stopWorktrees;
@@ -9628,6 +9709,19 @@ The checkout starts from the fetched base; re-read files from the path above bef
       } catch {
       }
     }
+    if (typeof stopArchived === "function") {
+      try {
+        stopArchived();
+      } catch {
+      }
+    }
+    for (const controller of archivedWork.values()) {
+      try {
+        controller.abort();
+      } catch {
+      }
+    }
+    archivedWork.clear();
     for (const progress of actions.values()) {
       try {
         progress.controller.abort();
@@ -12813,6 +12907,7 @@ function createCleanupRuntime(ctx, logger, runner) {
       if (typeof registry?.archiveSession !== "function") {
         return { archived: false, error: "this harness build exposes no chat archive API" };
       }
+      const release = markPluginArchive(sessionId);
       try {
         await registry.archiveSession(sessionId, options.stopActivity ? { stopActivity: true } : {});
         return { archived: true };
@@ -12821,38 +12916,25 @@ function createCleanupRuntime(ctx, logger, runner) {
           return { archived: false, active: true, error: "the chat still has running work; cancel the task first" };
         }
         return { archived: false, error: messageOf14(error) };
+      } finally {
+        release();
       }
     },
     async removeCheckouts(sessionId, options) {
-      const store = gitStateStore();
-      await store.load();
-      const record4 = store.state.worktrees?.[sessionId];
-      if (record4 === void 0) return { removed: 0, branchesDeleted: [], kept: [] };
-      const checkouts = sessionCheckouts(record4);
-      if (checkouts.length === 0) return { removed: 0, branchesDeleted: [], kept: [] };
-      const removals = await removeSessionCheckouts(runner, {
-        checkouts,
+      const removal = await removeChatCheckouts(runner, {
+        store: gitStateStore(),
+        sessionId,
         timeoutMs: CHECKOUT_TIMEOUT_MS2,
         force: options.force,
         deleteBranch: options.deleteBranch
       });
-      const pruned = pruneSessionCheckouts(record4, removals);
-      if (pruned !== record4) {
-        await store.update((state) => {
-          state.worktrees ??= {};
-          if (pruned === void 0) delete state.worktrees[sessionId];
-          else state.worktrees[sessionId] = pruned;
-        });
-        if (pruned !== void 0) await syncContextManifest(pruned);
+      if (removal.removed > 0 || removal.deleted.length > 0) {
         logger.info("mcp: cleanup removed the checkout(s) of %s", sessionId);
       }
       return {
-        removed: removals.filter((removal) => removal.removed).length,
-        branchesDeleted: removals.filter((removal) => removal.branchDeleted).map((removal) => removal.branch),
-        kept: removals.filter((removal) => removal.reason !== void 0).map((removal) => ({
-          ...removal.branch.length > 0 ? { branch: removal.branch } : {},
-          reason: removal.error === void 0 ? String(removal.reason) : `${String(removal.reason)}: ${removal.error}`
-        }))
+        removed: removal.removed,
+        branchesDeleted: removal.deleted,
+        kept: removal.kept
       };
     }
   };

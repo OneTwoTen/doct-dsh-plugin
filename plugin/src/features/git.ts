@@ -60,6 +60,8 @@ import { draftChangeRequest as draftModelChangeRequest, offlineDraft } from '../
 import type { ChangeRequestFacts } from '../lib/pr-draft.ts'
 import { createMergeWatcher, isPullSet, lostArchives, mayAdoptBranchPull, reconcileCheckouts } from '../lib/merge-watch.ts'
 import { gitStateStore } from '../lib/git-state.ts'
+import { isPluginArchive, markPluginArchive } from '../lib/archive-guard.ts'
+import { removeChatCheckouts } from '../lib/session-checkout.ts'
 import type { GitState } from '../lib/git-state.ts'
 import { jsonResponse, readJsonPayload } from '../lib/host-http.ts'
 import { createWorktreeCleanup } from '../lib/worktree-cleanup.ts'
@@ -460,9 +462,16 @@ function mountRoutes(
         // The change request merged, so the Session's work is finished: archive
         // it the way the UI's "stop and archive" action does. Without
         // `stopActivity` the registry refuses while a turn or a job runs, and the
-        // merged chat stayed in the list forever.
-        await registry.archiveSession(sessionId, { stopActivity: true })
-        return true
+        // merged chat stayed in the list forever. The merge cleanup removes the
+        // checkout itself, keeping a dirty one, so the manual-archive listener
+        // stays out of it.
+        const release = markPluginArchive(sessionId)
+        try {
+          await registry.archiveSession(sessionId, { stopActivity: true })
+          return true
+        } finally {
+          release()
+        }
       },
       /**
        * Whether the Session is standing inside the checkout right now.
@@ -557,11 +566,14 @@ function mountRoutes(
     const archivedIds = registry?.archivedSessionIds
     if (archivedIds !== undefined && typeof registry?.archiveSession === 'function') {
       for (const sessionId of lostArchives(value.pulls, archivedIds, Date.now())) {
+        const release = markPluginArchive(sessionId)
         try {
           await registry.archiveSession(sessionId, { stopActivity: true })
           logger.info('git: archived %s again: the archive set had lost it', sessionId)
         } catch (error) {
           logger.warn('git: cannot archive %s again: %s', sessionId, messageOf(error))
+        } finally {
+          release()
         }
       }
     }
@@ -3839,6 +3851,10 @@ ${String(value.warning)}`}\nThe checkout starts from the fetched base; re-read f
   const reconcileTimer = setInterval(reconciling, RECONCILE_INTERVAL_MS)
   reconcileTimer.unref?.()
 
+  // Manual-archive cleanup runs in the background, so an unarchive must be able
+  // to cancel it before the checkout disappears under the restored chat.
+  const archivedWork = new Map<string, AbortController>()
+
   // A user who unarchives a merged chat means it: clearing the record's flag
   // stops the next reconciliation from archiving the chat again.
   let stopUnarchive: (() => void) | undefined
@@ -3847,6 +3863,7 @@ ${String(value.warning)}`}\nThe checkout starts from the fetched base; re-read f
       stopUnarchive = ctx.on('workspace/session-unarchiving' as never, ((request: { sessionId?: string }) => {
         const sessionId = String(request?.sessionId ?? '')
         if (sessionId.length === 0) return
+        archivedWork.get(sessionId)?.abort()
         void store.update((current) => {
           const binding = current.pulls?.[sessionId]
           if (binding === undefined) return
@@ -3868,6 +3885,47 @@ ${String(value.warning)}`}\nThe checkout starts from the fetched base; re-read f
       }) as never)
     } catch (error) {
       logger.warn('git: cannot watch session unarchive: %s', messageOf(error))
+    }
+  }
+
+  // Archiving a chat by hand means its checkout too: the chat is hidden, and
+  // its worktree and local branch would otherwise sit unused forever. The
+  // plugin's own archive paths (automatic archive, merged-PR cleanup, MCP
+  // cleanup) remove their checkouts with their own rules, so they mark the
+  // Session and this listener stays out of the way. Uncommitted work does not
+  // keep the checkout either, but a branch with commits its base never received
+  // is kept: that work exists nowhere else once the branch goes.
+  let stopArchived: (() => void) | undefined
+  if (typeof ctx.on === 'function') {
+    try {
+      stopArchived = ctx.on('workspace/session-archived' as never, ((request: { sessionId?: string }) => {
+        const sessionId = String(request?.sessionId ?? '')
+        if (sessionId.length === 0 || isPluginArchive(sessionId)) return
+        const controller = new AbortController()
+        archivedWork.set(sessionId, controller)
+        void removeChatCheckouts(runner, {
+          store,
+          sessionId,
+          timeoutMs: config.worktreeTimeoutMs,
+          force: true,
+          deleteBranch: true,
+          signal: controller.signal,
+        }).then((removal) => {
+          if (removal.removed > 0) {
+            logger.info('git: removed %d checkout(s) of archived %s', removal.removed, sessionId)
+          }
+          for (const kept of removal.kept) {
+            logger.warn('git: kept the checkout of archived %s: %s', sessionId, kept.reason)
+          }
+        }).catch((error: unknown) => {
+          if (controller.signal.aborted) return
+          logger.warn('git: cannot clean the checkout of archived %s: %s', sessionId, messageOf(error))
+        }).finally(() => {
+          if (archivedWork.get(sessionId) === controller) archivedWork.delete(sessionId)
+        })
+      }) as never)
+    } catch (error) {
+      logger.warn('git: cannot watch session archive: %s', messageOf(error))
     }
   }
 
@@ -3908,6 +3966,21 @@ ${String(value.warning)}`}\nThe checkout starts from the fetched base; re-read f
         // The event already detached.
       }
     }
+    if (typeof stopArchived === 'function') {
+      try {
+        stopArchived()
+      } catch {
+        // The event already detached.
+      }
+    }
+    for (const controller of archivedWork.values()) {
+      try {
+        controller.abort()
+      } catch {
+        // The removal already finished.
+      }
+    }
+    archivedWork.clear()
     for (const progress of actions.values()) {
       try {
         progress.controller.abort()

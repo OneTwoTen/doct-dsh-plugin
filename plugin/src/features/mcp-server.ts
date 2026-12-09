@@ -17,12 +17,8 @@ import type { DshContext, Disposer, Logger, WebServerService } from '../host/dsh
 import type { McpConfig } from '../lib/config.ts'
 import { createCommandRunner } from '../lib/git-run.ts'
 import { gitStateStore } from '../lib/git-state.ts'
-import {
-  pruneSessionCheckouts,
-  removeSessionCheckouts,
-  sessionCheckouts,
-  syncContextManifest,
-} from '../lib/session-checkout.ts'
+import { markPluginArchive } from '../lib/archive-guard.ts'
+import { removeChatCheckouts } from '../lib/session-checkout.ts'
 import {
   createMcpFetchHandler,
   isLoopbackHost,
@@ -476,6 +472,10 @@ function createCleanupRuntime(
       if (typeof registry?.archiveSession !== 'function') {
         return { archived: false, error: 'this harness build exposes no chat archive API' }
       }
+      // This pass removes the checkout itself with the caller's `force` and
+      // `deleteBranch` choices, so the manual-archive listener must not act on
+      // the same Session behind its back.
+      const release = markPluginArchive(sessionId)
       try {
         await registry.archiveSession(sessionId, options.stopActivity ? { stopActivity: true } : {})
         return { archived: true }
@@ -486,44 +486,26 @@ function createCleanupRuntime(
           return { archived: false, active: true, error: 'the chat still has running work; cancel the task first' }
         }
         return { archived: false, error: messageOf(error) }
+      } finally {
+        release()
       }
     },
 
     async removeCheckouts(sessionId, options) {
-      const store = gitStateStore()
-      await store.load()
-      const record = store.state.worktrees?.[sessionId]
-      if (record === undefined) return { removed: 0, branchesDeleted: [], kept: [] }
-      const checkouts = sessionCheckouts(record)
-      if (checkouts.length === 0) return { removed: 0, branchesDeleted: [], kept: [] }
-
-      const removals = await removeSessionCheckouts(runner, {
-        checkouts,
+      const removal = await removeChatCheckouts(runner, {
+        store: gitStateStore(),
+        sessionId,
         timeoutMs: CHECKOUT_TIMEOUT_MS,
         force: options.force,
         deleteBranch: options.deleteBranch,
       })
-      const pruned = pruneSessionCheckouts(record, removals)
-      if (pruned !== record) {
-        await store.update((state) => {
-          state.worktrees ??= {}
-          if (pruned === undefined) delete state.worktrees[sessionId]
-          else state.worktrees[sessionId] = pruned
-        })
-        if (pruned !== undefined) await syncContextManifest(pruned)
+      if (removal.removed > 0 || removal.deleted.length > 0) {
         logger.info('mcp: cleanup removed the checkout(s) of %s', sessionId)
       }
       return {
-        removed: removals.filter((removal) => removal.removed).length,
-        branchesDeleted: removals.filter((removal) => removal.branchDeleted).map((removal) => removal.branch),
-        kept: removals
-          .filter((removal) => removal.reason !== undefined)
-          .map((removal) => ({
-            ...(removal.branch.length > 0 ? { branch: removal.branch } : {}),
-            reason: removal.error === undefined
-              ? String(removal.reason)
-              : `${String(removal.reason)}: ${removal.error}`,
-          })),
+        removed: removal.removed,
+        branchesDeleted: removal.deleted,
+        kept: removal.kept,
       }
     },
   }

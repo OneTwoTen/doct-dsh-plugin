@@ -20,8 +20,9 @@ import type { AutoArchiveConfig } from '../lib/config.ts'
 import { createAutoArchiver } from '../lib/auto-archive.ts'
 import type { AutoArchiveBranchRemoval } from '../lib/auto-archive.ts'
 import { createCommandRunner } from '../lib/git-run.ts'
+import { markPluginArchive } from '../lib/archive-guard.ts'
 import { gitStateStore } from '../lib/git-state.ts'
-import { pruneSessionCheckouts, removeSessionCheckouts, sessionCheckouts, syncContextManifest } from '../lib/session-checkout.ts'
+import { removeChatCheckouts } from '../lib/session-checkout.ts'
 import { AUTO_ARCHIVE_PATH_PREFIX, mountAutoArchiveRoutes } from './auto-archive-routes.ts'
 import { pluginDataDir } from '../lib/paths.ts'
 import { JsonStateStore } from '../lib/state-store.ts'
@@ -216,6 +217,9 @@ function mountWithRegistry(
 
     /** Archive one Session, classifying the registry's activity refusal. */
     async archive(sessionId: string, options: { stopActivity: boolean }): Promise<AutoArchiveArchiveResult> {
+      // This pass removes the checkout itself below, with the rules it reports;
+      // the manual-archive listener must not also act on the same Session.
+      const release = markPluginArchive(sessionId)
       try {
         await registry.archiveSession(sessionId, options.stopActivity ? { stopActivity: true } : {})
         return { archived: true }
@@ -224,6 +228,8 @@ function mountWithRegistry(
         // it; that is a protected chat, not a failure worth a warning.
         if (errorName(error) === 'WorkspaceActiveSessionError') return { archived: false, active: true }
         throw error
+      } finally {
+        release()
       }
     },
 
@@ -237,33 +243,17 @@ function mountWithRegistry(
      * @param sessionId the chat this pass just archived.
      */
     async removeBranch(sessionId: string): Promise<AutoArchiveBranchRemoval> {
-      const store = gitStateStore()
-      await store.load()
-      const record = store.state.worktrees?.[sessionId]
-      if (record === undefined) return { removed: 0, deleted: [], kept: [] }
-      const checkouts = sessionCheckouts(record)
-      if (checkouts.length === 0) return { removed: 0, deleted: [], kept: [] }
-
-      const removals = await removeSessionCheckouts(runner, { checkouts, timeoutMs: CHECKOUT_TIMEOUT_MS })
-      const pruned = pruneSessionCheckouts(record, removals)
-      if (pruned !== record) {
-        await store.update((state) => {
-          state.worktrees ??= {}
-          if (pruned === undefined) delete state.worktrees[sessionId]
-          else state.worktrees[sessionId] = pruned
-        })
-        if (pruned !== undefined) await syncContextManifest(pruned)
-      }
-      return {
-        removed: removals.filter((removal) => removal.removed).length,
-        deleted: removals.filter((removal) => removal.branchDeleted).map((removal) => removal.branch),
-        kept: removals
-          .filter((removal) => removal.reason !== undefined)
-          .map((removal) => ({
-            ...(removal.branch.length > 0 ? { branch: removal.branch } : {}),
-            reason: removal.error === undefined ? String(removal.reason) : `${String(removal.reason)}: ${removal.error}`,
-          })),
-      }
+      // The operator ticked "delete the checkout and its local branch", and an
+      // archived chat is one nobody wrote to for days, so its uncommitted edits
+      // are not worth keeping the checkout alive for: force the removal. A
+      // branch with commits its base never received is still kept, because that
+      // work exists nowhere else once the branch goes.
+      return await removeChatCheckouts(runner, {
+        store: gitStateStore(),
+        sessionId,
+        timeoutMs: CHECKOUT_TIMEOUT_MS,
+        force: true,
+      })
     },
   }
 

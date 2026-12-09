@@ -162,6 +162,34 @@ test('a checkout with uncommitted work keeps its branch and says why', async () 
   }
 })
 
+test('force removes a checkout that still holds uncommitted work', async () => {
+  const { root, git } = await makeRepository()
+  try {
+    const created = await createWorktree(runner(), {
+      repoRoot: root,
+      name: 'dsh-e-5555',
+      base: 'main',
+      config,
+    })
+    const record = singleRecord(root, created)
+    await writeFile(join(created.path, 'wip.txt'), 'not committed\n', 'utf8')
+
+    const removals = await removeSessionCheckouts(runner(), {
+      checkouts: sessionCheckouts(record),
+      timeoutMs: 30000,
+      force: true,
+    })
+    assert.equal(removals[0].removed, true)
+    assert.equal(removals[0].branchDeleted, true)
+    assert.equal(removals[0].reason, undefined)
+    await assert.rejects(() => stat(created.path))
+    assert.equal(git('branch', '--list', created.branch).trim(), '')
+    assert.equal(pruneSessionCheckouts(record, removals), undefined)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('a stale record whose checkout and branch are already gone counts as removed', async () => {
   const { root } = await makeRepository()
   try {

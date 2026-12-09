@@ -310,7 +310,7 @@ async function makeRepository() {
   return { root, git }
 }
 
-test('deleteBranch removes the archived chat\'s checkout and local branch', async () => {
+test('deleteBranch removes the archived chat\'s checkout even with uncommitted work and deletes its local branch', async () => {
   const { root, git } = await makeRepository()
   const runner = createCommandRunner({ ctx: { get: () => undefined }, logger: quietLogger, timeoutMs: 30000 })
   const created = await createWorktree(runner, {
@@ -335,6 +335,10 @@ test('deleteBranch removes the archived chat\'s checkout and local branch', asyn
         },
       },
     }), 'utf8')
+
+    // Uncommitted work does not keep the checkout: an archived chat is idle,
+    // and the operator asked for its checkout and branch to go.
+    await writeFile(join(created.path, 'wip.txt'), 'not committed\n', 'utf8')
 
     await feature.call('settingsSet', { deleteBranch: true })
     const answer = await feature.call('runNow')

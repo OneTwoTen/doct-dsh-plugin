@@ -149,6 +149,13 @@ test('one checkout is inspected from real Git facts', async () => {
     execFileSync('git', ['-C', created.path, 'commit', '-qam', 'work'], { stdio: 'ignore' })
     const ahead = await inspectWorktree(exec, { ...created, createdAt: Date.now() })
     assert.equal(ahead.commitsAhead, 1)
+
+    // A start ref that moved on is not work the checkout produced: only the
+    // commits on top of it count, or a moved base would keep it alive forever.
+    const behind = await createWorktree(exec, { repoRoot: root, name: 'dsh-clean-0005', base: 'main', config })
+    execFileSync('git', ['-C', root, 'commit', '-qm', 'move base', '--allow-empty'], { stdio: 'ignore' })
+    const moved = await inspectWorktree(exec, { ...behind, createdAt: Date.now() })
+    assert.equal(moved.commitsAhead, 0)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -185,6 +192,40 @@ test('a cleanup pass removes an old empty checkout and keeps a live one', async 
     assert.equal(store.state.worktrees['session-old'], undefined)
     assert.ok(store.state.worktrees['session-live'])
     assert.equal(store.state.cleanup.at > 0, true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a cleanup pass removes an old checkout that still holds local work under `none`', async () => {
+  const root = await makeRepository()
+  const exec = runner()
+  try {
+    const dirty = await createWorktree(exec, { repoRoot: root, name: 'dsh-clean-0004', base: 'main', config })
+    await writeFile(join(dirty.path, 'a.txt'), 'changed\n', 'utf8')
+    await writeFile(join(dirty.path, 'new.txt'), 'untracked\n', 'utf8')
+    const store = fakeStore({
+      worktrees: {
+        'session-dirty': { ...dirty, createdAt: Date.now() - 9 * DAY },
+      },
+    })
+    const cleanup = createWorktreeCleanup({
+      runner: exec,
+      config: {
+        worktree: { ...config, cleanup: { ...enabled, keepChanges: 'none', checkMs: 300000 } },
+        worktreeTimeoutMs: 30000,
+      },
+      logger: quietLogger,
+      store,
+      runtime: { isSessionActive: () => false },
+      now: () => Date.now(),
+    })
+    const result = (await cleanup.runOnce())!
+    assert.equal(result.removed.length, 1)
+    assert.equal(result.removed[0].sessionId, 'session-dirty')
+    assert.equal(result.removed[0].reason, 'inactive')
+    await assert.rejects(() => stat(dirty.path))
+    assert.equal(store.state.worktrees['session-dirty'], undefined)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
