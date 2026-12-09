@@ -194,7 +194,11 @@ export async function inspectWorktree(runner: GitRunner, record: CleanupRecord, 
     : String(record?.base ?? '').length > 0
       ? `refs/heads/${String(record.base)}`
       : 'HEAD'
-  const count = await runner.run('git', ['rev-list', '--count', `${start}...HEAD`], { cwd: path })
+  // Exactly the commits the checkout has that its start ref does not, hence
+  // `..` and not `...`: a start ref that moved ahead since the checkout was
+  // made is not work the checkout produced, so it must not look like commits
+  // of its own and keep the checkout alive.
+  const count = await runner.run('git', ['rev-list', '--count', `${start}..HEAD`], { cwd: path })
   const commitsAhead = count.code === 0 ? Number.parseInt(String(count.stdout ?? '').trim(), 10) || 0 : 0
 
   return {

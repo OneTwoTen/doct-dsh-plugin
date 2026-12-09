@@ -6091,7 +6091,7 @@ async function inspectWorktree(runner, record4, at = Date.now()) {
   const entries = status.code === 0 ? String(status.stdout ?? "").split("\0").filter((entry) => entry.length > 0) : [];
   const trackedChanges = entries.filter((entry) => !entry.startsWith("??")).length;
   const start = String(record4?.start ?? "").length > 0 ? String(record4.start) : String(record4?.base ?? "").length > 0 ? `refs/heads/${String(record4.base)}` : "HEAD";
-  const count = await runner.run("git", ["rev-list", "--count", `${start}...HEAD`], { cwd: path });
+  const count = await runner.run("git", ["rev-list", "--count", `${start}..HEAD`], { cwd: path });
   const commitsAhead2 = count.code === 0 ? Number.parseInt(String(count.stdout ?? "").trim(), 10) || 0 : 0;
   return {
     missing: false,

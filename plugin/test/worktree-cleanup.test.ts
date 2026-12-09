@@ -149,6 +149,13 @@ test('one checkout is inspected from real Git facts', async () => {
     execFileSync('git', ['-C', created.path, 'commit', '-qam', 'work'], { stdio: 'ignore' })
     const ahead = await inspectWorktree(exec, { ...created, createdAt: Date.now() })
     assert.equal(ahead.commitsAhead, 1)
+
+    // A start ref that moved on is not work the checkout produced: only the
+    // commits on top of it count, or a moved base would keep it alive forever.
+    const behind = await createWorktree(exec, { repoRoot: root, name: 'dsh-clean-0005', base: 'main', config })
+    execFileSync('git', ['-C', root, 'commit', '-qm', 'move base', '--allow-empty'], { stdio: 'ignore' })
+    const moved = await inspectWorktree(exec, { ...behind, createdAt: Date.now() })
+    assert.equal(moved.commitsAhead, 0)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
