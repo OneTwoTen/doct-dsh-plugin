@@ -9,10 +9,11 @@
  * archived.
  *
  * Deleting a branch needs its checkout gone first, because Git refuses to
- * delete a branch that is still checked out. A checkout holding work the
- * repository does not have yet — uncommitted changes, or commits its base never
- * received — is therefore kept whole, and the caller reports the branch as
- * kept rather than forcing the work away.
+ * delete a branch that is still checked out. Uncommitted changes keep a checkout
+ * unless the caller sets `force`; commits its base never received always keep
+ * it, because the branch would be the only copy of that work. In both cases the
+ * caller reports the branch as kept with the reason instead of silently
+ * discarding it.
  */
 import { stat } from 'node:fs/promises'
 
@@ -89,9 +90,10 @@ export function sessionCheckouts(record: Partial<WorktreeRecord> | null | undefi
  * Remove one chat's checkouts and delete their local branches.
  *
  * A failing checkout never stops the others: each outcome is reported per
- * checkout. A checkout holding uncommitted work is kept with its reason, and so
- * is one whose branch still has commits the base never received: deleting the
- * branch would leave only the reflog as a copy of that work.
+ * checkout. A checkout holding uncommitted work is kept with its reason unless
+ * `force` is set, and one whose branch still has commits the base never received
+ * is always kept: deleting the branch would leave only the reflog as a copy of
+ * that work.
  *
  * @param runner command runner.
  * @param options the checkouts, a timeout, and cancellation.

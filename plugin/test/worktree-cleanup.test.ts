@@ -190,6 +190,40 @@ test('a cleanup pass removes an old empty checkout and keeps a live one', async 
   }
 })
 
+test('a cleanup pass removes an old checkout that still holds local work under `none`', async () => {
+  const root = await makeRepository()
+  const exec = runner()
+  try {
+    const dirty = await createWorktree(exec, { repoRoot: root, name: 'dsh-clean-0004', base: 'main', config })
+    await writeFile(join(dirty.path, 'a.txt'), 'changed\n', 'utf8')
+    await writeFile(join(dirty.path, 'new.txt'), 'untracked\n', 'utf8')
+    const store = fakeStore({
+      worktrees: {
+        'session-dirty': { ...dirty, createdAt: Date.now() - 9 * DAY },
+      },
+    })
+    const cleanup = createWorktreeCleanup({
+      runner: exec,
+      config: {
+        worktree: { ...config, cleanup: { ...enabled, keepChanges: 'none', checkMs: 300000 } },
+        worktreeTimeoutMs: 30000,
+      },
+      logger: quietLogger,
+      store,
+      runtime: { isSessionActive: () => false },
+      now: () => Date.now(),
+    })
+    const result = (await cleanup.runOnce())!
+    assert.equal(result.removed.length, 1)
+    assert.equal(result.removed[0].sessionId, 'session-dirty')
+    assert.equal(result.removed[0].reason, 'inactive')
+    await assert.rejects(() => stat(dirty.path))
+    assert.equal(store.state.worktrees['session-dirty'], undefined)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 /** A plain directory holding one Git repo, for context-style checkouts. */
 async function makeWorkspaceRepo(root: string, name: string): Promise<string> {
   const directory = join(root, name)

@@ -304,6 +304,10 @@ export function createWorktreeCleanup(
                 path: String(checkout.path ?? ''),
                 branch: checkout.branch,
                 deleteBranch: settings.deleteBranch === true,
+                // The decision above already applied `keepChanges`, so a
+                // checkout it lets go may still hold untracked files (or
+                // tracked ones under `none`); Git needs the force to remove it.
+                force: true,
                 timeoutMs,
               })
               delete (record.repos as Record<string, unknown>)[repoId]
@@ -352,6 +356,9 @@ export function createWorktreeCleanup(
             path: String(record.path ?? ''),
             branch: record.branch,
             deleteBranch: settings.deleteBranch === true,
+            // `keepChanges` already decided whether local work blocks the
+            // removal; forcing here lets the pass finish the removal it chose.
+            force: true,
             timeoutMs,
           })
           await store.update((state) => {

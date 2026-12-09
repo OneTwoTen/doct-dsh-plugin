@@ -3648,7 +3648,11 @@ function mountWithRegistry(ctx, config, deps, registry) {
       if (record4 === void 0) return { removed: 0, deleted: [], kept: [] };
       const checkouts = sessionCheckouts(record4);
       if (checkouts.length === 0) return { removed: 0, deleted: [], kept: [] };
-      const removals = await removeSessionCheckouts(runner, { checkouts, timeoutMs: CHECKOUT_TIMEOUT_MS });
+      const removals = await removeSessionCheckouts(runner, {
+        checkouts,
+        timeoutMs: CHECKOUT_TIMEOUT_MS,
+        force: true
+      });
       const pruned = pruneSessionCheckouts(record4, removals);
       if (pruned !== record4) {
         await store2.update((state) => {
@@ -6155,6 +6159,10 @@ function createWorktreeCleanup({ runner, config, logger, store, runtime, now = D
                 path: String(checkout.path ?? ""),
                 branch: checkout.branch,
                 deleteBranch: settings.deleteBranch === true,
+                // The decision above already applied `keepChanges`, so a
+                // checkout it lets go may still hold untracked files (or
+                // tracked ones under `none`); Git needs the force to remove it.
+                force: true,
                 timeoutMs
               });
               delete record4.repos[repoId];
@@ -6198,6 +6206,9 @@ function createWorktreeCleanup({ runner, config, logger, store, runtime, now = D
             path: String(record4.path ?? ""),
             branch: record4.branch,
             deleteBranch: settings.deleteBranch === true,
+            // `keepChanges` already decided whether local work blocks the
+            // removal; forcing here lets the pass finish the removal it chose.
+            force: true,
             timeoutMs
           });
           await store.update((state) => {

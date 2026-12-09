@@ -244,7 +244,16 @@ function mountWithRegistry(
       const checkouts = sessionCheckouts(record)
       if (checkouts.length === 0) return { removed: 0, deleted: [], kept: [] }
 
-      const removals = await removeSessionCheckouts(runner, { checkouts, timeoutMs: CHECKOUT_TIMEOUT_MS })
+      // The operator ticked "delete the checkout and its local branch", and an
+      // archived chat is one nobody wrote to for days, so its uncommitted edits
+      // are not worth keeping the checkout alive for: force the removal. A
+      // branch with commits its base never received is still kept, because that
+      // work exists nowhere else once the branch goes.
+      const removals = await removeSessionCheckouts(runner, {
+        checkouts,
+        timeoutMs: CHECKOUT_TIMEOUT_MS,
+        force: true,
+      })
       const pruned = pruneSessionCheckouts(record, removals)
       if (pruned !== record) {
         await store.update((state) => {
