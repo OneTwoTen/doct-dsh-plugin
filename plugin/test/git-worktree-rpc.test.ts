@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -69,10 +69,15 @@ function withMaintenance(agent, seen) {
  * Mount the feature over a fake Connection registry and a fake Host context.
  * @param {{ root: string, services?: Record<string, unknown>, config?: Record<string, unknown> }} options
  */
-async function mountFeature({ root, services = {}, config = {}, on }: { root: string; services?: Record<string, unknown>; config?: Record<string, unknown>; on?: (name: string, listener: (payload: unknown) => void) => void }) {
+async function mountFeature({ root, services = {}, config = {}, state, on }: { root: string; services?: Record<string, unknown>; config?: Record<string, unknown>; state?: unknown; on?: (name: string, listener: (payload: unknown) => void) => void }) {
   const dataDir = await mkdtemp(join(tmpdir(), 'personal-hub-home-'))
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = dataDir
+  // Seed the plugin's JSON store before the feature loads it at mount.
+  if (state !== undefined) {
+    await mkdir(join(dataDir, 'personal-hub'), { recursive: true })
+    await writeFile(join(dataDir, 'personal-hub', 'git.json'), `${JSON.stringify(state, null, 2)}\n`, 'utf8')
+  }
 
   const routes = new Map()
   const disposers = []
@@ -104,13 +109,19 @@ async function mountFeature({ root, services = {}, config = {}, on }: { root: st
           },
         }),
   }
-  const logger = { info: () => {}, warn: () => {}, error: () => {} }
+  const logs: string[] = []
+  const logger = {
+    info: (...args: unknown[]) => { logs.push(args.map(String).join(' ')) },
+    warn: (...args: unknown[]) => { logs.push(args.map(String).join(' ')) },
+    error: (...args: unknown[]) => { logs.push(args.map(String).join(' ')) },
+  }
   mountGit(ctx as never, normalizeConfig({ git: config }).git, { logger })
 
   return {
     agent,
     routes,
     listeners,
+    logs,
     dataDir,
     async call(endpoint, payload) {
       const route = routes.get(`/api/personal-hub-git/${endpoint}`)
@@ -704,6 +715,129 @@ test('the first message creates a checkout from the latest base and moves the ch
   }
 })
 
+test('a chat already working in another tool\'s checkout adopts it instead of nesting a second one', async () => {
+  const root = await makeRepository()
+  const outer = await mkdtemp(join(tmpdir(), 'personal-hub-linked-'))
+  const linked = join(outer, 't3-task')
+  // T3 Code (and an editor, or another DSH clone) starts a task in its own
+  // linked worktree; the chat the caller creates already stands in it.
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 't3-task', linked, 'main'], {
+    cwd: root,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const countWorktrees = () => execFileSync('git', ['worktree', 'list', '--porcelain'], {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).split('\n').filter((line) => line.startsWith('worktree ')).length
+  const branches = () => execFileSync('git', ['branch', '--list', 'dsh-*'], {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim()
+  const moves: string[] = []
+  const seen = { holds: 0 }
+  const feature = await mountFeature({
+    root,
+    services: {
+      workingDirectory: {
+        get: () => linked,
+        set: async (_agent, path) => {
+          moves.push(path)
+          return path
+        },
+      },
+    },
+    on: () => {},
+  })
+  const agent = withMaintenance(feature.agent, seen)
+  try {
+    const listener = feature.listeners.find((entry) => entry.name === 'agent/inbox/inserted')
+    assert.ok(listener, 'the feature watches for the first message')
+    assert.equal(countWorktrees(), 2, 'the repository starts with main and the caller\'s checkout')
+
+    listener.listener({ agent, message: { content: [{ type: 'text', text: 'fix the failing tests' }] } })
+    const adoption = await waitFor(async () => feature.logs.find((line) => line.includes('keeps the existing checkout')) ?? null)
+    assert.match(adoption, /keeps the existing checkout/)
+
+    // No second worktree, no new branch, and the chat was not moved: the
+    // caller's checkout is the isolation the first message would have paid for.
+    assert.equal(countWorktrees(), 2)
+    assert.equal(branches(), '')
+    assert.deepEqual(moves, [])
+
+    // The panel reports the checkout as the project's linked one, not as a
+    // checkout this plugin owns, so it offers no toggle for a second one.
+    const answer = await feature.call('worktreeState', { sessionId: SESSION })
+    assert.equal(answer.ok, true, JSON.stringify(answer))
+    assert.equal(answer.value.current, null)
+    assert.equal(answer.value.supported, false)
+    assert.equal(answer.value.reason, 'linked-project')
+    assert.equal(answer.value.project.linked, true)
+
+    // A later message is not held again: the Session owns its folder.
+    listener.listener({ agent, message: { content: [{ type: 'text', text: 'and again' }] } })
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.equal(seen.holds, 1)
+  } finally {
+    await feature.dispose()
+    await rm(outer, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('an explicit request from another tool\'s checkout is refused instead of nested', async () => {
+  const root = await makeRepository()
+  const outer = await mkdtemp(join(tmpdir(), 'personal-hub-linked-explicit-'))
+  const linked = join(outer, 't3-task')
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 't3-task', linked, 'main'], {
+    cwd: root,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const countWorktrees = () => execFileSync('git', ['worktree', 'list', '--porcelain'], {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).split('\n').filter((line) => line.startsWith('worktree ')).length
+  const moves: string[] = []
+  const seen = { holds: 0 }
+  const feature = await mountFeature({
+    root,
+    services: {
+      workingDirectory: {
+        get: () => linked,
+        set: async (_agent, path) => {
+          moves.push(path)
+          return path
+        },
+      },
+    },
+    on: () => {},
+  })
+  const agent = withMaintenance(feature.agent, seen)
+  try {
+    const listener = feature.listeners.find((entry) => entry.name === 'agent/inbox/inserted')
+    assert.ok(listener, 'the feature watches for the first message')
+    // The New Session toggle asks for a checkout of this plugin's own even
+    // though the chat already stands in one; the answer says why it cannot.
+    const request = await feature.call('worktreeRequest', { sessionId: SESSION, enabled: true })
+    assert.equal(request.ok, true, JSON.stringify(request))
+
+    listener.listener({ agent, message: { content: [{ type: 'text', text: 'start work here' }] } })
+    const failed = await waitFor(async () => {
+      const answer = await feature.call('worktreeState', { sessionId: SESSION })
+      return answer.value.request?.error ? answer.value : null
+    })
+    assert.match(failed.request.error, /worktree\/linked-project/)
+    assert.equal(countWorktrees(), 2)
+    assert.deepEqual(moves, [])
+  } finally {
+    await feature.dispose()
+    await rm(outer, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('an opted-out chat, a started chat, and a failing checkout stay in the project', async () => {
   const root = await makeRepository()
   const moves = []
@@ -1242,5 +1376,51 @@ test('a workspace manifest can turn on eager checkouts without a plugin setting'
     }
   } finally {
     await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('the cleanup pass removes a duplicate checkout of an older chat that already worked elsewhere', async () => {
+  const root = await makeRepository()
+  const outer = await mkdtemp(join(tmpdir(), 'personal-hub-dup-rpc-'))
+  const caller = join(outer, 't3-task')
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 't3-task', caller, 'main'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
+  const checkout = join(root, '.agents', 'worktrees', 'dsh-dup-0001')
+  await mkdir(join(root, '.agents', 'worktrees'), { recursive: true })
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 'dsh-dup-0001', checkout, 'main'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
+  const start = execFileSync('git', ['rev-parse', 'main'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  const chat = 'session-99999999-0000-4000-8000-000000000001'
+  const record = {
+    path: checkout,
+    branch: 'dsh-dup-0001',
+    base: 'main',
+    start,
+    repositoryRoot: root,
+    sessionId: chat,
+    createdAt: Date.now(),
+  }
+  const feature = await mountFeature({
+    root,
+    state: { worktrees: { [chat]: record } },
+    // A chat created before the fix: the Host still names the folder it started in.
+    services: { sessionController: { async list() { return { items: [{ sessionId: chat, cwd: caller }] } } } },
+    config: { worktree: { cleanup: { enabled: true, inactiveDays: 0, whenNoCommits: false } } },
+  })
+  try {
+    const answer = await feature.call('cleanupRun', {})
+    assert.equal(answer.ok, true, JSON.stringify(answer))
+    assert.equal(answer.value.ran, true)
+    assert.equal(answer.value.last.removed.length, 1)
+    assert.equal(answer.value.last.removed[0].reason, 'redundant-isolation')
+    assert.equal(answer.value.last.removed[0].sessionId, chat)
+    // The duplicate is gone from disk and from the plugin's record.
+    await assert.rejects(() => stat(checkout))
+    const stored = JSON.parse(await readFile(join(feature.dataDir, 'personal-hub', 'git.json'), 'utf8'))
+    assert.equal(stored.worktrees[chat], undefined)
+    // The caller's own checkout is untouched.
+    assert.equal((await stat(join(caller, 'a.txt'))).isFile(), true)
+  } finally {
+    await feature.dispose()
+    await rm(outer, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
   }
 })

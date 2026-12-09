@@ -360,5 +360,6 @@ function CleanupSection(props: CleanupSectionProps): ReturnType<typeof h> {
       props.last === null
         ? t('cleanupNever')
         : t('cleanupLast', { removed: props.last.removed.length, kept: props.last.kept.length })),
+    h('p', { className: 'ph-hint' }, t('cleanupRedundant')),
     cleanup.enabled ? null : h('p', { className: 'ph-hint' }, t('cleanupOff')))
 }

@@ -23,7 +23,7 @@ Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói �
 cần build:
 
 - **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
-  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.16.0`.
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.17.0`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
@@ -342,7 +342,10 @@ nhánh mặc định của kho, hoặc `git.worktree.base`), và hai nút **Nhá
 - Tắt ô **Worktree** thì chat đó ở lại thư mục dự án; lựa chọn được nhớ theo phiên.
 - Chat đã chạy lượt nào rồi thì không bị chuyển tự động nữa — chỉ lựa chọn rõ ràng của bạn mới áp
   dụng.
-- Ngoài kho mã, hoặc khi dự án đã là một worktree liên kết, hàng này ẩn đi.
+- Ngoài kho mã, hoặc khi chat **đã đứng sẵn trong một worktree liên kết** do công cụ khác tạo (T3
+  Code, Codex, Antigravity…), hàng này ẩn đi và **không tạo thêm checkout**: checkout có sẵn chính là
+  cách ly mà tin nhắn đầu tiên cần, nên plugin dùng luôn nó — không tạo thư mục, nhánh hay fetch.
+  Yêu cầu tạo rõ ràng trong tình huống đó bị từ chối với mã `worktree/linked-project`.
 - Thư mục `.agents/worktrees/` tự sinh `.gitignore` chứa `*` nên checkout không hiện trong
   `git status` của dự án.
 
@@ -397,6 +400,12 @@ Chỉ xoá checkout do plugin tạo. Phiên đang mở luôn được giữ; `ke
 thay đổi chưa commit của tệp được theo dõi, `any` giữ cả khi chỉ có tệp chưa theo dõi, `none` bỏ qua
 cả hai. "Không hoạt động" đo bằng thời điểm tạo checkout và mtime thư mục. Kết quả mỗi lượt được ghi
 vào `cleanup` trong `git.json`, và thẻ cấu hình có nút **Dọn ngay** cùng dòng tóm tắt lần gần nhất.
+
+Ngoài các quy tắc theo tuổi, một **checkout trùng** bị xoá ngay khi sạch: chat vốn đã đứng sẵn trong
+checkout liên kết của công cụ khác (T3 Code, Codex…) mà bản cũ vẫn tạo thêm checkout của plugin. Quy
+tắc này chạy bất kể tuổi checkout — chỉ xoá khi không còn tệp local và không có commit chưa gộp; còn
+việc thì được báo trong `cleanup.kept` với lý do `redundant-work` hoặc `redundant-commits` để người
+dùng quyết định. Nhờ vậy các chat cũ đã tạo checkout thừa cũng được dọn dần, không cần thao tác tay.
 
 ### Workspace nhiều kho (multi-repo)
 

@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import { ensureContext, materializeRepo, readContext } from '../src/lib/context.ts'
 import { createCommandRunner } from '../src/lib/git-run.ts'
 import { resolveRepoSet } from '../src/lib/repo-set.ts'
-import { cleanupDecision, createWorktreeCleanup, inspectWorktree } from '../src/lib/worktree-cleanup.ts'
+import { cleanupDecision, createWorktreeCleanup, inspectWorktree, isRedundantCheckout } from '../src/lib/worktree-cleanup.ts'
 import { createWorktree } from '../src/lib/worktree.ts'
 
 const quietLogger = { info: () => {}, warn: () => {} }
@@ -68,6 +68,34 @@ test('the no-commit rule waits for its grace period', () => {
   assert.deepEqual(cleanupDecision({ ...enabled, whenNoCommits: false }, { ...idle, ageMs: 7 * HOUR }), {
     remove: false,
     reason: 'kept',
+  })
+})
+
+test('a checkout the chat never needed is removed as soon as it holds no work', () => {
+  const duplicate = { ...clean, redundant: true, commitsAhead: 0, ageMs: 0 }
+  assert.deepEqual(cleanupDecision(enabled, duplicate), { remove: true, reason: 'redundant-isolation' })
+  // Work in the duplicate is reported, never discarded: edits to tracked files
+  // keep it even under the `none` policy, and unmerged commits keep it always.
+  assert.deepEqual(cleanupDecision({ ...enabled, keepChanges: 'none' }, { ...duplicate, trackedChanges: 1, localFiles: 1 }), {
+    remove: false,
+    reason: 'redundant-work',
+  })
+  assert.deepEqual(cleanupDecision(enabled, { ...duplicate, commitsAhead: 2 }), {
+    remove: false,
+    reason: 'redundant-commits',
+  })
+  // A new untracked file is work too, and a live Session still wins.
+  assert.deepEqual(cleanupDecision({ ...enabled, keepChanges: 'none' }, { ...duplicate, localFiles: 1 }), {
+    remove: false,
+    reason: 'redundant-work',
+  })
+  assert.deepEqual(cleanupDecision(enabled, { ...duplicate, active: true }), {
+    remove: false,
+    reason: 'session-active',
+  })
+  assert.deepEqual(cleanupDecision(enabled, { ...duplicate, active: true }), {
+    remove: false,
+    reason: 'session-active',
   })
 })
 
@@ -245,6 +273,113 @@ test('a cleanup pass leaves a disabled policy alone', async () => {
     assert.equal(await cleanup.runOnce(), null)
     assert.equal((await stat(created.path)).isDirectory(), true)
   } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+/** A checkout of `root` another tool made, which a chat already works in. */
+async function makeCallerCheckout(root: string, name: string): Promise<string> {
+  const outer = await mkdtemp(join(tmpdir(), 'personal-hub-caller-'))
+  const path = join(outer, name)
+  execFileSync('git', ['worktree', 'add', '-q', '-b', name, path, 'main'], {
+    cwd: root,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  return path
+}
+
+test('a duplicate checkout is recognised from the folder the chat started in', async () => {
+  const root = await makeRepository()
+  const exec = runner()
+  let caller: string | undefined
+  try {
+    caller = await makeCallerCheckout(root, 't3-task')
+    const created = await createWorktree(exec, { repoRoot: root, name: 'dsh-dup-0001', base: 'main', config })
+    const record = { ...created, base: 'main', repositoryRoot: root, createdAt: Date.now() }
+    // The chat started in the caller's linked checkout, so the recorded one repeated it.
+    assert.equal(await isRedundantCheckout(exec, record, caller), true)
+    // A chat that started in the main checkout needed the recorded checkout.
+    assert.equal(await isRedundantCheckout(exec, record, root), false)
+    // Nothing is redundant without a known origin.
+    assert.equal(await isRedundantCheckout(exec, record, undefined), false)
+  } finally {
+    if (caller !== undefined) await rm(join(caller, '..'), { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('cleanup removes a duplicate checkout instead of waiting for an age rule', async () => {
+  const root = await makeRepository()
+  const exec = runner()
+  let caller: string | undefined
+  try {
+    caller = await makeCallerCheckout(root, 't3-task')
+    const created = await createWorktree(exec, { repoRoot: root, name: 'dsh-dup-0002', base: 'main', config })
+    const record = { ...created, base: 'main', repositoryRoot: root, createdAt: Date.now() }
+    const store = fakeStore({ worktrees: { 'session-dup': record } })
+    const cleanup = createWorktreeCleanup({
+      runner: exec,
+      // No age rule could fire here: only the duplicate rule can remove it.
+      config: { worktree: { ...config, cleanup: { ...enabled, inactiveDays: 0, whenNoCommits: false } } },
+      logger: quietLogger,
+      store,
+      runtime: {
+        isSessionActive: () => false,
+        originalDirectory: () => caller,
+      },
+    })
+    const report = await cleanup.runOnce()
+    assert.ok(report)
+    assert.equal(report.removed.length, 1)
+    assert.equal(report.removed[0].reason, 'redundant-isolation')
+    assert.equal(store.state.worktrees['session-dup'], undefined)
+    await assert.rejects(() => stat(created.path))
+  } finally {
+    if (caller !== undefined) await rm(join(caller, '..'), { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a duplicate checkout holding work is reported and kept', async () => {
+  const root = await makeRepository()
+  const exec = runner()
+  let caller: string | undefined
+  try {
+    caller = await makeCallerCheckout(root, 't3-task')
+    const committed = await createWorktree(exec, { repoRoot: root, name: 'dsh-dup-0003', base: 'main', config })
+    await writeFile(join(committed.path, 'b.txt'), 'work\n', 'utf8')
+    execFileSync('git', ['add', '-A'], { cwd: committed.path, stdio: 'ignore' })
+    execFileSync('git', ['commit', '-qm', 'the work'], { cwd: committed.path, stdio: 'ignore' })
+    const dirty = await createWorktree(exec, { repoRoot: root, name: 'dsh-dup-0004', base: 'main', config })
+    await writeFile(join(dirty.path, 'a.txt'), 'edited\n', 'utf8')
+
+    const store = fakeStore({
+      worktrees: {
+        'session-committed': { ...committed, base: 'main', repositoryRoot: root, createdAt: Date.now() },
+        'session-dirty': { ...dirty, base: 'main', repositoryRoot: root, createdAt: Date.now() },
+      },
+    })
+    const cleanup = createWorktreeCleanup({
+      runner: exec,
+      config: { worktree: { ...config, cleanup: { ...enabled, inactiveDays: 0, whenNoCommits: false } } },
+      logger: quietLogger,
+      store,
+      runtime: {
+        isSessionActive: () => false,
+        originalDirectory: () => caller,
+      },
+    })
+    const report = await cleanup.runOnce()
+    assert.ok(report)
+    assert.equal(report.removed.length, 0)
+    const reasons = report.kept.map((entry) => `${entry.sessionId}:${entry.reason}`).sort()
+    assert.deepEqual(reasons, ['session-committed:redundant-commits', 'session-dirty:redundant-work'])
+    assert.equal((await stat(committed.path)).isDirectory(), true)
+    assert.equal((await stat(dirty.path)).isDirectory(), true)
+    assert.ok(store.state.worktrees['session-committed'])
+    assert.ok(store.state.worktrees['session-dirty'])
+  } finally {
+    if (caller !== undefined) await rm(join(caller, '..'), { recursive: true, force: true })
     await rm(root, { recursive: true, force: true })
   }
 })

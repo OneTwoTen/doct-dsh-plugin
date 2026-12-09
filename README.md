@@ -20,7 +20,8 @@ Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
   Mô tả mơ hồ được hỏi lại một lần; ngôn ngữ bám theo UI (vi/en).
 - **Worktree cho phiên mới** — không cần bấm: gửi tin nhắn đầu tiên là plugin fetch nhánh nền mới
   nhất rồi tạo checkout riêng cho chat; lượt chỉ chạy sau khi thư mục đã đổi. Ô **Worktree** trên màn
-  hình New Session chỉ để tắt cho một chat cụ thể.
+  hình New Session chỉ để tắt cho một chat cụ thể. Chat mở sẵn trong checkout liên kết của công cụ
+  khác (T3 Code, Codex, Antigravity…) thì dùng luôn checkout đó, không tạo thêm lớp cách ly thứ hai.
 - **Dọn dẹp sau khi gộp** — tùy chọn trong cấu hình: PR của phiên được gộp thì xoá worktree, ẩn phiên.
 - **Tự động lưu trữ chat** — bật sẵn: chat không có tin nhắn mới trong 2 ngày tự ẩn khỏi danh sách
   phiên; chat ghim, chat đang mở và chat còn việc chạy được giữ lại, và mọi chat đã lưu trữ đều khôi
@@ -97,7 +98,7 @@ Bundle được phát hành lên npm với tên **`@onetwoten/doct-dsh-plugin`**
 chỉ cần bấm cập nhật trong DSH:
 
 ```text
-plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.16.0
+plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.17.0
 ```
 
 Hoặc trong giao diện: **Plugins → Thêm plugin → dán `@onetwoten/doct-dsh-plugin` → Cài**.

@@ -329,6 +329,7 @@
     cleanupLast: "Last pass: {removed} removed, {kept} kept",
     cleanupNever: "No cleanup pass has run yet.",
     cleanupOff: "Cleanup is off.",
+    cleanupRedundant: "A duplicate checkout of a chat that already worked in another tool's checkout is removed as soon as it holds no work.",
     /* Git actions */
     gitActions: "Git actions",
     gitActionOptions: "Git action options",
@@ -910,6 +911,7 @@
     cleanupLast: "L\u1EA7n tr\u01B0\u1EDBc: xo\xE1 {removed}, gi\u1EEF {kept}",
     cleanupNever: "Ch\u01B0a c\xF3 l\u1EA7n d\u1ECDn n\xE0o.",
     cleanupOff: "D\u1ECDn d\u1EB9p \u0111ang t\u1EAFt.",
+    cleanupRedundant: "Checkout tr\xF9ng c\u1EE7a chat v\u1ED1n \u0111\xE3 c\xF3 checkout s\u1EB5n \u0111\u01B0\u1EE3c xo\xE1 ngay khi kh\xF4ng c\xF2n vi\u1EC7c d\u1EDF.",
     gitActions: "Thao t\xE1c Git",
     gitActionOptions: "Tu\u1EF3 ch\u1ECDn thao t\xE1c Git",
     gitActionCommit: "Commit",
@@ -2929,6 +2931,7 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
         { className: "ph-hint" },
         props.last === null ? t("cleanupNever") : t("cleanupLast", { removed: props.last.removed.length, kept: props.last.kept.length })
       ),
+      h("p", { className: "ph-hint" }, t("cleanupRedundant")),
       cleanup.enabled ? null : h("p", { className: "ph-hint" }, t("cleanupOff"))
     );
   }
