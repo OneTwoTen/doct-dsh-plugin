@@ -650,6 +650,16 @@ bị giữ và lý do. `dryRun` không xoá nhánh. Vì checkout đã mất, kh�
 của repo, và lần sửa đầu tiên có thể tạo checkout mới. Bản ghi `git.json` của chat được dọn theo, nên
 bảng Worktree không còn dòng mồ côi.
 
+### Lưu trữ thủ công
+
+Lưu trữ một chat bằng nút trong sidebar (hoặc `/archive` bên Telegram) cũng dọn checkout của chat đó:
+plugin nghe sự kiện `workspace/session-archived`, nên không cần bật tự động lưu trữ. Worktree bị
+xoá kể cả khi còn thay đổi chưa commit, nhánh local bị xoá khi không còn commit mà ref nền chưa
+nhận, và bản ghi trong `git.json` được dọn theo nên bảng Worktree không còn dòng mồ côi. Ba đường
+lưu trữ tự động của plugin (tự động lưu trữ, dọn sau khi gộp, dọn MCP) đánh dấu chat trong lúc gọi
+archive để listener không giành mất việc của chúng. Huỷ lưu trữ ngay sau đó sẽ huỷ luôn lượt dọn
+còn đang chạy.
+
 Thẻ cấu hình trong **Plugins** có đủ công tắc, số ngày, nhịp kiểm tra, nút **Lưu** và **Chạy ngay**,
 kèm báo cáo lượt gần nhất (quét bao nhiêu, đã lưu trữ, còn việc chạy, lỗi; khi bật `deleteBranch` thì
 thêm số nhánh đã xoá và số nhánh bị giữ kèm lý do). Báo cáo và giờ chạy nằm ở
@@ -1105,7 +1115,9 @@ Hướng dẫn đầy đủ — cấu hình, nạp quy tắc, kiểm tra và l�
 - Tự động lưu trữ chỉ chạy **khi DSH đang mở**: lịch kiểm tra nằm trong tiến trình Host, và một lượt
   đầu chạy bù sau `startupDelayMs` khi mở lại. Nó lưu trữ hội thoại (không xoá phiên) nên luôn khôi
   phục được; bật `deleteBranch` thì worktree của chat bị xoá kèm, kể cả khi còn thay đổi chưa commit
-  (nhánh còn commit chưa gộp thì giữ lại), nên chat khôi phục sẽ mở ở thư mục gốc của repo. Chat được ghim thì không bao giờ bị lưu trữ.
+  (nhánh còn commit chưa gộp thì giữ lại), nên chat khôi phục sẽ mở ở thư mục gốc của repo. Lưu trữ
+  **thủ công** (sidebar hoặc `/archive` bên Telegram) cũng xoá worktree và nhánh local như vậy,
+  không cần bật tự động lưu trữ. Chat được ghim thì không bao giờ bị lưu trữ.
   Bật `archiveRunning: true` sẽ **dừng** lượt, job, subagent và nhắc đã lên lịch của chat đó, đúng như
   thao tác **Dừng và lưu trữ** trong giao diện.
 - Diff dừng sau 4000 dòng và bị cắt theo `maxDiffBytes` để giao diện giữ được nhịp.

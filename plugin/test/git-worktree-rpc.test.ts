@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { mountGit } from '../src/features/git.ts'
+import { markPluginArchive } from '../src/lib/archive-guard.ts'
 import { normalizeConfig } from '../src/lib/config.ts'
 
 /**
@@ -154,6 +155,15 @@ async function mountFeature({ root, services = {}, config = {}, state, on }: { r
 
 const SESSION = 'session-ad0ab5d0-bb7b-4713-8ff9-ce1842335e26'
 
+/** The Git feature's JSON store, or null while it is being rewritten. */
+async function readGitState(feature) {
+  try {
+    return JSON.parse(await readFile(join(feature.dataDir, 'personal-hub', 'git.json'), 'utf8'))
+  } catch {
+    return null
+  }
+}
+
 /** Poll one value until it answers, so a fire-and-forget listener can finish. */
 async function waitFor(probe, timeoutMs = 4000) {
   const started = Date.now()
@@ -270,6 +280,86 @@ test('a Session moves into its own worktree and back', async () => {
     const after = await feature.call('overview', { sessionId: SESSION })
     assert.equal(after.value.worktree, null)
     assert.equal(after.value.repo.root, root)
+  } finally {
+    await feature.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('archiving a chat by hand removes its checkout and local branch', async () => {
+  const root = await makeRepository()
+  let current = root
+  const feature = await mountFeature({
+    root,
+    on: () => {},
+    services: {
+      workingDirectory: {
+        get: (session) => current ?? session.header.cwd,
+        set: async (_agent, path) => {
+          current = path
+          return path
+        },
+      },
+    },
+  })
+  try {
+    const created = await feature.call('worktreeCreate', { sessionId: SESSION })
+    assert.equal(created.ok, true, JSON.stringify(created))
+    const record = created.value.worktree
+    // The chat is idle and archived: its uncommitted work must not outlive the
+    // archive that hides the chat.
+    await writeFile(join(record.path, 'wip.txt'), 'not committed\n', 'utf8')
+
+    const listener = feature.listeners.find((item) => item.name === 'workspace/session-archived')
+    assert.ok(listener, 'the feature watches manual archive')
+    listener.listener({ sessionId: SESSION })
+
+    const stored = await waitFor(async () => {
+      const value = await readGitState(feature)
+      return value !== null && Object.keys(value.worktrees ?? {}).length === 0 ? value : null
+    })
+    assert.deepEqual(stored.worktrees, {})
+    await assert.rejects(() => stat(record.path))
+    assert.equal(execFileSync('git', ['branch', '--list', record.branch], { cwd: root, encoding: 'utf8' }).trim(), '')
+  } finally {
+    await feature.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a plugin-archived chat keeps its checkout for that path to clean', async () => {
+  const root = await makeRepository()
+  let current = root
+  const feature = await mountFeature({
+    root,
+    on: () => {},
+    services: {
+      workingDirectory: {
+        get: (session) => current ?? session.header.cwd,
+        set: async (_agent, path) => {
+          current = path
+          return path
+        },
+      },
+    },
+  })
+  try {
+    const created = await feature.call('worktreeCreate', { sessionId: SESSION })
+    assert.equal(created.ok, true, JSON.stringify(created))
+    const record = created.value.worktree
+    const listener = feature.listeners.find((item) => item.name === 'workspace/session-archived')
+    assert.ok(listener, 'the feature watches manual archive')
+
+    // Automatic archive, merged-PR cleanup, and MCP cleanup mark the Session
+    // while they archive; their own pass removes the checkout with its rules.
+    const release = markPluginArchive(SESSION)
+    listener.listener({ sessionId: SESSION })
+    release()
+    await new Promise((resolve) => setTimeout(resolve, 150))
+
+    const stored = await readGitState(feature)
+    assert.ok(stored.worktrees[SESSION])
+    assert.equal((await stat(record.path)).isDirectory(), true)
   } finally {
     await feature.dispose()
     await rm(root, { recursive: true, force: true })

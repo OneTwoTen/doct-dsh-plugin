@@ -174,6 +174,87 @@ export async function removeSessionCheckouts(
   return results
 }
 
+/** What removing one chat's checkouts did, for the caller's report. */
+export interface ChatCheckoutRemoval {
+  /** Checkouts the removal took out of the repository. */
+  removed: number
+  /** Local branches the removal deleted, one per removed checkout at most. */
+  deleted: string[]
+  /** Checkouts the removal kept, each with the reason it did not happen. */
+  kept: Array<{ branch?: string; reason: string }>
+}
+
+/** The store slice removing one chat's checkouts reads and prunes. */
+export interface ChatCheckoutStore<S> {
+  /** Load the state when the store has not read its file yet. */
+  load?(): Promise<unknown>
+  state: S
+  update(mutate: (state: S) => unknown): Promise<unknown>
+}
+
+/**
+ * Remove every checkout one stored chat record names, then prune the record.
+ *
+ * The record is read from the Git feature's own store, so the panel, automatic
+ * archive, MCP cleanup, and the manual-archive listener always agree on which
+ * checkout a chat owns. A chat with no record (or no checkout) has nothing to
+ * remove and answers an empty result instead of failing.
+ *
+ * @param runner command runner.
+ * @param options the store, the chat, the removal policy, and cancellation.
+ */
+export async function removeChatCheckouts<S>(
+  runner: GitRunner,
+  { store, sessionId, timeoutMs, force = false, protectCommits = true, deleteBranch = true, signal }: {
+    store: ChatCheckoutStore<S>
+    sessionId: string
+    timeoutMs?: number
+    /** Remove even a checkout holding uncommitted work. */
+    force?: boolean
+    /** Keep a branch that still has commits its base never received. */
+    protectCommits?: boolean
+    /** Delete the checkout's local branch; off keeps the branch even when the checkout is gone. */
+    deleteBranch?: boolean
+    signal?: AbortSignal
+  },
+): Promise<ChatCheckoutRemoval> {
+  await store.load?.()
+  const state = store.state as { worktrees?: Record<string, WorktreeRecord> }
+  const record = state.worktrees?.[sessionId]
+  if (record === undefined) return { removed: 0, deleted: [], kept: [] }
+  const checkouts = sessionCheckouts(record)
+  if (checkouts.length === 0) return { removed: 0, deleted: [], kept: [] }
+
+  const removals = await removeSessionCheckouts(runner, {
+    checkouts,
+    timeoutMs,
+    force,
+    protectCommits,
+    deleteBranch,
+    signal,
+  })
+  const pruned = pruneSessionCheckouts(record, removals)
+  if (pruned !== record) {
+    await store.update((current) => {
+      const target = current as { worktrees?: Record<string, WorktreeRecord> }
+      target.worktrees ??= {}
+      if (pruned === undefined) delete target.worktrees[sessionId]
+      else target.worktrees[sessionId] = pruned
+    })
+    if (pruned !== undefined) await syncContextManifest(pruned)
+  }
+  return {
+    removed: removals.filter((removal) => removal.removed).length,
+    deleted: removals.filter((removal) => removal.branchDeleted).map((removal) => removal.branch),
+    kept: removals
+      .filter((removal) => removal.reason !== undefined)
+      .map((removal) => ({
+        ...(removal.branch.length > 0 ? { branch: removal.branch } : {}),
+        reason: removal.error === undefined ? String(removal.reason) : `${String(removal.reason)}: ${removal.error}`,
+      })),
+  }
+}
+
 /**
  * How many commits a checkout's branch has that its recorded base never got.
  *
