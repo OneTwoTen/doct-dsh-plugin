@@ -70,7 +70,6 @@ import {
   isInside,
   poolDirectory,
   readBases,
-  readCheckoutKind,
   readWorktrees,
   removeWorktree,
   remoteNames,
@@ -344,6 +343,24 @@ function mountRoutes(
     return resolve(entries[0]?.path ?? root)
   }
 
+  /**
+   * Whether one Session already works in a linked checkout this plugin did not
+   * create.
+   *
+   * `root` is the checkout the Session's folder resolves to; `mainRoot` is the
+   * repository's first checkout. They differ exactly when the folder is a
+   * linked worktree. One inside this plugin's own pool is not foreign: the
+   * Session owns that checkout already.
+   *
+   * @param mainRoot the repository's main checkout.
+   * @param directory the folder the Session works in.
+   * @param root the checkout that folder resolves to.
+   */
+  function isForeignCheckout(mainRoot: string, directory: string, root: string): boolean {
+    if (pathKey(root) === pathKey(mainRoot)) return false
+    return !isInside(poolDirectory(mainRoot, config.worktree), directory)
+  }
+
   /** Count the changed files of one checkout, or null when it cannot be read. */
   async function countChangedFiles(path: string, signal?: AbortSignal): Promise<number | null> {
     const result = await runner.run('git', ['status', '--porcelain', '-z', '--untracked-files=normal'], {
@@ -561,6 +578,54 @@ function mountRoutes(
     }
   }
 
+  /**
+   * The folder each chat started in, from the Host's Session list.
+   *
+   * The immutable Session header keeps the original project even after this
+   * feature moved the chat into a checkout, which is exactly what tells a
+   * needed checkout from a duplicate. One list answers for a minute, so a
+   * cleanup pass reads it once instead of once per recorded checkout.
+   */
+  let originals: { at: number; byId: Map<string, string> } | undefined
+  let originalsLoading: Promise<Map<string, string>> | undefined
+
+  async function originalsById(): Promise<Map<string, string>> {
+    if (originals !== undefined && Date.now() - originals.at < 60000) return originals.byId
+    originalsLoading ??= (async () => {
+      const controller = ctx.get<{
+        list?(options: Record<string, unknown>): Promise<{ items?: Array<{ sessionId?: unknown; cwd?: unknown }> }>
+      }>('sessionController')
+      if (typeof controller?.list !== 'function') return new Map<string, string>()
+      const value = await controller.list({})
+      const byId = new Map<string, string>()
+      for (const item of Array.isArray(value?.items) ? value.items : []) {
+        const id = typeof item?.sessionId === 'string' ? item.sessionId : ''
+        const cwd = typeof item?.cwd === 'string' ? item.cwd : ''
+        if (id.length > 0 && cwd.length > 0) byId.set(id, cwd)
+      }
+      return byId
+    })()
+    try {
+      const byId = await originalsLoading
+      originals = { at: Date.now(), byId }
+      return byId
+    } catch (error) {
+      logger.warn('git: cannot list Sessions for checkout reconciliation: %s', messageOf(error))
+      return originals?.byId ?? new Map()
+    } finally {
+      originalsLoading = undefined
+    }
+  }
+
+  /** The folder one chat started in, when the Host can still name it. */
+  async function originalDirectory(sessionId: string): Promise<string | undefined> {
+    const session = agentFor(sessionId)?.session
+      ?? ctx.get<{ get(id: string): SessionLike | undefined }>('sessions')?.get(sessionId)
+    const header = session?.header?.cwd
+    if (typeof header === 'string' && header.length > 0) return header
+    return (await originalsById()).get(sessionId)
+  }
+
   const cleanup = createWorktreeCleanup({
     runner,
     config,
@@ -586,6 +651,7 @@ function mountRoutes(
         const target = typeof record?.path === 'string' ? record.path : ''
         return directory !== undefined && target.length > 0 && isInside(target, directory)
       },
+      originalDirectory,
     },
   })
 
@@ -825,7 +891,7 @@ function mountRoutes(
         // Leave the inbox mutation that announced the message before the hold
         // touches the Session.
         await Promise.resolve()
-        await createCheckoutForMessage(agent, sessionId, message, signal)
+        await createCheckoutForMessage(agent, sessionId, message, signal, intent)
       })
     } catch (error) {
       // A running turn or another maintenance task owns the Agent, so this
@@ -851,12 +917,15 @@ function mountRoutes(
    * @param sessionId owning Session.
    * @param message the user message that triggered the creation.
    * @param signal cancellation, which the Agent's own cancel also triggers.
+   * @param intent the checkout the message asked for; only the configured
+   *   default adopts a checkout someone else already made.
    */
   async function createCheckoutForMessage(
     agent: MaintenanceAgent,
     sessionId: string,
     message: unknown,
     signal: AbortSignal,
+    intent: 'explicit' | 'auto',
   ): Promise<void> {
     const request = requests.get(sessionId)
     // An empty request base means "the configured base, else the default".
@@ -948,8 +1017,19 @@ function mountRoutes(
       await rememberRequest(sessionId, null)
       return
     }
-    const kind = await readCheckoutKind(runner, { path: mainRoot, signal })
-    if (kind.linked) {
+    // Another tool may have isolated this chat already (T3 Code, Codex, an
+    // editor's worktree, a DSH clone). That checkout is the isolation the
+    // configured default would pay for, so the first message adopts it instead
+    // of nesting a second worktree: no checkout, no branch, no fetch. An
+    // explicit request still asks for a checkout of this plugin's own, and the
+    // project's real condition is reported rather than a duplicate made.
+    if (isForeignCheckout(mainRoot, directory, root)) {
+      if (intent === 'auto') {
+        checkouts.add(sessionId)
+        await rememberRequest(sessionId, null).catch(() => undefined)
+        logger.info('git: %s keeps the existing checkout %s', sessionId, root)
+        return
+      }
       await failRequest(sessionId, 'worktree/linked-project', 'The project is itself a linked worktree')
       return
     }
@@ -2424,6 +2504,9 @@ function mountRoutes(
       const mainRoot = await mainWorktreeRoot(root, signal)
       const value = await state()
       const current = sessionId.length > 0 ? value.worktrees?.[sessionId] ?? null : null
+      // A chat already standing in another tool's checkout needs no second one,
+      // so the option reports the project as linked and offers no toggle.
+      const foreign = isForeignCheckout(mainRoot, directory, root)
 
       // The status card polls this answer while a first message waits, so the
       // branch listing and the checkout kind are only read when they are asked
@@ -2431,15 +2514,14 @@ function mountRoutes(
       if (payload.lite === true) {
         return {
           ...base,
-          supported: config.worktree.enabled === true,
-          reason: config.worktree.enabled === true ? null : 'disabled',
+          supported: config.worktree.enabled === true && !foreign,
+          reason: config.worktree.enabled !== true ? 'disabled' : foreign ? 'linked-project' : null,
           repositoryRoot: mainRoot,
-          project: { directory, linked: false },
+          project: { directory, linked: foreign },
           current,
         }
       }
 
-      const kind = await readCheckoutKind(runner, { path: mainRoot, signal })
       const remote = await preferredRemote(mainRoot, signal)
       const bases = await readBases(runner, { root: mainRoot, remote, signal })
       if (config.worktree.base.length > 0) bases.defaultBase = config.worktree.base
@@ -2450,14 +2532,12 @@ function mountRoutes(
       }
       return {
         ...base,
-        supported: config.worktree.enabled === true && kind.linked !== true,
-        reason: config.worktree.enabled === true
-          ? kind.linked === true ? 'linked-project' : null
-          : 'disabled',
+        supported: config.worktree.enabled === true && !foreign,
+        reason: config.worktree.enabled !== true ? 'disabled' : foreign ? 'linked-project' : null,
         repositoryRoot: mainRoot,
         remote,
         sourceDefault: resolveSourceDefault(config.worktree.source, bases),
-        project: { directory, linked: kind.linked === true },
+        project: { directory, linked: foreign },
         bases,
         current,
       }
@@ -2561,13 +2641,12 @@ function mountRoutes(
      */
     async worktreeAdd(payload, signal) {
       await rejectContextManagement(typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '', 'This action')
-      const { root } = await repository(payload, signal)
+      const { directory, root } = await repository(payload, signal)
       const mainRoot = await mainWorktreeRoot(root, signal)
       if (config.worktree.enabled !== true) {
         throw new CommandError('worktree/disabled', 'The worktree feature is disabled in the configuration')
       }
-      const kind = await readCheckoutKind(runner, { path: mainRoot, signal })
-      if (kind.linked) {
+      if (isForeignCheckout(mainRoot, directory, root)) {
         throw new CommandError('worktree/linked-project', 'The open repository is itself a linked worktree', { root: mainRoot })
       }
       const remote = await preferredRemote(mainRoot, signal)
@@ -2761,8 +2840,7 @@ function mountRoutes(
       if (previous !== undefined) {
         throw new CommandError('worktree/already', `This Session already has worktree ${String(previous.branch)}`, { path: previous.path })
       }
-      const kind = await readCheckoutKind(runner, { path: mainRoot, signal })
-      if (kind.linked) {
+      if (isForeignCheckout(mainRoot, directory, root)) {
         throw new CommandError('worktree/linked-project', 'The open repository is itself a linked worktree, so no second one is created', { root: mainRoot })
       }
 

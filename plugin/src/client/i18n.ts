@@ -353,6 +353,7 @@ export const en: Record<string, string> = {
   cleanupLast: 'Last pass: {removed} removed, {kept} kept',
   cleanupNever: 'No cleanup pass has run yet.',
   cleanupOff: 'Cleanup is off.',
+  cleanupRedundant: 'A duplicate checkout of a chat that already worked in another tool\'s checkout is removed as soon as it holds no work.',
 
   /* Git actions */
   gitActions: 'Git actions',
@@ -954,6 +955,7 @@ export const vi: Record<string, string> = {
   cleanupLast: 'Lần trước: xoá {removed}, giữ {kept}',
   cleanupNever: 'Chưa có lần dọn nào.',
   cleanupOff: 'Dọn dẹp đang tắt.',
+  cleanupRedundant: 'Checkout trùng của chat vốn đã có checkout sẵn được xoá ngay khi không còn việc dở.',
 
   gitActions: 'Thao tác Git',
   gitActionOptions: 'Tuỳ chọn thao tác Git',

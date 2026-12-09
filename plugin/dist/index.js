@@ -2161,8 +2161,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 var RETRYABLE_WRITE = /* @__PURE__ */ new Set(["EBUSY", "EPERM", "EACCES"]);
 function delay(ms) {
-  return new Promise((resolve8) => {
-    setTimeout(resolve8, ms).unref?.();
+  return new Promise((resolve9) => {
+    setTimeout(resolve9, ms).unref?.();
   });
 }
 async function writeJsonFile(file, value, attempts = 6) {
@@ -2608,6 +2608,9 @@ async function readCheckoutKind(runner, { path, signal }) {
 }
 function firstLine2(text3) {
   return String(text3 ?? "").split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
+}
+function poolParent(path) {
+  return dirname2(path);
 }
 
 // src/lib/context.ts
@@ -3721,7 +3724,7 @@ function messageOf3(error) {
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { realpath as realpath4, rm as rm2, stat as stat7 } from "node:fs/promises";
-import { isAbsolute as isAbsolute4, join as join8, relative as relative4, resolve as resolve7 } from "node:path";
+import { isAbsolute as isAbsolute4, join as join8, relative as relative4, resolve as resolve8 } from "node:path";
 
 // src/lib/forge-core.ts
 var CHECK_OUTCOMES = /* @__PURE__ */ new Set(["success", "failure", "pending", "cancelled", "neutral"]);
@@ -6047,6 +6050,7 @@ function messageOf7(error) {
 
 // src/lib/worktree-cleanup.ts
 import { stat as stat5 } from "node:fs/promises";
+import { resolve as resolve6 } from "node:path";
 var MIN_CHECK_MS2 = 3e5;
 var DAY_MS2 = 864e5;
 var HOUR_MS = 36e5;
@@ -6055,6 +6059,11 @@ function cleanupDecision(settings, facts) {
   if (config.enabled !== true) return { remove: false, reason: "disabled" };
   if (facts.active === true) return { remove: false, reason: "session-active" };
   const keep = String(config.keepChanges ?? "tracked");
+  if (facts.redundant === true) {
+    if (facts.localFiles > 0) return { remove: false, reason: "redundant-work" };
+    if (facts.commitsAhead > 0) return { remove: false, reason: "redundant-commits" };
+    return { remove: true, reason: "redundant-isolation" };
+  }
   if (keep === "any" && facts.localFiles > 0) return { remove: false, reason: "local-files" };
   if (keep === "tracked" && facts.trackedChanges > 0) return { remove: false, reason: "uncommitted-changes" };
   const inactiveDays = Number(config.inactiveDays) || 0;
@@ -6087,6 +6096,21 @@ async function inspectWorktree(runner, record4, at = Date.now()) {
     trackedChanges,
     commitsAhead: commitsAhead2
   };
+}
+async function isRedundantCheckout(runner, record4, originalDirectory) {
+  if (record4.kind === "context") return false;
+  const path = String(record4.path ?? "");
+  const original = String(originalDirectory ?? "").trim();
+  if (path.length === 0 || original.length === 0) return false;
+  const [root, originalKind, checkoutKind] = await Promise.all([
+    locateRepository(runner, original).catch(() => null),
+    readCheckoutKind(runner, { path: original }).catch(() => null),
+    readCheckoutKind(runner, { path }).catch(() => null)
+  ]);
+  if (root === null || originalKind?.linked !== true) return false;
+  if (originalKind.commonDir === null || checkoutKind?.commonDir === null || checkoutKind === null) return false;
+  if (resolve6(originalKind.commonDir) !== resolve6(checkoutKind.commonDir)) return false;
+  return !isInside(poolParent(path), root);
 }
 function createWorktreeCleanup({ runner, config, logger, store, runtime, now = Date.now }) {
   const settings = config?.worktree?.cleanup ?? {};
@@ -6158,8 +6182,11 @@ function createWorktreeCleanup({ runner, config, logger, store, runtime, now = D
         }
         try {
           const facts = await inspectWorktree(runner, record4, now());
+          const original = typeof runtime.originalDirectory === "function" ? await Promise.resolve(runtime.originalDirectory(sessionId, record4)).catch(() => void 0) : void 0;
+          const redundant = original === void 0 ? false : await isRedundantCheckout(runner, record4, original).catch(() => false);
           const decision = cleanupDecision(settings, {
             ...facts,
+            redundant,
             active: runtime.isSessionActive(sessionId, record4)
           });
           if (!decision.remove) {
@@ -6369,7 +6396,7 @@ function firstReasoningEffort(model) {
 
 // src/lib/repo-set.ts
 import { readFile as readFile4, readdir, realpath as realpath3, stat as stat6 } from "node:fs/promises";
-import { basename as basename2, isAbsolute as isAbsolute3, join as join7, relative as relative3, resolve as resolve6, sep as sep3 } from "node:path";
+import { basename as basename2, isAbsolute as isAbsolute3, join as join7, relative as relative3, resolve as resolve7, sep as sep3 } from "node:path";
 var WORKSPACE_MANIFEST = ".dsh-workspace.json";
 var IGNORED_DIRECTORIES = /* @__PURE__ */ new Set([
   "node_modules",
@@ -6396,12 +6423,12 @@ var IGNORED_DIRECTORIES = /* @__PURE__ */ new Set([
 var DEFAULT_SCAN_DEPTH = 2;
 var MAX_SCANNED_DIRECTORIES = 500;
 function repoPathKey(value) {
-  const normalized = resolve6(String(value ?? ""));
+  const normalized = resolve7(String(value ?? ""));
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 function isPathInside(parent, child) {
-  const from = resolve6(parent);
-  const to = resolve6(child);
+  const from = resolve7(parent);
+  const to = resolve7(child);
   if (from === to) return true;
   const path = relative3(from, to);
   return path.length > 0 && !path.startsWith("..") && !isAbsolute3(path);
@@ -6467,7 +6494,7 @@ function normalizeManifest(raw) {
   return manifest;
 }
 async function resolveRepoSet(runner, workspaceRoot, options = {}) {
-  const requested = resolve6(String(workspaceRoot ?? ""));
+  const requested = resolve7(String(workspaceRoot ?? ""));
   const canonical = await realpath3(requested).catch(() => requested);
   const read = await readWorkspaceManifest(canonical);
   const warnings = [];
@@ -6475,7 +6502,7 @@ async function resolveRepoSet(runner, workspaceRoot, options = {}) {
   const manifest = read.manifest;
   const inside = await locateRepository(runner, canonical, options.signal).catch(() => null);
   if (inside !== null) {
-    const root = await realpath3(resolve6(inside)).catch(() => resolve6(inside));
+    const root = await realpath3(resolve7(inside)).catch(() => resolve7(inside));
     const entry = {
       id: basename2(root),
       name: basename2(root),
@@ -6603,8 +6630,8 @@ function isExcluded(manifest, id, name2) {
 async function gitTopLevel(runner, directory, signal) {
   const top = await locateRepository(runner, directory, signal).catch(() => null);
   if (top === null) return null;
-  const canonicalTop = await realpath3(resolve6(top)).catch(() => resolve6(top));
-  const canonicalDirectory = await realpath3(resolve6(directory)).catch(() => resolve6(directory));
+  const canonicalTop = await realpath3(resolve7(top)).catch(() => resolve7(top));
+  const canonicalDirectory = await realpath3(resolve7(directory)).catch(() => resolve7(directory));
   return repoPathKey(canonicalTop) === repoPathKey(canonicalDirectory) ? canonicalTop : null;
 }
 function repoOf(set, id) {
@@ -6716,7 +6743,7 @@ function mountRoutes(ctx, connection, config, deps) {
     return names[0] ?? "";
   }
   function pathKey(value) {
-    let normalized = resolve7(String(value ?? ""));
+    let normalized = resolve8(String(value ?? ""));
     try {
       normalized = realpathSync(normalized);
     } catch {
@@ -6725,7 +6752,11 @@ function mountRoutes(ctx, connection, config, deps) {
   }
   async function mainWorktreeRoot(root, signal) {
     const entries = await readWorktrees(runner, { root, signal }).catch(() => []);
-    return resolve7(entries[0]?.path ?? root);
+    return resolve8(entries[0]?.path ?? root);
+  }
+  function isForeignCheckout(mainRoot, directory, root) {
+    if (pathKey(root) === pathKey(mainRoot)) return false;
+    return !isInside(poolDirectory(mainRoot, config.worktree), directory);
   }
   async function countChangedFiles(path, signal) {
     const result = await runner.run("git", ["status", "--porcelain", "-z", "--untracked-files=normal"], {
@@ -6881,6 +6912,39 @@ function mountRoutes(ctx, connection, config, deps) {
       await watcher.runOnce();
     }
   }
+  let originals;
+  let originalsLoading;
+  async function originalsById() {
+    if (originals !== void 0 && Date.now() - originals.at < 6e4) return originals.byId;
+    originalsLoading ??= (async () => {
+      const controller = ctx.get("sessionController");
+      if (typeof controller?.list !== "function") return /* @__PURE__ */ new Map();
+      const value = await controller.list({});
+      const byId = /* @__PURE__ */ new Map();
+      for (const item of Array.isArray(value?.items) ? value.items : []) {
+        const id = typeof item?.sessionId === "string" ? item.sessionId : "";
+        const cwd = typeof item?.cwd === "string" ? item.cwd : "";
+        if (id.length > 0 && cwd.length > 0) byId.set(id, cwd);
+      }
+      return byId;
+    })();
+    try {
+      const byId = await originalsLoading;
+      originals = { at: Date.now(), byId };
+      return byId;
+    } catch (error) {
+      logger.warn("git: cannot list Sessions for checkout reconciliation: %s", messageOf8(error));
+      return originals?.byId ?? /* @__PURE__ */ new Map();
+    } finally {
+      originalsLoading = void 0;
+    }
+  }
+  async function originalDirectory(sessionId) {
+    const session = agentFor(sessionId)?.session ?? ctx.get("sessions")?.get(sessionId);
+    const header = session?.header?.cwd;
+    if (typeof header === "string" && header.length > 0) return header;
+    return (await originalsById()).get(sessionId);
+  }
   const cleanup = createWorktreeCleanup({
     runner,
     config,
@@ -6897,7 +6961,8 @@ function mountRoutes(ctx, connection, config, deps) {
         const directory = session !== void 0 && typeof workingDirectory?.get === "function" ? workingDirectory.get(session) : session?.header?.cwd;
         const target = typeof record4?.path === "string" ? record4.path : "";
         return directory !== void 0 && target.length > 0 && isInside(target, directory);
-      }
+      },
+      originalDirectory
     }
   });
   const naming = /* @__PURE__ */ new Set();
@@ -7034,7 +7099,7 @@ function mountRoutes(ctx, connection, config, deps) {
     try {
       task = agent.runMaintenance(async (signal) => {
         await Promise.resolve();
-        await createCheckoutForMessage(agent, sessionId, message3, signal);
+        await createCheckoutForMessage(agent, sessionId, message3, signal, intent);
       });
     } catch (error) {
       logger.info("git: no checkout is prepared for %s now: %s", sessionId, messageOf8(error));
@@ -7045,7 +7110,7 @@ function mountRoutes(ctx, connection, config, deps) {
     });
     return true;
   }
-  async function createCheckoutForMessage(agent, sessionId, message3, signal) {
+  async function createCheckoutForMessage(agent, sessionId, message3, signal, intent) {
     const request = requests.get(sessionId);
     const requestedBase = (request?.base ?? "").trim();
     const configuredBase = requestedBase.length > 0 ? requestedBase : config.worktree.base.trim();
@@ -7119,8 +7184,13 @@ function mountRoutes(ctx, connection, config, deps) {
       await rememberRequest(sessionId, null);
       return;
     }
-    const kind = await readCheckoutKind(runner, { path: mainRoot, signal });
-    if (kind.linked) {
+    if (isForeignCheckout(mainRoot, directory, root)) {
+      if (intent === "auto") {
+        checkouts.add(sessionId);
+        await rememberRequest(sessionId, null).catch(() => void 0);
+        logger.info("git: %s keeps the existing checkout %s", sessionId, root);
+        return;
+      }
       await failRequest(sessionId, "worktree/linked-project", "The project is itself a linked worktree");
       return;
     }
@@ -8396,17 +8466,17 @@ function mountRoutes(ctx, connection, config, deps) {
       const mainRoot = await mainWorktreeRoot(root, signal);
       const value = await state();
       const current = sessionId.length > 0 ? value.worktrees?.[sessionId] ?? null : null;
+      const foreign = isForeignCheckout(mainRoot, directory, root);
       if (payload.lite === true) {
         return {
           ...base,
-          supported: config.worktree.enabled === true,
-          reason: config.worktree.enabled === true ? null : "disabled",
+          supported: config.worktree.enabled === true && !foreign,
+          reason: config.worktree.enabled !== true ? "disabled" : foreign ? "linked-project" : null,
           repositoryRoot: mainRoot,
-          project: { directory, linked: false },
+          project: { directory, linked: foreign },
           current
         };
       }
-      const kind = await readCheckoutKind(runner, { path: mainRoot, signal });
       const remote = await preferredRemote2(mainRoot, signal);
       const bases = await readBases(runner, { root: mainRoot, remote, signal });
       if (config.worktree.base.length > 0) bases.defaultBase = config.worktree.base;
@@ -8417,12 +8487,12 @@ function mountRoutes(ctx, connection, config, deps) {
       }
       return {
         ...base,
-        supported: config.worktree.enabled === true && kind.linked !== true,
-        reason: config.worktree.enabled === true ? kind.linked === true ? "linked-project" : null : "disabled",
+        supported: config.worktree.enabled === true && !foreign,
+        reason: config.worktree.enabled !== true ? "disabled" : foreign ? "linked-project" : null,
         repositoryRoot: mainRoot,
         remote,
         sourceDefault: resolveSourceDefault(config.worktree.source, bases),
-        project: { directory, linked: kind.linked === true },
+        project: { directory, linked: foreign },
         bases,
         current
       };
@@ -8470,7 +8540,7 @@ function mountRoutes(ctx, connection, config, deps) {
         readWorktrees(runner, { root, signal }),
         state()
       ]);
-      const mainRoot = resolve7(entries[0]?.path ?? root);
+      const mainRoot = resolve8(entries[0]?.path ?? root);
       const headerRoot = sessionOf(sessionId)?.header?.cwd;
       const projectRoot = typeof headerRoot === "string" && headerRoot.length > 0 && pathKey(headerRoot) === pathKey(mainRoot) ? headerRoot : mainRoot;
       const records = /* @__PURE__ */ new Map();
@@ -8480,7 +8550,7 @@ function mountRoutes(ctx, connection, config, deps) {
       const pool = poolDirectory(mainRoot, config.worktree);
       const worktrees = await Promise.all(entries.map(async (entry) => {
         const record4 = records.get(pathKey(entry.path)) ?? [...records.values()].find((candidate) => candidate.branch === entry.branch);
-        const entryPath = pathKey(entry.path) === pathKey(mainRoot) ? projectRoot : resolve7(entry.path);
+        const entryPath = pathKey(entry.path) === pathKey(mainRoot) ? projectRoot : resolve8(entry.path);
         const changedFiles = entry.bare || entry.prunable ? null : await countChangedFiles(entryPath, signal);
         return {
           path: entryPath,
@@ -8511,13 +8581,12 @@ function mountRoutes(ctx, connection, config, deps) {
      */
     async worktreeAdd(payload, signal) {
       await rejectContextManagement(typeof payload.sessionId === "string" ? payload.sessionId.trim() : "", "This action");
-      const { root } = await repository(payload, signal);
+      const { directory, root } = await repository(payload, signal);
       const mainRoot = await mainWorktreeRoot(root, signal);
       if (config.worktree.enabled !== true) {
         throw new CommandError("worktree/disabled", "The worktree feature is disabled in the configuration");
       }
-      const kind = await readCheckoutKind(runner, { path: mainRoot, signal });
-      if (kind.linked) {
+      if (isForeignCheckout(mainRoot, directory, root)) {
         throw new CommandError("worktree/linked-project", "The open repository is itself a linked worktree", { root: mainRoot });
       }
       const remote = await preferredRemote2(mainRoot, signal);
@@ -8591,7 +8660,7 @@ function mountRoutes(ctx, connection, config, deps) {
         throw new CommandError("worktree/unknown-path", "That folder is not a worktree of this repository", { path: target });
       }
       if (match.bare) throw new CommandError("worktree/bare", "A bare repository cannot hold a Session");
-      const matchPath = pathKey(match.path) === pathKey(mainRoot) ? target : resolve7(match.path);
+      const matchPath = pathKey(match.path) === pathKey(mainRoot) ? target : resolve8(match.path);
       await setSessionDirectory(sessionId, matchPath, signal);
       await store.update((current) => {
         current.worktrees ??= {};
@@ -8644,7 +8713,7 @@ function mountRoutes(ctx, connection, config, deps) {
           if (typeof record4?.path === "string" && pathKey(record4.path) === pathKey(match.path)) delete current.worktrees[id];
         }
       });
-      return { removed: result.removed, branchDeleted: result.branchDeleted, directory: resolve7(match.path) };
+      return { removed: result.removed, branchDeleted: result.branchDeleted, directory: resolve8(match.path) };
     },
     /** Forget registrations whose checkout directory disappeared. */
     async worktreePrune(payload, signal) {
@@ -8693,8 +8762,7 @@ ${result.stderr ?? ""}`;
       if (previous !== void 0) {
         throw new CommandError("worktree/already", `This Session already has worktree ${String(previous.branch)}`, { path: previous.path });
       }
-      const kind = await readCheckoutKind(runner, { path: mainRoot, signal });
-      if (kind.linked) {
+      if (isForeignCheckout(mainRoot, directory, root)) {
         throw new CommandError("worktree/linked-project", "The open repository is itself a linked worktree, so no second one is created", { root: mainRoot });
       }
       const remote = await preferredRemote2(mainRoot, signal);
@@ -8956,7 +9024,7 @@ ${result.stderr ?? ""}`;
     throw new CommandError("git/no-directory", "Cannot determine the workspace folder for this Session");
   }
   async function repoSetFor(workspaceRoot, signal, refresh = false) {
-    const directory = resolve7(workspaceRoot);
+    const directory = resolve8(workspaceRoot);
     const manifest = await stat7(join8(directory, WORKSPACE_MANIFEST)).catch(() => void 0);
     const key = `${repoPathKey(directory)}\0${manifest?.mtimeMs ?? 0}\0${manifest?.size ?? 0}`;
     const cached = repoSetCache.get(key);
@@ -10023,11 +10091,11 @@ async function startMcpListener(options) {
   const server = createServer((request, response) => {
     void serveNodeRequest(request, response, options.handler, origin, options.logger);
   });
-  await new Promise((resolve8, reject) => {
+  await new Promise((resolve9, reject) => {
     server.once("error", reject);
     server.listen(options.port, options.host, () => {
       server.off("error", reject);
-      resolve8();
+      resolve9();
     });
   });
   const address = server.address();
@@ -10035,8 +10103,8 @@ async function startMcpListener(options) {
   return {
     url: `http://${options.host}:${port}`,
     async close() {
-      await new Promise((resolve8) => {
-        server.close(() => resolve8());
+      await new Promise((resolve9) => {
+        server.close(() => resolve9());
         server.closeAllConnections();
       });
     }
@@ -11027,7 +11095,7 @@ var McpTaskManager = class {
     this.#waitTimeoutMs = Math.max(1e3, options.waitTimeoutMs);
     this.#now = options.now ?? Date.now;
     this.#newId = options.newId ?? defaultId;
-    this.#sleep = options.sleep ?? ((ms) => new Promise((resolve8) => setTimeout(resolve8, ms).unref?.()));
+    this.#sleep = options.sleep ?? ((ms) => new Promise((resolve9) => setTimeout(resolve9, ms).unref?.()));
     this.#history = options.history;
     this.#onTaskFinished = options.onTaskFinished;
     this.#defaultModel = usableSelection(options.defaultModel);
@@ -11522,7 +11590,7 @@ var McpTaskManager = class {
   async #waitForSignal(deadline) {
     const remaining = deadline - this.#now();
     if (remaining <= 0) return;
-    await new Promise((resolve8) => {
+    await new Promise((resolve9) => {
       let settled = false;
       let timer;
       const finish = () => {
@@ -11531,7 +11599,7 @@ var McpTaskManager = class {
         if (timer !== void 0) clearTimeout(timer);
         const index = this.#waiters.indexOf(finish);
         if (index >= 0) this.#waiters.splice(index, 1);
-        resolve8();
+        resolve9();
       };
       this.#waiters.push(finish);
       timer = setTimeout(finish, Math.min(remaining, 5e3));
@@ -13157,12 +13225,12 @@ function mountTelegramRemote(ctx, config, deps) {
     }
   }
   function sleep2(ms) {
-    return new Promise((resolve8) => {
+    return new Promise((resolve9) => {
       const timer = setTimeout(done, ms);
       function done() {
         clearTimeout(timer);
         controller.signal.removeEventListener("abort", done);
-        resolve8();
+        resolve9();
       }
       controller.signal.addEventListener("abort", done, { once: true });
     });
@@ -14651,7 +14719,7 @@ async function requestJson(url, options = {}) {
   return { status: response.status, body: await readBody2(response) };
 }
 function sleep(ms, signal) {
-  return new Promise((resolve8, reject) => {
+  return new Promise((resolve9, reject) => {
     if (signal?.aborted) {
       reject(new PairingError("pair/aborted", "pairing was cancelled"));
       return;
@@ -14659,7 +14727,7 @@ function sleep(ms, signal) {
     const timer = setTimeout(done, Math.max(0, ms));
     function done() {
       cleanup();
-      resolve8();
+      resolve9();
     }
     function onAbort() {
       cleanup();
@@ -14927,7 +14995,7 @@ var RemoteTransport = class {
     const id = `d_${randomUUID3()}`;
     const timeoutMs = options.timeoutMs ?? this.requestTimeoutMs;
     const signal = options.signal;
-    return new Promise((resolve8, reject) => {
+    return new Promise((resolve9, reject) => {
       const settle = (action) => {
         if (!this.#pending.has(id)) return;
         this.#pending.delete(id);
@@ -14945,7 +15013,7 @@ var RemoteTransport = class {
       signal?.addEventListener("abort", onAbort, { once: true });
       this.#pending.set(id, {
         op,
-        resolve: (value) => settle(() => resolve8(value)),
+        resolve: (value) => settle(() => resolve9(value)),
         reject: (error) => settle(() => reject(error))
       });
       try {

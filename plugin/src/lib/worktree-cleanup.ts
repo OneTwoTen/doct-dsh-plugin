@@ -7,11 +7,13 @@
  * with Git and applies the removal.
  */
 import { stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
 
 import type { CleanupSettings, WorktreeRecord } from '../shared/protocol.ts'
 import { writeContext, type ContextRecord } from './context.ts'
+import { locateRepository } from './git-run.ts'
 import type { GitRunner } from './worktree.ts'
-import { removeWorktree } from './worktree.ts'
+import { isInside, poolParent, readCheckoutKind, removeWorktree } from './worktree.ts'
 
 /** The longest a cleanup pass may wait; a shorter setting is raised to this. */
 const MIN_CHECK_MS = 300000
@@ -29,6 +31,8 @@ export interface CleanupRecord extends Partial<WorktreeRecord> {
 /** One checkout's current state, as the decision rules read it. */
 export interface CleanupFacts {
   active?: boolean
+  /** The chat already worked in another tool's checkout when this one was made. */
+  redundant?: boolean
   ageMs: number
   localFiles: number
   trackedChanges: number
@@ -85,9 +89,16 @@ export interface CleanupLogger {
   warn(...args: unknown[]): void
 }
 
-/** The live-Session check that keeps a checkout in use. */
+/** The live-Session check that keeps a checkout in use, and the chat's origin. */
 export interface CleanupRuntime {
   isSessionActive(sessionId: string, record: CleanupRecord): boolean
+  /**
+   * The folder the chat started in, which is the immutable Session header cwd.
+   *
+   * Used to tell a checkout the chat needed from one that repeated isolation the
+   * chat already had. A build that cannot read it simply skips that rule.
+   */
+  originalDirectory?(sessionId: string, record: CleanupRecord): string | undefined | Promise<string | undefined>
 }
 
 /** The configuration a cleanup pass reads. */
@@ -117,8 +128,9 @@ export interface WorktreeCleanup {
  * Decide one checkout's fate.
  *
  * A live Session always wins: its checkout is never removed, because the Agent
- * is working in it. Then the configured protection for uncommitted work, then
- * the two age rules.
+ * is working in it. Then a checkout the chat never needed because it already
+ * worked in another tool's checkout goes as soon as it holds no work of its own.
+ * Then the configured protection for uncommitted work, then the two age rules.
  *
  * @param settings cleanup configuration.
  * @param facts one checkout's current state.
@@ -132,6 +144,16 @@ export function cleanupDecision(
   if (facts.active === true) return { remove: false, reason: 'session-active' }
 
   const keep = String(config.keepChanges ?? 'tracked')
+  // A chat that already worked in another tool's checkout only received this
+  // one because older builds did not notice. Its age is irrelevant, but work
+  // done in it is reported instead of discarded: any local file or unmerged
+  // commit keeps it until a person decides, whatever the age rules allow.
+  if (facts.redundant === true) {
+    if (facts.localFiles > 0) return { remove: false, reason: 'redundant-work' }
+    if (facts.commitsAhead > 0) return { remove: false, reason: 'redundant-commits' }
+    return { remove: true, reason: 'redundant-isolation' }
+  }
+
   if (keep === 'any' && facts.localFiles > 0) return { remove: false, reason: 'local-files' }
   if (keep === 'tracked' && facts.trackedChanges > 0) return { remove: false, reason: 'uncommitted-changes' }
 
@@ -182,6 +204,42 @@ export async function inspectWorktree(runner: GitRunner, record: CleanupRecord, 
     trackedChanges,
     commitsAhead,
   }
+}
+
+/**
+ * Whether one checkout repeats isolation its chat already had.
+ *
+ * A caller such as T3 Code, Codex, or an editor starts a task in its own linked
+ * checkout and hands that folder to the plugin. Builds before this rule did not
+ * notice and created a second checkout of the same repository. The duplicate is
+ * recognisable from the folder the chat started in: when it resolves to a
+ * linked checkout of the same repository, outside this plugin's pool, the chat
+ * was already isolated and the recorded checkout holds nothing it needs.
+ *
+ * @param runner command runner.
+ * @param record the stored checkout.
+ * @param originalDirectory the folder the chat started in, when it is known.
+ */
+export async function isRedundantCheckout(
+  runner: GitRunner,
+  record: CleanupRecord,
+  originalDirectory: string | undefined,
+): Promise<boolean> {
+  if (record.kind === 'context') return false
+  const path = String(record.path ?? '')
+  const original = String(originalDirectory ?? '').trim()
+  if (path.length === 0 || original.length === 0) return false
+  const [root, originalKind, checkoutKind] = await Promise.all([
+    locateRepository(runner, original).catch(() => null),
+    readCheckoutKind(runner, { path: original }).catch(() => null),
+    readCheckoutKind(runner, { path }).catch(() => null),
+  ])
+  if (root === null || originalKind?.linked !== true) return false
+  if (originalKind.commonDir === null || checkoutKind?.commonDir === null || checkoutKind === null) return false
+  // Both checkouts must belong to one repository, and the chat's must not be a
+  // checkout this plugin made earlier (those live in its pool).
+  if (resolve(originalKind.commonDir) !== resolve(checkoutKind.commonDir)) return false
+  return !isInside(poolParent(path), root)
 }
 
 /**
@@ -274,8 +332,15 @@ export function createWorktreeCleanup(
         }
         try {
           const facts = await inspectWorktree(runner, record, now())
+          const original = typeof runtime.originalDirectory === 'function'
+            ? await Promise.resolve(runtime.originalDirectory(sessionId, record)).catch(() => undefined)
+            : undefined
+          const redundant = original === undefined
+            ? false
+            : await isRedundantCheckout(runner, record, original).catch(() => false)
           const decision = cleanupDecision(settings, {
             ...facts,
+            redundant,
             active: runtime.isSessionActive(sessionId, record),
           })
           if (!decision.remove) {
