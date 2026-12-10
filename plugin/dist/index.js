@@ -7,6 +7,7 @@ var MCP_DEFAULTS = Object.freeze({
   path: "/mcp",
   dataDir: "",
   defaultCwd: "",
+  worktree: false,
   provider: "",
   model: "",
   reasoningEffort: "",
@@ -431,6 +432,7 @@ function normalizeConfig(raw) {
       path: asRoutePath(mcp.path, MCP_DEFAULTS.path),
       dataDir: asString(mcp.dataDir, MCP_DEFAULTS.dataDir).trim(),
       defaultCwd: asString(mcp.defaultCwd, MCP_DEFAULTS.defaultCwd).trim(),
+      worktree: asBoolean(mcp.worktree, MCP_DEFAULTS.worktree),
       provider: asString(mcp.provider, MCP_DEFAULTS.provider).trim(),
       model: asString(mcp.model, MCP_DEFAULTS.model).trim(),
       reasoningEffort: asString(mcp.reasoningEffort, MCP_DEFAULTS.reasoningEffort).trim(),
@@ -7076,6 +7078,17 @@ function mountRoutes(ctx, connection, config, deps) {
     if (header?.origin === "subagent") return true;
     return typeof header?.delegationDepth === "number" && header.delegationDepth > 0;
   }
+  function requestFor(sessionId) {
+    const mirrored = requests.get(sessionId);
+    if (mirrored !== void 0) return mirrored;
+    let stored;
+    try {
+      stored = store.state.worktreeRequests?.[sessionId];
+    } catch {
+      return void 0;
+    }
+    return stored !== void 0 && stored !== null && typeof stored === "object" ? stored : void 0;
+  }
   function worktreeIntent(sessionId, session) {
     if (config.worktree.enabled !== true) return null;
     if (isSubagentSession(session)) return null;
@@ -7089,7 +7102,7 @@ function mountRoutes(ctx, connection, config, deps) {
       }
       return null;
     }
-    const request = requests.get(sessionId);
+    const request = requestFor(sessionId);
     if (request !== void 0 && request.error !== null) return null;
     if (request?.enabled === true) return "explicit";
     if (request?.enabled === false) return null;
@@ -8468,7 +8481,7 @@ function mountRoutes(ctx, connection, config, deps) {
         bases: null,
         project: null,
         auto: config.worktree.auto === true,
-        request: sessionId.length > 0 ? requests.get(sessionId) ?? null : null,
+        request: sessionId.length > 0 ? requestFor(sessionId) ?? null : null,
         creating: sessionId.length > 0 ? creating.get(sessionId) ?? null : null,
         started: hasStartedTurn(session)
       };
@@ -8480,8 +8493,9 @@ function mountRoutes(ctx, connection, config, deps) {
           const record4 = sessionId.length > 0 ? (await state()).worktrees?.[sessionId] : void 0;
           const context = record4?.kind === "context" ? contextFromRecord(record4) : void 0;
           const repos = await buildRepoStates(set, context, payload.lite === true);
-          const effectiveMode = requests.get(sessionId)?.mode ?? checkoutModeFor(set);
-          const enabled = config.worktree.enabled !== false && effectiveMode !== "off";
+          const effectiveRequest = requestFor(sessionId);
+          const effectiveMode = effectiveRequest?.mode ?? checkoutModeFor(set);
+          const enabled = effectiveRequest?.enabled !== false && config.worktree.enabled !== false && effectiveMode !== "off";
           if (sessionId.length > 0) sessionRepoSets.set(sessionId, set);
           return {
             ...base,
@@ -8551,7 +8565,7 @@ function mountRoutes(ctx, connection, config, deps) {
      */
     async worktreeRequest(payload) {
       const sessionId = requiredString(payload.sessionId, "sessionId");
-      const previous = requests.get(sessionId);
+      const previous = requestFor(sessionId);
       const now = Date.now();
       const enabled = payload.enabled === true;
       const base = typeof payload.base === "string" ? payload.base.trim() : previous?.base ?? "";
@@ -9880,6 +9894,24 @@ import { randomBytes } from "node:crypto";
 import { mkdir as mkdir4, readFile as readFile5, rm as rm3, writeFile as writeFile4 } from "node:fs/promises";
 import { join as join9 } from "node:path";
 
+// src/lib/checkout-policy.ts
+async function keepSessionFolder(store, sessionId, options = {}) {
+  const at = options.at ?? Date.now();
+  await store.update((state) => {
+    const previous = state.worktreeRequests?.[sessionId];
+    state.worktreeRequests ??= {};
+    state.worktreeRequests[sessionId] = {
+      enabled: false,
+      base: typeof previous?.base === "string" ? previous.base : "",
+      source: previous?.source === "local" ? "local" : "remote",
+      explicit: false,
+      error: null,
+      createdAt: typeof previous?.createdAt === "number" ? previous.createdAt : at,
+      updatedAt: at
+    };
+  });
+}
+
 // src/lib/mcp/http.ts
 import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
@@ -11166,6 +11198,7 @@ var McpTaskManager = class {
   #sleep;
   #history;
   #onTaskFinished;
+  #onSessionCreated;
   /** Configured default route, adopted live when the card saves an edit. */
   #defaultModel;
   #tasks = /* @__PURE__ */ new Map();
@@ -11192,6 +11225,7 @@ var McpTaskManager = class {
     this.#sleep = options.sleep ?? ((ms) => new Promise((resolve9) => setTimeout(resolve9, ms).unref?.()));
     this.#history = options.history;
     this.#onTaskFinished = options.onTaskFinished;
+    this.#onSessionCreated = options.onSessionCreated;
     this.#defaultModel = usableSelection(options.defaultModel);
   }
   /** The configured default route, or `undefined` when tasks keep the Session default. */
@@ -11441,7 +11475,10 @@ var McpTaskManager = class {
       })).sessionId;
       task.sessionId = sessionId;
       this.#bySession.set(sessionId, task.id);
-      if (task.requestedSessionId === void 0) await this.#remember(task);
+      if (task.requestedSessionId === void 0) {
+        await this.#remember(task);
+        await this.#announce(sessionId);
+      }
       if (task.provider !== void 0 && task.model !== void 0) {
         await this.#driver.selectModel({
           sessionId,
@@ -11593,6 +11630,24 @@ var McpTaskManager = class {
       });
     } catch (error) {
       this.#logger.warn("mcp: cannot record Session %s for cleanup: %s", task.sessionId, messageOf11(error));
+    }
+  }
+  /**
+   * Announce one freshly created Session to whoever needs to prepare it.
+   *
+   * The hook is a convenience for the rest of the bundle (the Git feature
+   * records the folder policy of an MCP chat there), so a failing hook logs a
+   * warning and the task goes on: the caller's work must not fail because a
+   * local preference could not be written.
+   *
+   * @param sessionId the Session this server just created.
+   */
+  async #announce(sessionId) {
+    if (this.#onSessionCreated === void 0) return;
+    try {
+      await this.#onSessionCreated(sessionId);
+    } catch (error) {
+      this.#logger.warn("mcp: cannot announce the created Session %s: %s", sessionId, messageOf11(error));
     }
   }
   /** Write one Session's terminal status into the durable record. */
@@ -12647,6 +12702,11 @@ function mountMcpServer(ctx, config, deps) {
     executeTimeoutMs: config.executeTimeoutMs,
     waitTimeoutMs: config.waitTimeoutMs,
     history: sessionRegistry,
+    onSessionCreated: async (sessionId) => {
+      if (config.worktree) return;
+      await keepSessionFolder(gitStateStore(), sessionId);
+      logger.info("mcp: chat %s keeps the folder its caller chose", sessionId);
+    },
     onTaskFinished: () => {
       void cleanupRunner?.runDue().catch((error) => {
         logger.warn("mcp: cleanup after a finished task failed: %s", messageOf14(error));
@@ -12921,8 +12981,14 @@ function createCleanupRuntime(ctx, logger, runner) {
       }
     },
     async removeCheckouts(sessionId, options) {
+      const store = gitStateStore();
+      await store.update((state) => {
+        if (state.worktreeRequests !== void 0) delete state.worktreeRequests[sessionId];
+      }).catch((error) => {
+        logger.warn("mcp: cannot drop the folder policy of %s: %s", sessionId, messageOf14(error));
+      });
       const removal = await removeChatCheckouts(runner, {
-        store: gitStateStore(),
+        store,
         sessionId,
         timeoutMs: CHECKOUT_TIMEOUT_MS2,
         force: options.force,

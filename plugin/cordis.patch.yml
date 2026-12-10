@@ -93,6 +93,10 @@
           model: ''
           # Mức suy luận đi kèm model mặc định; để trống = mặc định của model.
           reasoningEffort: ''
+          # Cấp worktree riêng cho mỗi chat MCP. Mặc định tắt: chat chạy đúng
+          # thư mục người gọi truyền vào (cwd), không tạo checkout hay nhánh
+          # dsh-* — agent gọi đã tự cách ly cây làm việc của nó.
+          worktree: false
           # Dọn dẹp chat/worktree/nhánh do MCP tạo. Mặc định tắt; agent vẫn gọi
           # dsh_cleanup và thẻ cấu hình vẫn có nút "Dọn dẹp ngay".
           cleanup:

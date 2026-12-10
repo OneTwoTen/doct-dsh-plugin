@@ -7,7 +7,9 @@ import { test } from 'node:test'
 
 import { mountGit } from '../src/features/git.ts'
 import { markPluginArchive } from '../src/lib/archive-guard.ts'
+import { keepSessionFolder } from '../src/lib/checkout-policy.ts'
 import { normalizeConfig } from '../src/lib/config.ts'
+import { gitStateStore } from '../src/lib/git-state.ts'
 
 /**
  * Contract test for the Host half of the new actions: a Session gets its own
@@ -872,6 +874,70 @@ test('a chat already working in another tool\'s checkout adopts it instead of ne
   } finally {
     await feature.dispose()
     await rm(outer, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a chat the MCP server created keeps the folder its caller chose', async () => {
+  const root = await makeRepository()
+  const countWorktrees = () => execFileSync('git', ['worktree', 'list', '--porcelain'], {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).split('\n').filter((line) => line.startsWith('worktree ')).length
+  const branches = () => execFileSync('git', ['branch', '--list', 'dsh-*'], {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim()
+  const moves: string[] = []
+  const seen = { holds: 0 }
+  const feature = await mountFeature({
+    root,
+    services: {
+      workingDirectory: {
+        get: () => root,
+        set: async (_agent, path) => {
+          moves.push(path)
+          return path
+        },
+      },
+    },
+    on: () => {},
+  })
+  const agent = withMaintenance(feature.agent, seen)
+  try {
+    const listener = feature.listeners.find((entry) => entry.name === 'agent/inbox/inserted')
+    assert.ok(listener, 'the feature watches for the first message')
+
+    // The MCP feature records the policy of the chat it just created, before
+    // the first prompt. The Git feature mounted first, so this write is what
+    // proves the durable record is read instead of the in-memory mirror.
+    await keepSessionFolder(gitStateStore(), SESSION, { at: 1000 })
+    const stored = await readGitState(feature)
+    assert.equal(stored.worktreeRequests[SESSION].enabled, false)
+    assert.equal(stored.worktreeRequests[SESSION].createdAt, 1000)
+
+    listener.listener({ agent, message: { content: [{ type: 'text', text: 'fix the bug' }] } })
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    assert.equal(seen.holds, 0, 'the first message is not held for a checkout')
+    assert.deepEqual(moves, [], 'the chat was not moved')
+    assert.equal(countWorktrees(), 1, 'the repository still has only its main checkout')
+    assert.equal(branches(), '', 'no dsh-* branch was created')
+
+    // The panel reads the same record, so it reports the chat as opted out
+    // rather than offering a toggle whose result nothing would honor.
+    const answer = await feature.call('worktreeState', { sessionId: SESSION })
+    assert.equal(answer.ok, true, JSON.stringify(answer))
+    assert.equal(answer.value.request?.enabled, false)
+
+    // A later message stays in the folder too: there is nothing to hold.
+    listener.listener({ agent, message: { content: [{ type: 'text', text: 'and again' }] } })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    assert.equal(seen.holds, 0)
+    assert.deepEqual(moves, [])
+  } finally {
+    await feature.dispose()
     await rm(root, { recursive: true, force: true })
   }
 })

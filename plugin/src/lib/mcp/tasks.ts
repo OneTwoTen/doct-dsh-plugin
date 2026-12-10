@@ -137,6 +137,14 @@ export interface McpTaskManagerOptions {
   history?: McpSessionRegistry
   /** Called after a task settles, so automatic cleanup can run without waiting for its own tick. */
   onTaskFinished?: () => void
+  /**
+   * Called once for each Session this server creates, before its first prompt.
+   *
+   * Letting the Git feature know about the new Session here means the first
+   * message is decided with that Session's policy already recorded, instead of
+   * racing the checkout creation it would otherwise start.
+   */
+  onSessionCreated?: (sessionId: string) => void | Promise<void>
   now?: () => number
   newId?: () => string
   /** Pause used between `needs_input` polls; injected so tests stay instant. */
@@ -164,6 +172,7 @@ export class McpTaskManager {
   readonly #sleep: (ms: number) => Promise<void>
   readonly #history: McpSessionRegistry | undefined
   readonly #onTaskFinished: (() => void) | undefined
+  readonly #onSessionCreated: ((sessionId: string) => void | Promise<void>) | undefined
   /** Configured default route, adopted live when the card saves an edit. */
   #defaultModel: McpModelSelection | undefined
 
@@ -192,6 +201,7 @@ export class McpTaskManager {
     this.#sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms).unref?.()))
     this.#history = options.history
     this.#onTaskFinished = options.onTaskFinished
+    this.#onSessionCreated = options.onSessionCreated
     this.#defaultModel = usableSelection(options.defaultModel)
   }
 
@@ -470,9 +480,14 @@ export class McpTaskManager {
       })).sessionId
       task.sessionId = sessionId
       this.#bySession.set(sessionId, task.id)
-      // Only a Session this server created belongs to us; one the caller passed
-      // in already has an owner, and cleanup must not archive it later.
-      if (task.requestedSessionId === undefined) await this.#remember(task)
+      if (task.requestedSessionId === undefined) {
+        // Only a Session this server created belongs to us; one the caller passed
+        // in already has an owner, and cleanup must not archive it later.
+        await this.#remember(task)
+        // Announce the new Session before its first prompt, so the Git feature
+        // decides that message with this Session's folder policy already known.
+        await this.#announce(sessionId)
+      }
       if (task.provider !== undefined && task.model !== undefined) {
         await this.#driver.selectModel({
           sessionId,
@@ -637,6 +652,25 @@ export class McpTaskManager {
       })
     } catch (error) {
       this.#logger.warn('mcp: cannot record Session %s for cleanup: %s', task.sessionId, messageOf(error))
+    }
+  }
+
+  /**
+   * Announce one freshly created Session to whoever needs to prepare it.
+   *
+   * The hook is a convenience for the rest of the bundle (the Git feature
+   * records the folder policy of an MCP chat there), so a failing hook logs a
+   * warning and the task goes on: the caller's work must not fail because a
+   * local preference could not be written.
+   *
+   * @param sessionId the Session this server just created.
+   */
+  async #announce(sessionId: string): Promise<void> {
+    if (this.#onSessionCreated === undefined) return
+    try {
+      await this.#onSessionCreated(sessionId)
+    } catch (error) {
+      this.#logger.warn('mcp: cannot announce the created Session %s: %s', sessionId, messageOf(error))
     }
   }
 

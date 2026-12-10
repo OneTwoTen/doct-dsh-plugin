@@ -114,11 +114,13 @@ function createManager(options: {
   driver?: McpSessionDriver
   maxConcurrent?: number
   defaultModel?: McpModelSelection
+  onSessionCreated?: (sessionId: string) => void | Promise<void>
+  logger?: { info(...args: unknown[]): void; warn(...args: unknown[]): void; error(...args: unknown[]): void }
 } = {}): McpTaskManager {
   const { driver } = createFakeDriver()
   return new McpTaskManager({
     driver: options.driver ?? driver,
-    logger: quietLogger,
+    logger: options.logger ?? quietLogger,
     maxConcurrent: options.maxConcurrent ?? 3,
     maxTasks: 50,
     taskTtlHours: 1,
@@ -127,6 +129,7 @@ function createManager(options: {
     waitTimeoutMs: 500,
     sleep: async () => {},
     ...(options.defaultModel === undefined ? {} : { defaultModel: options.defaultModel }),
+    ...(options.onSessionCreated === undefined ? {} : { onSessionCreated: options.onSessionCreated }),
   })
 }
 
@@ -263,6 +266,44 @@ test('dsh_execute creates a Session, applies the task knobs, and answers the res
   assert.deepEqual(calls.presets, ['workspace-write'])
   assert.deepEqual(calls.approvals, ['ask'])
   assert.deepEqual(calls.renamed, [{ sessionId: 'session-1', title: 'Parser fix' }])
+})
+
+test('a created chat is announced before its first prompt, a continued one is not', async () => {
+  const { driver, calls } = createFakeDriver()
+  const announced: Array<{ sessionId: string; promptsSoFar: number }> = []
+  const manager = createManager({
+    driver,
+    onSessionCreated: (sessionId) => {
+      announced.push({ sessionId, promptsSoFar: calls.prompts.length })
+    },
+  })
+  const created = await manager.execute({ prompt: 'first job' }, 2000)
+  assert.equal(created.task.status, 'completed')
+  assert.deepEqual(announced, [{ sessionId: 'session-1', promptsSoFar: 0 }])
+
+  // The caller handed this Session in, so it already has an owner and the
+  // bundle must not apply a policy of its own to it.
+  const continued = await manager.execute({ prompt: 'second job', sessionId: 'session-9' }, 2000)
+  assert.equal(continued.task.status, 'completed')
+  assert.equal(announced.length, 1)
+  manager.dispose()
+})
+
+test('a failing announcement is logged without failing the task', async () => {
+  const warnings: string[] = []
+  const { driver, calls } = createFakeDriver()
+  const manager = createManager({
+    driver,
+    logger: { info() {}, warn: (message: string) => warnings.push(message), error() {} },
+    onSessionCreated: () => {
+      throw new Error('the store is read-only')
+    },
+  })
+  const outcome = await manager.execute({ prompt: 'keep going' }, 2000)
+  assert.equal(outcome.task.status, 'completed')
+  assert.deepEqual(calls.prompts, ['keep going'])
+  assert.ok(warnings.some((line) => /cannot announce the created Session/.test(line)))
+  manager.dispose()
 })
 
 test('dsh_execute hands the Session the whole prompt, not the truncated preview', async () => {
@@ -420,6 +461,7 @@ test('the mcp config slice normalizes and defaults', () => {
   assert.equal(config.mcp.host, '127.0.0.1')
   assert.equal(config.mcp.maxConcurrent, 3)
   assert.equal(config.mcp.approval, 'never')
+  assert.equal(config.mcp.worktree, false)
   assert.deepEqual(config.mcp.allowedOrigins, [])
 
   const fallback = normalizeConfig({})
@@ -429,6 +471,10 @@ test('the mcp config slice normalizes and defaults', () => {
   assert.equal(fallback.mcp.provider, '')
   assert.equal(fallback.mcp.model, '')
   assert.equal(fallback.mcp.reasoningEffort, '')
+  assert.equal(fallback.mcp.worktree, false)
+
+  // Opting in gives every MCP chat its own checkout again.
+  assert.equal(normalizeConfig({ mcp: { worktree: true } }).mcp.worktree, true)
 
   const withModel = normalizeConfig({
     mcp: { provider: ' deepseek-official ', model: 'deepseek-v4-flash', reasoningEffort: ' low ' },
