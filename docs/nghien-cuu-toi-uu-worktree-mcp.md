@@ -1,6 +1,6 @@
 # Nghiên cứu — tối ưu số worktree mà chat qua MCP tạo ra
 
-> **Trạng thái:** đã khảo sát, đã triển khai bản sửa kèm test (xem §5, §6); phần còn lại là
+> **Trạng thái:** đã khảo sát, đã triển khai hai bản sửa kèm test (xem §5, §6, §8); phần còn lại là
 > khuyến nghị (§7).
 > **Môi trường khảo sát:** DSH `0.2.2-rc.5`, profile `desktop`, `DSH_HOME=~/.dsh`,
 > plugin `@onetwoten/doct-dsh-plugin` **0.16.0** (đang cài trong profile), mã nguồn nhánh
@@ -316,6 +316,66 @@ Lưu ý: quy tắc chỉ chạy khi `git.worktree.cleanup.enabled: true` (mặc 
 **do plugin tạo** — chưa bao giờ chạm vào checkout của T3 Code/Codex/Antigravity. Nhánh
 `dsh-*` chỉ bị xoá khi `deleteBranch: true`; với cấu hình hiện tại (`false`) nhánh ở lại và có thể
 dọn bằng tab Worktree.
+
+## 8. Bản sửa 2 (0.18.0) — chat MCP không tạo worktree nữa
+
+Phương án A (§4) chỉ xoá các ca **lồng nhau**: chat đã đứng trong checkout liên kết thì dùng luôn
+checkout đó. Nhưng agent gọi vẫn có thể truyền `cwd` là **checkout chính** của kho (rất phổ biến với
+T3 Code/Codex khi task chỉ đọc, hoặc khi agent gọi làm việc ngay trên cây chính). Khi đó plugin vẫn
+cấp cho chat MCP một checkout `dsh-*` riêng: một lần checkout toàn bộ working tree, một nhánh mới,
+một mục trong bảng Worktree — cho một task mà người gọi **đã chọn thư mục** và không hề yêu cầu cách
+ly.
+
+Bản sửa 2 chọn **phương án B** (trước đây bị hoãn vì tưởng cần cờ từ DSH): plugin **tự biết** chat
+nào do MCP server của chính nó tạo, vì chính nó gọi `sessionController.create`. Không cần DSH đổi
+API, không cần đoán từ filesystem.
+
+### 8.1 Cơ chế
+
+1. **MCP ghi ý định trước prompt đầu tiên.** `McpTaskManager` có hook mới `onSessionCreated`, chạy
+   sau khi tạo Session và **trước** `driver.prompt` (`plugin/src/lib/mcp/tasks.ts`). MCP server dùng
+   hook đó gọi `keepSessionFolder()` (`plugin/src/lib/checkout-policy.ts`), ghi vào `git.json` của
+   Git feature:
+   `worktreeRequests[sessionId] = { enabled: false, explicit: false, error: null, … }`.
+   Đây **đúng bản ghi** mà ô Worktree trên màn hình New Session và `worktreeRequest` RPC dùng, nên
+   mọi đầu đọc đều hiểu giống nhau.
+2. **Git đọc bản ghi bền vững.** `worktreeIntent()` trước đây chỉ đọc mirror trong bộ nhớ (nạp một
+   lần lúc mount), nên một feature khác ghi `git.json` sau đó sẽ không thấy. Thêm `requestFor()`
+   (`plugin/src/features/git.ts`): mirror trước, rồi tới `store.state.worktreeRequests`, đọc đồng bộ
+   đúng hợp đồng "không chờ đĩa" của listener. `enabled: false` ⇒ `worktreeIntent()` trả `null` ⇒
+   không giữ lượt, không fetch, không đổi thư mục.
+3. **Cấu hình.** `mcp.worktree` (mặc định **`false`**): bật lại thì hook không ghi gì và chat MCP
+   quay về quy tắc `git.worktree` như chat thường. Ghi bản ghi sống qua restart, nên mở lại chat MCP
+   cũ vẫn không sinh checkout; một yêu cầu rõ ràng của người dùng (`worktreeRequest` với
+   `enabled: true`) vẫn ghi đè được.
+4. **Không đụng chat của caller.** `dsh_execute`/`dsh_submit_task` có `session_id` (nối tiếp chat có
+   sẵn) thì hook **không chạy** — chat đó thuộc về người dùng, không phải do server tạo.
+5. **Hỏng ghi không làm gãy task.** Hook lỗi chỉ ghi warning; task vẫn chạy trong `cwd` đã chọn.
+6. **Dọn theo chat.** Lượt `mcp.cleanup` xoá luôn bản ghi "giữ thư mục" của chat vừa dọn, nên
+   `git.json` không phình thêm một mục cho mỗi task đã giao.
+
+### 8.2 Test
+
+- `plugin/test/git-worktree-rpc.test.ts` — *a chat the MCP server created keeps the folder its caller
+  chose*: mount Git trước, ghi bản ghi qua `keepSessionFolder()` (mô phỏng MCP ghi sau khi mount),
+  gửi tin nhắn đầu tiên; khẳng định không giữ lượt, không đổi thư mục, không thêm worktree, không
+  nhánh `dsh-*`, `git.json` có bản ghi `enabled: false` giữ `createdAt`, và `worktreeState` trả
+  `request.enabled: false`.
+- `plugin/test/mcp-tools.test.ts` — hook chạy **trước** prompt đầu tiên, chỉ cho Session do server
+  tạo; hook ném lỗi thì task vẫn `completed`; `mcp.worktree` mặc định `false`, nhận `true`.
+
+### 8.3 Hệ quả
+
+| Tình huống | Trước 0.18.0 | Từ 0.18.0 |
+|---|---|---|
+| `cwd` = checkout chính của kho | tạo `dsh-*` | chạy ngay tại `cwd` |
+| `cwd` = workspace nhiều kho | context rỗng `dsh-*` | chạy ngay tại `cwd`, không context |
+| `cwd` = linked worktree (T3/Codex) | adopt (0.17.0) | adopt (không đổi) |
+| `mcp.worktree: true` | — | như cũ: checkout riêng theo `git.worktree` |
+| Chat do người dùng mở | theo `git.worktree` | không đổi |
+
+Đổi lại, task MCP chạy chung cây với agent gọi: hai bên thấy thay đổi của nhau ngay, và không có
+nhánh `dsh-*` để gom kết quả. Đó là lựa chọn có chủ đích — người gọi đã tự quyết định chỗ làm việc.
 
 ## Phụ lục — lệnh đo lại
 

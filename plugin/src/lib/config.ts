@@ -194,6 +194,14 @@ export interface McpConfig {
   /** Default task directory; empty uses the harness working directory. */
   defaultCwd: string
   /**
+   * Give every Session this server creates a checkout of its own.
+   *
+   * Off by default: the caller already chose the directory the work belongs to,
+   * so a checkout would nest a second isolation layer, move the task away from
+   * the tree it was handed, and leave a `dsh-*` branch behind per task.
+   */
+  worktree: boolean
+  /**
    * Default model for tasks whose caller names none; set `provider` and `model`
    * together. Empty keeps the Session's own default model.
    */
@@ -258,6 +266,7 @@ export const MCP_DEFAULTS = Object.freeze({
   path: '/mcp',
   dataDir: '',
   defaultCwd: '',
+  worktree: false,
   provider: '',
   model: '',
   reasoningEffort: '',
@@ -739,6 +748,7 @@ export function normalizeConfig(raw: unknown): HubConfig {
       path: asRoutePath(mcp.path, MCP_DEFAULTS.path),
       dataDir: asString(mcp.dataDir, MCP_DEFAULTS.dataDir).trim(),
       defaultCwd: asString(mcp.defaultCwd, MCP_DEFAULTS.defaultCwd).trim(),
+      worktree: asBoolean(mcp.worktree, MCP_DEFAULTS.worktree),
       provider: asString(mcp.provider, MCP_DEFAULTS.provider).trim(),
       model: asString(mcp.model, MCP_DEFAULTS.model).trim(),
       reasoningEffort: asString(mcp.reasoningEffort, MCP_DEFAULTS.reasoningEffort).trim(),

@@ -23,7 +23,7 @@ Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói �
 cần build:
 
 - **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
-  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.17.1`.
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.18.0`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
@@ -340,6 +340,8 @@ nhánh mặc định của kho, hoặc `git.worktree.base`), và hai nút **Nhá
 - Tạo lỗi thì tin nhắn vẫn chạy tiếp trong thư mục dự án; lỗi được ghi lại nên các tin sau không bị
   giữ nữa, cho tới khi bạn bấm **Thử lại**.
 - Tắt ô **Worktree** thì chat đó ở lại thư mục dự án; lựa chọn được nhớ theo phiên.
+- Chat do **MCP server** của plugin tạo không đi qua quy tắc này: nó ở lại đúng `cwd` agent gọi
+  truyền vào và không sinh checkout, trừ khi `mcp.worktree: true` (xem §13).
 - Chat đã chạy lượt nào rồi thì không bị chuyển tự động nữa — chỉ lựa chọn rõ ràng của bạn mới áp
   dụng.
 - Ngoài kho mã, hoặc khi chat **đã đứng sẵn trong một worktree liên kết** do công cụ khác tạo (T3
@@ -967,6 +969,7 @@ Thêm vào hàng `personal-hub` trong `$DSH_HOME/profiles/desktop/cordis.patch.y
       provider: deepseek-official
       model: deepseek-v4-pro
       reasoningEffort: high   # để trống = mức mặc định của model
+      worktree: false         # false = chat MCP ở đúng cwd caller truyền, không tạo checkout
       cleanup:                # dọn chat/worktree/nhánh do MCP tạo (mặc định tắt)
         enabled: false
         afterHours: 24        # dọn sau khi task xong N giờ; 0 = dọn ngay
@@ -984,6 +987,26 @@ Khi task không truyền `provider`/`model`, MCP chạy model đã cấu hình. 
 catalog (provider bị gỡ, chưa đăng nhập…) hoặc `reasoningEffort` không được model hỗ trợ, task **vẫn
 chạy** với model mặc định của phiên / effort mặc định của model và ghi cảnh báo vào log — việc đã
 giao không bị gãy. Task nối tiếp một `session_id` cũ giữ model hiện có của phiên đó.
+
+### Chat MCP không tạo worktree
+
+Mỗi task MCP vẫn là một Session DSH thật, nhưng chat đó **không được cấp checkout riêng**: nó chạy
+đúng thư mục `cwd` mà agent gọi truyền vào (không có `cwd` thì dùng `mcp.defaultCwd` hoặc thư mục
+làm việc của DSH). Nhờ vậy giao 20 việc không còn để lại 20 checkout, 20 nhánh `dsh-*` và 20 mục
+trong bảng Worktree; agent gọi đã tự cách ly cây làm việc của nó (T3 Code, Codex, Antigravity…),
+cách ly lần nữa chỉ tạo thêm một lớp thừa và làm task lệch khỏi cây được giao.
+
+Cơ chế: ngay sau khi tạo Session, MCP ghi một yêu cầu **"giữ thư mục này"** vào `git.json`
+(`worktreeRequests[sessionId].enabled = false`) — cùng bản ghi mà ô **Worktree** trên màn hình New
+Session dùng — rồi mới gửi prompt đầu tiên. Git panel đọc bản ghi đó trước khi quyết định tạo
+checkout, nên tin nhắn đầu tiên chạy thẳng trong `cwd`, không giữ lượt, không fetch, không đổi thư
+mục. Bản ghi sống qua lần khởi động lại, nên mở lại chat MCP cũ vẫn không sinh checkout.
+
+Muốn quay lại hành vi cũ (mỗi chat MCP một worktree riêng, tạo từ nhánh nền cấu hình trong
+`git.worktree`), đặt `mcp.worktree: true`. Bản ghi chỉ là **mặc định**: một yêu cầu rõ ràng của người
+dùng (RPC `worktreeRequest` với `enabled: true`, như ô **Worktree** trên màn hình New Session) vẫn
+ghi đè được cho riêng chat đó. Với workspace nhiều kho, chat MCP cũng không tạo context rỗng — nó
+đứng nguyên ở `cwd`.
 
 Khi chạy, feature ghi bốn tệp trong `%USERPROFILE%\.dsh\personal-hub\mcp\`:
 
@@ -1014,8 +1037,8 @@ Giao thức: JSON-RPC 2.0, phục vụ cả legacy `2025-11-25` (initialize) l�
 
 ### Dọn dẹp chat, worktree và nhánh do MCP tạo
 
-Mỗi task là một Session DSH, và Git panel có thể cấp cho Session đó một worktree riêng. Giao 20
-việc là để lại 20 chat, 20 checkout và 20 nhánh. Có ba cách dọn:
+Mỗi task là một Session DSH, nên giao 20 việc là để lại 20 chat — và, khi `mcp.worktree: true`
+hoặc với những chat cũ tạo trước bản này, 20 checkout cùng 20 nhánh. Có ba cách dọn:
 
 - **Agent gọi `dsh_cleanup`** sau khi xong việc, với `task_ids` của nó (hoặc `session_ids`,
   hoặc `all: true`). `dry_run: true` để xem trước.
@@ -1035,6 +1058,8 @@ Quy tắc an toàn:
 - Task chưa kết thúc bị bỏ qua; `force: true` cho phép dừng việc đang chạy rồi lưu trữ.
 - Chỉ Session do chính server tạo mới được ghi vào `sessions.json`; `session_id` do caller truyền
   vào (chat có sẵn của người dùng) **không** bị dọn.
+- Bản ghi "giữ thư mục" của chat MCP bị xoá khi chat được dọn, nên `git.json` không phình theo số
+  task đã giao.
 
 ### Nối client
 

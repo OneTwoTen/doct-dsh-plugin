@@ -17,6 +17,7 @@ import type { DshContext, Disposer, Logger, WebServerService } from '../host/dsh
 import type { McpConfig } from '../lib/config.ts'
 import { createCommandRunner } from '../lib/git-run.ts'
 import { gitStateStore } from '../lib/git-state.ts'
+import { keepSessionFolder } from '../lib/checkout-policy.ts'
 import { markPluginArchive } from '../lib/archive-guard.ts'
 import { removeChatCheckouts } from '../lib/session-checkout.ts'
 import {
@@ -153,6 +154,15 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
     executeTimeoutMs: config.executeTimeoutMs,
     waitTimeoutMs: config.waitTimeoutMs,
     history: sessionRegistry,
+    onSessionCreated: async (sessionId) => {
+      // Only Sessions this server created reach this hook, so pinning one to the
+      // directory its caller passed is safe; a caller-owned chat keeps its own
+      // policy. With `worktree` on, the Git feature keeps its usual first-message
+      // rule instead.
+      if (config.worktree) return
+      await keepSessionFolder(gitStateStore(), sessionId)
+      logger.info('mcp: chat %s keeps the folder its caller chose', sessionId)
+    },
     onTaskFinished: () => {
       // A finished task may already be past its delay (afterHours: 0), so try
       // right away instead of waiting for the next schedule tick.
@@ -492,8 +502,17 @@ function createCleanupRuntime(
     },
 
     async removeCheckouts(sessionId, options) {
+      const store = gitStateStore()
+      // The chat is being cleaned up, so the folder policy recorded when it was
+      // created is spent; keeping one per MCP task would grow `git.json` without
+      // bound. A failure here must not stop the checkout removal below.
+      await store.update((state) => {
+        if (state.worktreeRequests !== undefined) delete state.worktreeRequests[sessionId]
+      }).catch((error: unknown) => {
+        logger.warn('mcp: cannot drop the folder policy of %s: %s', sessionId, messageOf(error))
+      })
       const removal = await removeChatCheckouts(runner, {
-        store: gitStateStore(),
+        store,
         sessionId,
         timeoutMs: CHECKOUT_TIMEOUT_MS,
         force: options.force,

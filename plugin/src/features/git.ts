@@ -769,6 +769,30 @@ function mountRoutes(
   }
 
   /**
+   * The checkout request recorded for one Session.
+   *
+   * The in-memory mirror answers for the panel, but another feature of this
+   * bundle may write the durable record after this one mounted: the MCP server
+   * does exactly that for every chat it creates, so its chats keep the folder
+   * their caller chose. Reading the store directly costs nothing and keeps the
+   * first-message decision correct without an event between the features.
+   *
+   * @param sessionId owning Session.
+   */
+  function requestFor(sessionId: string): WorktreeRequest | undefined {
+    const mirrored = requests.get(sessionId)
+    if (mirrored !== undefined) return mirrored
+    let stored: WorktreeRequest | undefined
+    try {
+      stored = store.state.worktreeRequests?.[sessionId]
+    } catch {
+      // The store has not finished loading; no durable record can be trusted yet.
+      return undefined
+    }
+    return stored !== undefined && stored !== null && typeof stored === 'object' ? stored : undefined
+  }
+
+  /**
    * What the next message of one Session should do about its own checkout.
    *
    * Synchronous by contract: the caller must claim the Agent before the
@@ -795,7 +819,7 @@ function mountRoutes(
       }
       return null
     }
-    const request = requests.get(sessionId)
+    const request = requestFor(sessionId)
     // A recorded failure holds creation until the panel retries: a checkout
     // that cannot be made must not delay every message after it.
     if (request !== undefined && request.error !== null) return null
@@ -2467,7 +2491,7 @@ function mountRoutes(
         bases: null,
         project: null,
         auto: config.worktree.auto === true,
-        request: sessionId.length > 0 ? requests.get(sessionId) ?? null : null,
+        request: sessionId.length > 0 ? requestFor(sessionId) ?? null : null,
         creating: sessionId.length > 0 ? creating.get(sessionId) ?? null : null,
         started: hasStartedTurn(session),
       }
@@ -2481,8 +2505,9 @@ function mountRoutes(
           const record = sessionId.length > 0 ? (await state()).worktrees?.[sessionId] : undefined
           const context = record?.kind === 'context' ? contextFromRecord(record) : undefined
           const repos = await buildRepoStates(set, context, payload.lite === true)
-          const effectiveMode = requests.get(sessionId)?.mode ?? checkoutModeFor(set)
-          const enabled = config.worktree.enabled !== false && effectiveMode !== 'off'
+          const effectiveRequest = requestFor(sessionId)
+          const effectiveMode = effectiveRequest?.mode ?? checkoutModeFor(set)
+          const enabled = effectiveRequest?.enabled !== false && config.worktree.enabled !== false && effectiveMode !== 'off'
           if (sessionId.length > 0) sessionRepoSets.set(sessionId, set)
           return {
             ...base,
@@ -2563,7 +2588,7 @@ function mountRoutes(
      */
     async worktreeRequest(payload) {
       const sessionId = requiredString(payload.sessionId, 'sessionId')
-      const previous = requests.get(sessionId)
+      const previous = requestFor(sessionId)
       const now = Date.now()
       const enabled = payload.enabled === true
       const base = typeof payload.base === 'string' ? payload.base.trim() : previous?.base ?? ''
