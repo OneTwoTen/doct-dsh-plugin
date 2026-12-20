@@ -22,8 +22,10 @@ Toàn bộ mã là TypeScript trong `src/`; `npm run build` tạo `dist/` mà Ho
 Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói đã kèm `dist/` nên máy cài không
 cần build:
 
+- **Tương thích** — bản `0.19.0` dành cho DSH `>=0.3.0-rc.4 <0.4.0` (đã kiểm chứng trên
+  `0.3.0-rc.4`). Bản `0.18.0` trở về trước chỉ dành cho DSH `0.2.x`.
 - **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
-  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.18.0`.
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.19.0`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
@@ -913,17 +915,24 @@ và một đăng ký lỗi không làm hỏng phần còn lại của gói.
 ## 9. Đồng bộ model OpenCode Go cho subagent
 
 Khi dùng `dsh-opencode-go` làm adapter, danh sách model của phiên chính được adapter làm mới trực tiếp
-từ gateway `/models`. Riêng subagent dùng một **session policy** gồm các route `provider/model` cụ thể,
-nên bản thân DSH không có chế độ "lấy mọi model đang có".
+từ gateway `/models`. Subagent cần một allowlist gồm các route `provider/model` cụ thể. Từ DSH
+`0.2.2-rc.3`, DSH đọc allowlist đó từ Host setting `subagent-model-selection-settings` qua
+`ctx.subagentModelSelection.allowedRoutes()` ở mỗi lần gọi; event
+`subagent/model-selection-policy` ghi trong từng phiên đã bị bỏ qua.
 
 Tính năng `opencodeSubagent` (bật mặc định) giải quyết phần đó:
 
-- Khi một phiên mới được tạo, plugin gọi `llm.listModels('dsh-opencode-go')` và ghi toàn bộ model mà
-  gateway đang quảng cáo vào `subagent/model-selection-policy` của phiên đó.
-- Subagent con kế thừa đúng policy của phiên cha; model mới trên gateway vì thế có mặt ngay ở cả
-  `list_subagent_models` lẫn lựa chọn model của subagent, không cần sửa cấu hình.
-- Nếu catalog chưa kịp nạp hoặc lỗi mạng tạm thời, plugin dùng danh sách tốt nhất từng đọc được trong
-  cùng phiên Host; khi chưa có gì thì bỏ qua và để DSH giữ hành vi mặc định.
+- Khi plugin nạp, khi gateway công bố catalog mới (`llm/models-updated`,
+  `llm/adapters-updated`) hoặc khi một phiên gốc mới bắt đầu, plugin gọi
+  `llm.listModels('dsh-opencode-go')` và cập nhật `allowedModels` của setting
+  `subagent-model-selection-settings` kèm `enabled: true`.
+- Ghi qua `ctx.settings.update(...)`: DSH lưu override vào profile đang dùng và áp dụng ngay cho lần
+  gọi subagent kế tiếp của mọi phiên đang chạy, phiên khôi phục và phiên con. Plugin không ghi thêm
+  event policy đã lỗi thời vào Session.
+- Nếu catalog chưa kịp nạp hoặc lỗi mạng tạm thời, plugin dùng danh sách tốt nhất từng đọc được
+  trong cùng tiến trình Host; khi chưa có gì thì giữ nguyên setting hiện tại.
+- Tắt đồng bộ bằng `opencodeSubagent.enabled: false`; khi đó plugin không sửa setting và DSH dùng
+  đúng allowlist bạn đã chọn trong Settings.
 
 Cấu hình trong `cordis.patch.yml`:
 
@@ -935,14 +944,8 @@ Cấu hình trong `cordis.patch.yml`:
       provider: dsh-opencode-go
 ```
 
-Để tránh hai bên cùng ghi policy, tắt bộ sampler có sẵn trong cùng patch:
-
-```yaml
-- id: subagent-model-selection-settings
-  config:
-    enabled: false
-    allowedModels: []
-```
+Không cần tự thêm row `subagent-model-selection-settings` vào patch: tính năng tự đồng bộ setting
+này. Muốn tự quản lý allowlist, tắt `opencodeSubagent.enabled` trước.
 
 ## 13. MCP server — agent khác gọi vào DSH
 

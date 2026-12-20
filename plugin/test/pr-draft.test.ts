@@ -20,11 +20,12 @@ interface Seen {
   options: { messages?: Array<{ role?: string }>; sessionId?: string; system?: string } | null
   calls: Array<{ messages?: Array<{ role?: string; content?: Array<{ text?: string }> }>; sessionId?: string; system?: string }>
   maxTokens: unknown
+  prepares: number
 }
 
 /** One model stand-in that streams a fixed answer (or the next of several) and records its controls. */
 function fakeModel(answer: string | string[], { efforts = ['low', 'high'], chunk = 'text-delta' }: { efforts?: string[]; chunk?: 'text-delta' | 'block' } = {}) {
-  const seen: Seen = { configure: null, options: null, calls: [], maxTokens: null }
+  const seen: Seen = { configure: null, options: null, calls: [], maxTokens: null, prepares: 0 }
   const answers = Array.isArray(answer) ? answer : [answer]
   return {
     seen,
@@ -34,12 +35,17 @@ function fakeModel(answer: string | string[], { efforts = ['low', 'high'], chunk
         _signal: AbortSignal,
         configure: (controls: Record<string, unknown>, model: unknown) => Record<string, unknown>,
       ) {
+        seen.prepares += 1
         seen.maxTokens = config.maxTokens
         const controls = configure({}, { reasoning: { efforts: efforts.map((id) => ({ id })) } })
         seen.configure = controls
+        let dispatched = false
         return {
           config: { provider: config.provider, model: config.model, ...controls },
           async *stream(options: Seen['options']) {
+            // DSH 0.3 binds one dispatch to each prepared call.
+            if (dispatched) throw new Error('INVALID_PREPARED_CALL')
+            dispatched = true
             seen.options = options
             seen.calls.push(options as Seen['calls'][number])
             const reply = answers[Math.min(seen.calls.length - 1, answers.length - 1)]
@@ -247,6 +253,7 @@ test('a vague first answer is retried once with a pointed correction', async () 
     config: {},
   })
   assert.equal(model.seen.calls.length, 2, 'the draft was asked for twice')
+  assert.equal(model.seen.prepares, 2, 'each attempt prepares a fresh one-shot call')
   assert.match(String(model.seen.calls[1]?.messages?.[0]?.content?.[0]?.text), /not usable/)
   assert.equal(draft.source, 'model')
   assert.equal(draft.title, 'Add the Git panel to the right sidebar')

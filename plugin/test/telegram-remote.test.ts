@@ -231,7 +231,7 @@ function ok(result: any) {
 const logger = { info() {}, warn() {}, error() {}, debug() {} }
 
 /** Mount the feature against a fresh data directory and return a teardown. */
-async function mountFeature({ changes, observe = false }: { changes?: any; observe?: boolean } = {}) {
+async function mountFeature({ changes, observe = false, modernCatalog = false }: { changes?: any; observe?: boolean; modernCatalog?: boolean } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'personal-hub-test-'))
   const sessionListeners = new Set<(session: { id: string }, event: TestEvent) => void>()
   const sessions = createSessionController({
@@ -239,6 +239,8 @@ async function mountFeature({ changes, observe = false }: { changes?: any; obser
       for (const listener of [...sessionListeners]) listener({ id: 'session-fake-1' }, event)
     },
   })
+  const legacyCatalog = sessions.modelCatalog.bind(sessions)
+  if (modernCatalog) (sessions as { modelCatalog?: unknown }).modelCatalog = undefined
   const telegram = createTelegram()
   const stop = mountTelegramRemote(
     {
@@ -250,6 +252,7 @@ async function mountFeature({ changes, observe = false }: { changes?: any; obser
         : undefined,
       get: (key: string): any => {
         if (key === 'sessionController') return sessions
+        if (key === 'modelController' && modernCatalog) return { catalog: legacyCatalog }
         if (key === 'workspaceChanges') return changes
         if (key === 'workspaceRegistry') {
           return {
@@ -595,6 +598,30 @@ test('lists models and applies the chosen one to the bound session', async () =>
 
     feature.telegram.push(update(5, '/status'))
     await waitFor(() => feature.telegram.state.sent.some((message) => /Model: demo\/other-model/.test(message.text)))
+  } finally {
+    await feature.dispose()
+  }
+})
+
+test('DSH 0.3 lists and selects models through modelController.catalog', async () => {
+  const feature = await mountFeature({ modernCatalog: true })
+  try {
+    feature.telegram.push(update(1, '/start'))
+    await waitFor(() => feature.telegram.state.sent.length > 0)
+    assert.equal(feature.sessions.modelCatalog, undefined)
+
+    feature.telegram.push(update(2, '/models'))
+    await waitFor(() => feature.telegram.state.sent.some((message) => /Model đang dùng được/.test(message.text)))
+    const listing = feature.telegram.state.sent.find((message) => /Model đang dùng được/.test(message.text))
+    assert.match(listing.text, /1\. demo-model/)
+    assert.match(listing.text, /3\. second-model/)
+
+    feature.telegram.push(update(3, 'chào'))
+    await waitFor(() => feature.telegram.state.sent.some((message) => message.text.includes('Xin chào từ DSH')))
+
+    feature.telegram.push(update(4, '/model 2'))
+    await waitFor(() => feature.sessions.bag.selected.length > 0)
+    assert.equal(feature.sessions.bag.selected[0].model, 'other-model')
   } finally {
     await feature.dispose()
   }

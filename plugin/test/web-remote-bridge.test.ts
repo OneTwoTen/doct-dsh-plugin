@@ -126,6 +126,25 @@ test('unary operations map onto sessionController with validated arguments', asy
   )
 })
 
+test('session.modelCatalog reads modelController on DSH 0.3', async () => {
+  const controller = controllerFixture({ methods: { modelCatalog: undefined } })
+  let reads = 0
+  const bridge = new WebRemoteBridge({
+    sessionController: controller,
+    modelController: {
+      async catalog() {
+        reads += 1
+        return { groups: [{ id: 'opencode-go', models: [{ id: 'm1' }] }], failures: [] }
+      },
+    },
+    transport: fakeTransport(),
+  })
+  assert.equal(typeof controller.modelCatalog, 'undefined')
+  const catalog = await bridge.handleOp('session.modelCatalog', {})
+  assert.equal(catalog.groups[0].id, 'opencode-go')
+  assert.equal(reads, 1)
+})
+
 test('a prompt is forwarded with a client request id and text content only', async () => {
   const controller = controllerFixture()
   const bridge = new WebRemoteBridge({ sessionController: controller, transport: fakeTransport() })

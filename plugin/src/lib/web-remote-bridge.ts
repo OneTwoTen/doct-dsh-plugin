@@ -9,6 +9,8 @@
 import { randomUUID } from 'node:crypto'
 
 import type { Logger } from '../host/dsh.ts'
+import { readModelCatalogFrom } from './model-catalog.ts'
+import type { ModelCatalogController } from './model-catalog.ts'
 import { APPROVAL_OUTCOMES, ProtocolError } from './remote-protocol.ts'
 
 const PROMPT_TEXT_LIMIT = 100_000
@@ -37,7 +39,8 @@ export interface WebRemoteSessionController {
   prompt(request: PromptRequest, signal?: AbortSignal): Promise<unknown>
   cancel(request: { sessionId: string }): Promise<unknown>
   events(request: EventsRequest, signal?: AbortSignal): Promise<unknown>
-  modelCatalog(): Promise<unknown>
+  /** Legacy DSH 0.2 member; DSH 0.3 moved the catalog to `modelController.catalog()`. */
+  modelCatalog?(): Promise<unknown>
   selectModel(request: SelectModelRequest, signal?: AbortSignal): Promise<unknown>
   follow(request: FollowRequest, signal: AbortSignal): AsyncIterable<FollowFrame>
   control(signal: AbortSignal): AsyncIterable<FollowFrame>
@@ -146,6 +149,8 @@ export interface BridgeConfig {
 export interface WebRemoteBridgeOptions {
   /** The DSH `sessionController` service. */
   sessionController: WebRemoteSessionController
+  /** The DSH `modelController` service that owns the model catalog since 0.2.3-alpha.3. */
+  modelController?: ModelCatalogController
   transport: BridgeTransport
   config?: BridgeConfig
   logger?: Logger
@@ -154,6 +159,7 @@ export interface WebRemoteBridgeOptions {
 
 export class WebRemoteBridge {
   sessionController: WebRemoteSessionController
+  modelController: ModelCatalogController | undefined
   transport: BridgeTransport
   approvalTimeoutMs: number
   questionTimeoutMs: number
@@ -173,8 +179,9 @@ export class WebRemoteBridge {
   /**
    * @param options session controller, transport, and optional config/logger/clock.
    */
-  constructor({ sessionController, transport, config = {}, logger = console, now = Date.now }: WebRemoteBridgeOptions) {
+  constructor({ sessionController, modelController, transport, config = {}, logger = console, now = Date.now }: WebRemoteBridgeOptions) {
     this.sessionController = sessionController
+    this.modelController = modelController
     this.transport = transport
     this.approvalTimeoutMs = config.approvalTimeoutMs ?? 300000
     this.questionTimeoutMs = config.questionTimeoutMs ?? 300000
@@ -261,7 +268,7 @@ export class WebRemoteBridge {
       }
 
       case 'session.modelCatalog':
-        return controller.modelCatalog()
+        return await readModelCatalogFrom(this.modelController, controller)
 
       case 'session.selectModel': {
         const request: SelectModelRequest = {
@@ -566,5 +573,4 @@ export function normalizeAnswers(
   }
   return result.length === questions.length ? result : undefined
 }
-
 

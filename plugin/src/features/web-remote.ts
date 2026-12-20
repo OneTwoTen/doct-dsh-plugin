@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import type { DshContext, Disposer, Logger } from '../host/dsh.ts'
 import type { WebRemoteConfig } from '../lib/config.ts'
 import { expandHome, pluginDataDir } from '../lib/paths.ts'
+import type { ModelCatalogController } from '../lib/model-catalog.ts'
 import { loadOrCreateIdentity } from '../lib/remote-device.ts'
 import { PairingError, pairDevice, refreshAccessToken, relayEndpoints } from '../lib/remote-pairing.ts'
 import { ProtocolError } from '../lib/remote-protocol.ts'
@@ -132,6 +133,7 @@ export function mountWebRemote(ctx: DshContext, config: WebRemoteConfig, deps: W
   }
   // A non-optional alias, so the nested bridge keeps the narrowed type.
   const sessionController: WebRemoteSessionController = resolvedController
+  const modelController = ctx.get<ModelCatalogController>('modelController')
 
   const now = deps.now ?? Date.now
   const dataDir = config.dataDir
@@ -495,6 +497,7 @@ export function mountWebRemote(ctx: DshContext, config: WebRemoteConfig, deps: W
     if (bridge === undefined) {
       bridge = new WebRemoteBridge({
         sessionController,
+        modelController,
         transport: transportProxy,
         config: {
           ...config,
@@ -740,4 +743,3 @@ function message(error: unknown): string {
   if (error instanceof PairingError || error instanceof ProtocolError) return `${error.code}: ${error.message}`
   return error instanceof Error ? error.message : String(error)
 }
-

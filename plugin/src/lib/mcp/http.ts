@@ -7,8 +7,10 @@
  *   the route lives on the GUI port and no new listener appears;
  * - a private loopback listener, when there is no web server to borrow.
  *
- * The harness web server owns no authentication, so every request is checked
- * here: a bearer token, an `Origin` allow list, and loopback-only deployment.
+ * The harness web server requires its own browser admission by default, which
+ * an external MCP client cannot present. The exact route therefore opts out of
+ * that admission and authenticates every request here instead: a bearer token,
+ * an `Origin` allow list, and loopback-only deployment.
  */
 import { timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -202,7 +204,7 @@ export async function startMcpListener(options: {
 
 /** Register the endpoint on the harness web server when it exposes one. */
 export function registerWebServerRoute(
-  webServer: { register(route: { kind: 'exact'; path: string; handler(request: unknown, response: unknown): void | Promise<void> }): Disposer; getOrigin(): string },
+  webServer: { register(route: { kind: 'exact'; path: string; auth: 'anonymous'; handler(request: unknown, response: unknown): void | Promise<void> }): Disposer; getOrigin(): string },
   handler: FetchHandler,
   path: string,
   logger: Logger,
@@ -211,6 +213,10 @@ export function registerWebServerRoute(
   return webServer.register({
     kind: 'exact',
     path,
+    // The MCP handler below enforces its own bearer token and Origin policy.
+    // DSH 0.3 defaults WebRoute auth to 'required'; external MCP clients have
+    // no DSH browser session, so the carrier must admit them to this handler.
+    auth: 'anonymous',
     handler(request, response): void {
       void serveNodeRequest(
         request as IncomingMessage,

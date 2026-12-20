@@ -268,8 +268,8 @@ export function service<T>(ctx: DshContext, name: string): T | undefined {
 export interface SystemPromptContribution {
   name: string
   order?: number
-  /** Dynamic text; `context.agent` is the Session asking for its prompt. */
-  text: (context: { agent?: { session?: SessionLike } }) => string
+  /** Dynamic text; DSH 0.3 carries the asking Session on `context.session`, older builds on `context.agent.session`. */
+  text: (context: { session?: SessionLike; agent?: { session?: SessionLike } }) => string
 }
 
 /** The `systemPrompt` service slice this bundle uses. */
@@ -281,7 +281,7 @@ export interface SystemPromptService {
 export interface ToolDefinitionLike {
   name: string
   description: string
-  /** The registry's schema DSL: each parameter is its own object. */
+  /** JSON Schema object for the arguments, as DSH 0.3's `ToolSchema.parameters` expects. */
   parameters: Record<string, unknown>
   output: {
     schema: Record<string, unknown>
@@ -296,12 +296,16 @@ export interface ToolExecutionLike {
   signal: AbortSignal
 }
 
+/** A tool source that `tools.include()` can consult for each viewing scope. */
+export interface ToolSourceLike {
+  get(name: string, scope?: unknown): ToolDefinitionLike | undefined
+  getAll(scope?: unknown): readonly ToolDefinitionLike[]
+}
+
 /** The `tools` service slice this bundle uses. */
 export interface ToolsService {
-  register(
-    definition: ToolDefinitionLike,
-    options?: { when?: (context: { agent?: AgentLike }) => boolean | Promise<boolean> },
-  ): Disposer
+  /** DSH 0.3: include a per-Agent tool source; each root resolves it for its viewing scope. */
+  include(source: ToolSourceLike): Disposer
 }
 
 /** The `fs` service slice the write guard needs. */

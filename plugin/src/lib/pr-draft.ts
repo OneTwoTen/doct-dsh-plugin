@@ -438,15 +438,6 @@ export async function draftChangeRequest({
   const deadline = AbortSignal.timeout(timeoutMs)
   const combined = signal === undefined ? deadline : AbortSignal.any([signal, deadline])
   try {
-    const call = await llm.prepareCall(
-      { provider: route.provider, model: route.model, maxTokens: Number(config?.maxOutputTokens) || 4096 },
-      combined,
-      (controls, model) => {
-        const efforts = (model as { reasoning?: { efforts?: Array<{ id?: string }> } } | null | undefined)?.reasoning?.efforts
-        const effort = efforts?.[0]?.id
-        return effort === undefined ? controls : { ...controls, reasoningEffort: effort }
-      },
-    )
     const system = changeRequestSystemPrompt(locale)
     const baseInput = buildChangeRequestInput({
       branch,
@@ -458,8 +449,24 @@ export async function draftChangeRequest({
       truncated: facts.truncated === true,
     })
 
+    /** Effort chosen by the most recent prepared call. */
+    let chosen: string | null = null
+
     /** Ask once and read the answer as a draft. */
     const ask = async (note: string): Promise<{ title: string; body: string; parsed: string }> => {
+      // DSH 0.3 binds one adapter generation to a prepared call and allows a
+      // single dispatch. Prepare afresh for the rewrite attempt so a vague
+      // first answer can really be retried instead of failing as a reused call.
+      const call = await llm.prepareCall(
+        { provider: route.provider, model: route.model, maxTokens: Number(config?.maxOutputTokens) || 4096 },
+        combined,
+        (controls, model) => {
+          const efforts = (model as { reasoning?: { efforts?: Array<{ id?: string }> } } | null | undefined)?.reasoning?.efforts
+          const effort = efforts?.[0]?.id
+          return effort === undefined ? controls : { ...controls, reasoningEffort: effort }
+        },
+      )
+      chosen = typeof call.config?.reasoningEffort === 'string' ? call.config.reasoningEffort : null
       let streamed = ''
       const blocks: string[] = []
       for await (const chunk of call.stream({
@@ -495,7 +502,7 @@ export async function draftChangeRequest({
       body: draft.body,
       source: 'model',
       model: `${route.provider}/${route.model}`,
-      chosen: call.config?.reasoningEffort ?? null,
+      chosen,
     }
   } catch (error) {
     if (signal?.aborted === true) throw error

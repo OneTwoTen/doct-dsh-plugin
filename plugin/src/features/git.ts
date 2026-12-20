@@ -66,6 +66,7 @@ import type { GitState } from '../lib/git-state.ts'
 import { jsonResponse, readJsonPayload } from '../lib/host-http.ts'
 import { createWorktreeCleanup } from '../lib/worktree-cleanup.ts'
 import { suggestBranchName } from '../lib/worktree-name.ts'
+import { resolveSessionModelRoute } from '../lib/session-model.ts'
 import {
   createWorktree,
   generatedWorktreeName,
@@ -1201,33 +1202,7 @@ function mountRoutes(
       return { provider: config.pull.provider, model: config.pull.model }
     }
     const session = agentFor(sessionId)?.session
-    const projections = ctx.get<{
-      stateOf(session: SessionLike, key: string): unknown
-    }>('sessionProjections')
-    if (session !== undefined && typeof projections?.stateOf === 'function') {
-      try {
-        const value = projections.stateOf(session, 'modelSelection') as {
-          pending?: { provider?: string; model?: string }
-          lastUsed?: { provider?: string; model?: string }
-        } | null
-        const pick = value?.pending ?? value?.lastUsed ?? null
-        if (typeof pick?.provider === 'string' && typeof pick?.model === 'string') {
-          return { provider: pick.provider, model: pick.model }
-        }
-      } catch {
-        // A composition without that projection falls back to the default route.
-      }
-    }
-    const defaults = ctx.get<{
-      currentSelection(): { provider?: string; model?: string } | null | undefined
-    }>('agentDefaultModel')
-    if (typeof defaults?.currentSelection === 'function') {
-      const pick = defaults.currentSelection()
-      if (typeof pick?.provider === 'string' && typeof pick?.model === 'string') {
-        return { provider: pick.provider, model: pick.model }
-      }
-    }
-    return null
+    return resolveSessionModelRoute(ctx, session)
   }
 
   /* ---------------------------------------------------------------- */
@@ -3693,7 +3668,9 @@ function mountRoutes(
       disposers.push(promptService.context({
         name: 'personal-hub:workspace',
         order: 1200,
-        text: (context) => workspacePrompt(context.agent?.session),
+        // DSH 0.3 passes the asking Session directly as `context.session`;
+        // older builds also carried it on `context.agent.session`.
+        text: (context) => workspacePrompt(context.session ?? context.agent?.session),
       }))
     } catch (error) {
       logger.warn('git: cannot add the workspace prompt: %s', messageOf(error))
@@ -3701,13 +3678,25 @@ function mountRoutes(
   }
 
   const toolsService = ctx.get<ToolsService>('tools')
-  if (typeof toolsService?.register === 'function') {
+  if (typeof toolsService?.include === 'function') {
+    const multiSession = ({ agent }: { agent?: AgentLike }): boolean => {
+      const sessionId = typeof agent?.session?.id === 'string' ? agent.session.id : ''
+      if (sessionId.length === 0) return false
+      if (store.state.worktrees?.[sessionId]?.kind === 'context') return true
+      return sessionRepoSets.get(sessionId)?.kind === 'multi'
+    }
+    const toolDefinitions: ToolDefinitionLike[] = []
     const definition: ToolDefinitionLike = {
       name: 'checkout_repo',
       description: 'Create an isolated Git checkout for one repository of this multi-repository workspace so you can modify it. Call this before editing that repository; it returns the path to use. Reading does not require a checkout.',
       parameters: {
-        repo: { type: 'string', required: true, description: 'Repository id from the workspace context.' },
-        base: { type: 'string', description: 'Optional branch to start from; defaults to the repository default branch.' },
+        type: 'object',
+        properties: {
+          repo: { type: 'string', description: 'Repository id from the workspace context.' },
+          base: { type: 'string', description: 'Optional branch to start from; defaults to the repository default branch.' },
+        },
+        required: ['repo'],
+        additionalProperties: false,
       },
       output: {
         schema: {
@@ -3764,22 +3753,12 @@ ${String(value.warning)}`}\nThe checkout starts from the fetched base; re-read f
         }
       },
     }
-    const multiSession = ({ agent }: { agent?: AgentLike }): boolean => {
-      const sessionId = typeof agent?.session?.id === 'string' ? agent.session.id : ''
-      if (sessionId.length === 0) return false
-      if (store.state.worktrees?.[sessionId]?.kind === 'context') return true
-      return sessionRepoSets.get(sessionId)?.kind === 'multi'
-    }
-    try {
-      disposers.push(toolsService.register(definition, { when: multiSession }))
-    } catch (error) {
-      logger.warn('git: cannot register checkout_repo: %s', messageOf(error))
-    }
+    toolDefinitions.push(definition)
 
     const listDefinition: ToolDefinitionLike = {
       name: 'workspace_repos',
       description: 'List the repositories in this multi-repository workspace, their roles and which ones this chat has checked out. Read-only; use checkout_repo before editing a repository.',
-      parameters: {},
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: {
         schema: {
           type: 'object',
@@ -3828,10 +3807,27 @@ ${String(value.warning)}`}\nThe checkout starts from the fetched base; re-read f
         return { ...value }
       },
     }
+    toolDefinitions.push(listDefinition)
+
+    // DSH 0.3 removed `register(tool, { when })`. Include a scope-aware source
+    // instead, mirroring AgentToolRegistry: `getAll(agent)` answers only for a
+    // Session that is in a multi-repository workspace, while the unscoped view
+    // still lists both tools for catalogs and conflict checks.
+    const visibleTo = (scope: unknown): boolean => scope === undefined || multiSession({ agent: scope as AgentLike })
+    const toolSource = {
+      get(name: string, scope?: unknown): ToolDefinitionLike | undefined {
+        if (!visibleTo(scope)) return undefined
+        return toolDefinitions.find((candidate) => candidate.name === name)
+      },
+      getAll(scope?: unknown): readonly ToolDefinitionLike[] {
+        return visibleTo(scope) ? [...toolDefinitions] : []
+      },
+    }
     try {
-      disposers.push(toolsService.register(listDefinition, { when: multiSession }))
+      disposers.push(toolsService.include(toolSource))
+      logger.info('git: checkout_repo and workspace_repos are available in multi-repository sessions')
     } catch (error) {
-      logger.warn('git: cannot register workspace_repos: %s', messageOf(error))
+      logger.warn('git: cannot register the workspace tools: %s', messageOf(error))
     }
   }
 
@@ -4231,4 +4227,3 @@ function textOfUserMessage(message: unknown): string {
     .join(' ')
     .trim()
 }
-

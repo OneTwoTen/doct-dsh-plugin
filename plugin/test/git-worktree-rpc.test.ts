@@ -1192,7 +1192,7 @@ test('the first message of a multi-repo workspace creates only an empty context'
         return answer.value.current ?? null
       })
       assert.equal(record.kind, 'context')
-      assert.match(record.path, /\.agents\/worktrees\/dsh-ad0ab5d0-/)
+      assert.match(record.path.replaceAll('\\', '/'), /\.agents\/worktrees\/dsh-ad0ab5d0-/)
       assert.deepEqual(moves, [record.path])
       // The context is empty: neither repository has a worktree yet.
       const repos = await feature.call('repos', { sessionId: SESSION })
@@ -1269,7 +1269,16 @@ test('the checkout_repo tool materializes one repository for the chat', async ()
     await makeSiblingRepo(workspace, 'be')
     await makeSiblingRepo(workspace, 'fe')
     let current = workspace
-    const captured = new Map<string, { definition: Record<string, unknown>; options?: { when?: (context: { agent?: unknown }) => boolean } }>()
+    interface RegisteredTool {
+      name: string
+      parameters: Record<string, unknown>
+      execute: (args: Record<string, unknown>, exec: { agent: unknown; signal: AbortSignal }) => Promise<Record<string, unknown>>
+      output: { render: (args: unknown, value: Record<string, unknown>) => Array<{ text: string }> }
+    }
+    let capturedSource: {
+      get(name: string, scope?: unknown): RegisteredTool | undefined
+      getAll(scope?: unknown): readonly RegisteredTool[]
+    } | undefined
     const feature = await mountFeature({
       root: workspace,
       services: {
@@ -1281,8 +1290,8 @@ test('the checkout_repo tool materializes one repository for the chat', async ()
           },
         },
         tools: {
-          register(definition: Record<string, unknown>, options?: { when?: (context: { agent?: unknown }) => boolean }) {
-            captured.set(String(definition.name), { definition, options })
+          include(source: typeof capturedSource) {
+            capturedSource = source
             return () => {}
           },
         },
@@ -1298,29 +1307,36 @@ test('the checkout_repo tool materializes one repository for the chat', async ()
         const answer = await feature.call('worktreeState', { sessionId: SESSION })
         return answer.value.current ?? null
       })
-      const checkoutTool = captured.get('checkout_repo')
-      const listTool = captured.get('workspace_repos')
+      const checkoutTool = capturedSource?.get('checkout_repo', agent)
+      const listTool = capturedSource?.get('workspace_repos', agent)
       assert.ok(checkoutTool, 'the feature registers checkout_repo')
       assert.ok(listTool, 'the feature registers workspace_repos')
-      assert.equal(checkoutTool.options?.when?.({ agent }), true)
-      assert.equal(listTool.options?.when?.({ agent }), true)
-      const execute = checkoutTool.definition.execute as (
-        args: Record<string, unknown>,
-        exec: { agent: unknown; signal: AbortSignal },
-      ) => Promise<Record<string, unknown>>
+      assert.equal(capturedSource?.get('checkout_repo'), checkoutTool, 'the unscoped view lists the tool for catalogs')
+      assert.equal(capturedSource?.getAll().length, 2, 'the unscoped view lists both tools')
+      const unrelated = { session: { id: 'session-without-repos' } }
+      assert.equal(capturedSource?.get('checkout_repo', unrelated), undefined, 'another Session does not see the tool')
+      assert.deepEqual(capturedSource?.getAll(unrelated), [], 'another Session sees neither tool')
+      assert.deepEqual(checkoutTool.parameters, {
+        type: 'object',
+        properties: {
+          repo: { type: 'string', description: 'Repository id from the workspace context.' },
+          base: { type: 'string', description: 'Optional branch to start from; defaults to the repository default branch.' },
+        },
+        required: ['repo'],
+        additionalProperties: false,
+      }, 'the tool advertises raw JSON Schema as DSH 0.3 expects')
+      assert.equal((listTool.parameters as { type?: unknown }).type, 'object')
+      const execute = checkoutTool.execute
       const result = await execute(
         { repo: 'fe' },
         { agent, signal: new AbortController().signal },
       )
       assert.equal(result.repo, 'fe')
       assert.equal((await stat(String(result.path))).isDirectory(), true)
-      const listExecute = listTool.definition.execute as (
-        args: Record<string, unknown>,
-        exec: { agent: unknown; signal: AbortSignal },
-      ) => Promise<Record<string, unknown>>
+      const listExecute = listTool.execute
       const listed = await listExecute({}, { agent, signal: new AbortController().signal })
       assert.deepEqual((listed.repos as Array<{ id: string }>).map((repo) => repo.id).sort(), ['be', 'fe'])
-      const rendered = listTool.definition.output as { render: (args: unknown, value: Record<string, unknown>) => Array<{ text: string }> }
+      const rendered = listTool.output
       assert.match(rendered.render({}, listed)[0].text, /fe —/)
       const after = await feature.call('repos', { sessionId: SESSION })
       assert.equal(after.value.repos.find((repo) => repo.id === 'fe').state, 'ready')

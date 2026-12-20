@@ -23,6 +23,8 @@ import type {
   McpModelRef,
 } from '../../shared/protocol.ts'
 import type { ChangeSummary, SessionEvent } from '../turn-report.ts'
+import { readModelCatalogFrom } from '../model-catalog.ts'
+import type { ModelCatalogController } from '../model-catalog.ts'
 
 /** One provider/model route plus its reasoning effort. */
 export type McpModelSelection = McpModelRef
@@ -130,6 +132,7 @@ export function createDshDriver(
   if (typeof controller.create !== 'function' || typeof controller.prompt !== 'function') return undefined
 
   const sessionControl: SessionControllerLike = controller
+  const modelController = ctx.get<ModelCatalogController>('modelController')
   const llm = ctx.get<LlmLike>('llm')
   const sessions = ctx.get<SessionsService>('sessions')
   const agents = ctx.get<AgentsService>('agents')
@@ -147,8 +150,10 @@ export function createDshDriver(
 
   return {
     async modelCatalog(): Promise<McpModelCatalog> {
-      if (typeof sessionControl.modelCatalog !== 'function') return { groups: [], failures: [] }
-      const raw = await sessionControl.modelCatalog()
+      if (typeof modelController?.catalog !== 'function' && typeof sessionControl.modelCatalog !== 'function') {
+        return { groups: [], failures: [] }
+      }
+      const raw = await readModelCatalogFrom<Record<string, unknown>>(modelController, sessionControl)
       return normalizeCatalog(raw)
     },
 

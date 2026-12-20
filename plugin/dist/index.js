@@ -1199,7 +1199,7 @@ function createCommandRunner(options) {
             const collector = stream === "stdout" ? handle.collected?.stdout : handle.collected?.stderr;
             if (collector === void 0) continue;
             const chunk = collector.readFrom(offsets[stream]);
-            offsets[stream] += (chunk.text ?? "").length;
+            offsets[stream] = typeof chunk.nextOffset === "number" ? chunk.nextOffset : offsets[stream] + (chunk.text ?? "").length;
             if (chunk.text === void 0 || chunk.text.length === 0) continue;
             const joined = partial[stream] + chunk.text;
             const lines = joined.split(/\r?\n/);
@@ -5340,15 +5340,6 @@ async function draftChangeRequest({
   const deadline = AbortSignal.timeout(timeoutMs);
   const combined = signal === void 0 ? deadline : AbortSignal.any([signal, deadline]);
   try {
-    const call = await llm.prepareCall(
-      { provider: route.provider, model: route.model, maxTokens: Number(config?.maxOutputTokens) || 4096 },
-      combined,
-      (controls, model) => {
-        const efforts = model?.reasoning?.efforts;
-        const effort = efforts?.[0]?.id;
-        return effort === void 0 ? controls : { ...controls, reasoningEffort: effort };
-      }
-    );
     const system = changeRequestSystemPrompt(locale);
     const baseInput = buildChangeRequestInput({
       branch,
@@ -5359,7 +5350,18 @@ async function draftChangeRequest({
       diff: facts.diff ?? "",
       truncated: facts.truncated === true
     });
+    let chosen = null;
     const ask = async (note) => {
+      const call = await llm.prepareCall(
+        { provider: route.provider, model: route.model, maxTokens: Number(config?.maxOutputTokens) || 4096 },
+        combined,
+        (controls, model) => {
+          const efforts = model?.reasoning?.efforts;
+          const effort = efforts?.[0]?.id;
+          return effort === void 0 ? controls : { ...controls, reasoningEffort: effort };
+        }
+      );
+      chosen = typeof call.config?.reasoningEffort === "string" ? call.config.reasoningEffort : null;
       let streamed = "";
       const blocks = [];
       for await (const chunk of call.stream({
@@ -5394,7 +5396,7 @@ ${note}` }] }],
       body: draft.body,
       source: "model",
       model: `${route.provider}/${route.model}`,
-      chosen: call.config?.reasoningEffort ?? null
+      chosen
     };
   } catch (error) {
     if (signal?.aborted === true) throw error;
@@ -6434,6 +6436,41 @@ function firstReasoningEffort(model) {
   return first !== null && typeof first === "object" ? first.id : void 0;
 }
 
+// src/lib/session-model.ts
+function routeOf(value) {
+  if (value === null || typeof value !== "object") return null;
+  const record4 = value;
+  if (typeof record4.provider !== "string" || typeof record4.model !== "string") return null;
+  if (record4.provider.length === 0 || record4.model.length === 0) return null;
+  return { provider: record4.provider, model: record4.model };
+}
+function projectedModelRoute(value) {
+  if (value === null || typeof value !== "object") return null;
+  const selection = value;
+  return routeOf(selection.next) ?? routeOf(selection.pending) ?? routeOf(selection.lastUsed);
+}
+function resolveSessionModelRoute(ctx, session) {
+  if (session !== void 0) {
+    const projections = ctx.get("sessionProjections");
+    try {
+      if (typeof projections?.getProjections === "function") {
+        const snapshot = projections.getProjections(session, ["modelSelection"]);
+        const routed = projectedModelRoute(snapshot?.values?.modelSelection);
+        if (routed !== null) return routed;
+      } else if (typeof projections?.stateOf === "function") {
+        const routed = projectedModelRoute(projections.stateOf(session, "modelSelection"));
+        if (routed !== null) return routed;
+      }
+    } catch {
+    }
+  }
+  const defaults = ctx.get("agentDefaultModel");
+  if (typeof defaults?.currentSelection === "function") {
+    return routeOf(defaults.currentSelection());
+  }
+  return null;
+}
+
 // src/lib/repo-set.ts
 import { readFile as readFile4, readdir, realpath as realpath3, stat as stat6 } from "node:fs/promises";
 import { basename as basename2, isAbsolute as isAbsolute3, join as join7, relative as relative3, resolve as resolve7, sep as sep3 } from "node:path";
@@ -7355,25 +7392,7 @@ function mountRoutes(ctx, connection, config, deps) {
       return { provider: config.pull.provider, model: config.pull.model };
     }
     const session = agentFor(sessionId)?.session;
-    const projections = ctx.get("sessionProjections");
-    if (session !== void 0 && typeof projections?.stateOf === "function") {
-      try {
-        const value = projections.stateOf(session, "modelSelection");
-        const pick = value?.pending ?? value?.lastUsed ?? null;
-        if (typeof pick?.provider === "string" && typeof pick?.model === "string") {
-          return { provider: pick.provider, model: pick.model };
-        }
-      } catch {
-      }
-    }
-    const defaults = ctx.get("agentDefaultModel");
-    if (typeof defaults?.currentSelection === "function") {
-      const pick = defaults.currentSelection();
-      if (typeof pick?.provider === "string" && typeof pick?.model === "string") {
-        return { provider: pick.provider, model: pick.model };
-      }
-    }
-    return null;
+    return resolveSessionModelRoute(ctx, session);
   }
   const actions = /* @__PURE__ */ new Map();
   function pushOutput(progress, _stream, text3) {
@@ -9457,20 +9476,34 @@ ${result.stderr ?? ""}`;
       disposers.push(promptService.context({
         name: "personal-hub:workspace",
         order: 1200,
-        text: (context) => workspacePrompt(context.agent?.session)
+        // DSH 0.3 passes the asking Session directly as `context.session`;
+        // older builds also carried it on `context.agent.session`.
+        text: (context) => workspacePrompt(context.session ?? context.agent?.session)
       }));
     } catch (error) {
       logger.warn("git: cannot add the workspace prompt: %s", messageOf8(error));
     }
   }
   const toolsService = ctx.get("tools");
-  if (typeof toolsService?.register === "function") {
+  if (typeof toolsService?.include === "function") {
+    const multiSession = ({ agent }) => {
+      const sessionId = typeof agent?.session?.id === "string" ? agent.session.id : "";
+      if (sessionId.length === 0) return false;
+      if (store.state.worktrees?.[sessionId]?.kind === "context") return true;
+      return sessionRepoSets.get(sessionId)?.kind === "multi";
+    };
+    const toolDefinitions = [];
     const definition = {
       name: "checkout_repo",
       description: "Create an isolated Git checkout for one repository of this multi-repository workspace so you can modify it. Call this before editing that repository; it returns the path to use. Reading does not require a checkout.",
       parameters: {
-        repo: { type: "string", required: true, description: "Repository id from the workspace context." },
-        base: { type: "string", description: "Optional branch to start from; defaults to the repository default branch." }
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "Repository id from the workspace context." },
+          base: { type: "string", description: "Optional branch to start from; defaults to the repository default branch." }
+        },
+        required: ["repo"],
+        additionalProperties: false
       },
       output: {
         schema: {
@@ -9528,21 +9561,11 @@ The checkout starts from the fetched base; re-read files from the path above bef
         };
       }
     };
-    const multiSession = ({ agent }) => {
-      const sessionId = typeof agent?.session?.id === "string" ? agent.session.id : "";
-      if (sessionId.length === 0) return false;
-      if (store.state.worktrees?.[sessionId]?.kind === "context") return true;
-      return sessionRepoSets.get(sessionId)?.kind === "multi";
-    };
-    try {
-      disposers.push(toolsService.register(definition, { when: multiSession }));
-    } catch (error) {
-      logger.warn("git: cannot register checkout_repo: %s", messageOf8(error));
-    }
+    toolDefinitions.push(definition);
     const listDefinition = {
       name: "workspace_repos",
       description: "List the repositories in this multi-repository workspace, their roles and which ones this chat has checked out. Read-only; use checkout_repo before editing a repository.",
-      parameters: {},
+      parameters: { type: "object", properties: {}, additionalProperties: false },
       output: {
         schema: {
           type: "object",
@@ -9591,10 +9614,22 @@ The checkout starts from the fetched base; re-read files from the path above bef
         return { ...value };
       }
     };
+    toolDefinitions.push(listDefinition);
+    const visibleTo = (scope) => scope === void 0 || multiSession({ agent: scope });
+    const toolSource = {
+      get(name2, scope) {
+        if (!visibleTo(scope)) return void 0;
+        return toolDefinitions.find((candidate) => candidate.name === name2);
+      },
+      getAll(scope) {
+        return visibleTo(scope) ? [...toolDefinitions] : [];
+      }
+    };
     try {
-      disposers.push(toolsService.register(listDefinition, { when: multiSession }));
+      disposers.push(toolsService.include(toolSource));
+      logger.info("git: checkout_repo and workspace_repos are available in multi-repository sessions");
     } catch (error) {
-      logger.warn("git: cannot register workspace_repos: %s", messageOf8(error));
+      logger.warn("git: cannot register the workspace tools: %s", messageOf8(error));
     }
   }
   for (const endpoint of Object.keys(handlers)) {
@@ -10241,6 +10276,10 @@ function registerWebServerRoute(webServer, handler, path, logger) {
   return webServer.register({
     kind: "exact",
     path,
+    // The MCP handler below enforces its own bearer token and Origin policy.
+    // DSH 0.3 defaults WebRoute auth to 'required'; external MCP clients have
+    // no DSH browser session, so the carrier must admit them to this handler.
+    auth: "anonymous",
     handler(request, response) {
       void serveNodeRequest(
         request,
@@ -10339,12 +10378,27 @@ function jsonResponse2(body, status) {
   });
 }
 
+// src/lib/model-catalog.ts
+async function readModelCatalogFrom(modelController, sessionController) {
+  if (typeof modelController?.catalog === "function") {
+    return await modelController.catalog();
+  }
+  if (typeof sessionController?.modelCatalog === "function") {
+    return await sessionController.modelCatalog();
+  }
+  throw new Error("this DSH build exposes no model catalog (modelController.catalog is unavailable)");
+}
+async function readHostModelCatalog(ctx, sessionController) {
+  return await readModelCatalogFrom(ctx.get("modelController"), sessionController);
+}
+
 // src/lib/mcp/driver.ts
 function createDshDriver(ctx, options) {
   const controller = ctx.get("sessionController");
   if (controller === void 0) return void 0;
   if (typeof controller.create !== "function" || typeof controller.prompt !== "function") return void 0;
   const sessionControl = controller;
+  const modelController = ctx.get("modelController");
   const llm = ctx.get("llm");
   const sessions = ctx.get("sessions");
   const agents = ctx.get("agents");
@@ -10360,8 +10414,10 @@ function createDshDriver(ctx, options) {
   };
   return {
     async modelCatalog() {
-      if (typeof sessionControl.modelCatalog !== "function") return { groups: [], failures: [] };
-      const raw = await sessionControl.modelCatalog();
+      if (typeof modelController?.catalog !== "function" && typeof sessionControl.modelCatalog !== "function") {
+        return { groups: [], failures: [] };
+      }
+      const raw = await readModelCatalogFrom(modelController, sessionControl);
       return normalizeCatalog(raw);
     },
     async resolveModelInfo(provider, model, signal) {
@@ -13011,6 +13067,7 @@ function errorName2(error) {
 }
 
 // src/features/opencode-subagent.ts
+var SUBAGENT_SETTINGS_NAMESPACE = "subagent-model-selection-settings";
 var POLICY_EVENT = "subagent/model-selection-policy";
 function allowedModelsFrom(models, provider) {
   const seen = /* @__PURE__ */ new Set();
@@ -13021,6 +13078,23 @@ function allowedModelsFrom(models, provider) {
     if (typeof id !== "string" || id.length === 0 || seen.has(id)) continue;
     seen.add(id);
     routes.push({ provider, model: id });
+  }
+  return routes;
+}
+function sameAllowedRoutes(left, right) {
+  if (left.length !== right.length) return false;
+  return left.every((route, index) => route.provider === right[index]?.provider && route.model === right[index]?.model);
+}
+function routesOf(value) {
+  if (!Array.isArray(value)) return void 0;
+  const routes = [];
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) continue;
+    const provider = item.provider;
+    const model = item.model;
+    if (typeof provider !== "string" || provider.length === 0) continue;
+    if (typeof model !== "string" || model.length === 0) continue;
+    routes.push({ provider, model });
   }
   return routes;
 }
@@ -13051,12 +13125,109 @@ function recordedPolicy(session) {
 function mountOpencodeSubagent(ctx, config, deps) {
   const { logger } = deps;
   const llm = ctx.get("llm");
-  const sessions = ctx.get("sessions");
+  const selection = ctx.get("subagentModelSelection");
+  if (typeof selection?.allowedRoutes === "function") {
+    const settings = ctx.get("settings");
+    const listModels = llm?.listModels;
+    if (typeof listModels !== "function" || typeof settings?.update !== "function") {
+      logger.warn("personal-hub: subagent model selection is present but llm.listModels or settings is unavailable; the allowlist is left unchanged");
+      return () => {
+      };
+    }
+    return mountModelSelectionSync(ctx, config, { listModels: listModels.bind(llm) }, selection, settings, logger);
+  }
+  return mountLegacyPolicySampler(ctx, config, llm, logger);
+}
+function mountModelSelectionSync(ctx, config, llm, selection, settings, logger) {
+  let disposed = false;
+  let lastKnown = [];
+  let queue = Promise.resolve();
+  const listModels = llm.listModels;
+  const readLive = async () => {
+    const models = await listModels.call(llm, config.provider);
+    const routes = allowedModelsFrom(models, config.provider);
+    if (routes.length === 0) throw new Error(`no models advertised by ${config.provider}`);
+    lastKnown = routes;
+    return routes;
+  };
+  const currentRoutes = () => {
+    try {
+      return routesOf(selection.allowedRoutes());
+    } catch {
+      return void 0;
+    }
+  };
+  const sync = async () => {
+    if (disposed) return;
+    let routes;
+    try {
+      routes = await readLive();
+    } catch (error) {
+      if (lastKnown.length === 0) {
+        logger.warn("personal-hub: cannot read %s models for subagents: %s", config.provider, String(error));
+        return;
+      }
+      routes = lastKnown;
+      logger.warn("personal-hub: using last known %s models for subagents: %s", config.provider, String(error));
+    }
+    if (disposed) return;
+    const current = currentRoutes();
+    if (current !== void 0 && sameAllowedRoutes(current, routes)) return;
+    try {
+      await settings.update(SUBAGENT_SETTINGS_NAMESPACE, { enabled: true, allowedModels: routes });
+      if (!disposed) logger.info("personal-hub: subagent models synced from %s (%d)", config.provider, routes.length);
+    } catch (error) {
+      logger.warn("personal-hub: cannot update %s from %s: %s", SUBAGENT_SETTINGS_NAMESPACE, config.provider, String(error));
+    }
+  };
+  const schedule = () => {
+    queue = queue.then(sync, sync).catch((error) => {
+      logger.warn("personal-hub: subagent model sync failed: %s", String(error));
+    });
+  };
+  const offs = [];
+  if (typeof ctx.on === "function") {
+    try {
+      offs.push(ctx.on("agent/created", ((payload) => {
+        if (payload?.agent?.session?.header?.origin === "subagent") return;
+        schedule();
+      })));
+    } catch (error) {
+      logger.warn("personal-hub: cannot watch agent/created for subagent model sync: %s", String(error));
+    }
+    try {
+      offs.push(ctx.on("llm/models-updated", ((provider) => {
+        if (provider === config.provider) schedule();
+      })));
+    } catch (error) {
+      logger.warn("personal-hub: cannot watch llm/models-updated for subagent model sync: %s", String(error));
+    }
+    try {
+      offs.push(ctx.on("llm/adapters-updated", (() => schedule())));
+    } catch (error) {
+      logger.warn("personal-hub: cannot watch llm/adapters-updated for subagent model sync: %s", String(error));
+    }
+  }
+  const initialSync = setTimeout(schedule, 250);
+  initialSync.unref?.();
+  return () => {
+    disposed = true;
+    clearTimeout(initialSync);
+    for (const off of offs) {
+      try {
+        off();
+      } catch {
+      }
+    }
+  };
+}
+function mountLegacyPolicySampler(ctx, config, llm, logger) {
   if (llm?.listModels === void 0) {
     logger.warn("personal-hub: llm.listModels unavailable; subagent models keep their existing policy");
     return () => {
     };
   }
+  const sessions = ctx.get("sessions");
   let disposed = false;
   let lastKnown = [];
   const listModels = llm.listModels;
@@ -13794,7 +13965,7 @@ function mountTelegramRemote(ctx, config, deps) {
   }
   async function loadModelCatalog() {
     try {
-      return await sessionController.modelCatalog();
+      return await readHostModelCatalog(ctx, sessionController);
     } catch (error) {
       logger.warn("telegram-remote: cannot read model catalog: %s", errorMessage3(error));
       return { groups: [], failures: [] };
@@ -14563,7 +14734,7 @@ ${entry.providerName} (${entry.provider})`);
     let models = 0;
     let modelError;
     try {
-      const catalog = await sessionController.modelCatalog();
+      const catalog = await readHostModelCatalog(ctx, sessionController);
       const flat = flattenModels(catalog);
       models = flat.length;
       providers = new Set(flat.map((entry) => entry.provider)).size;
@@ -15551,6 +15722,7 @@ var PROMPT_TEXT_LIMIT = 1e5;
 var APPROVAL_OUTCOME_LIST = APPROVAL_OUTCOMES;
 var WebRemoteBridge = class {
   sessionController;
+  modelController;
   transport;
   approvalTimeoutMs;
   questionTimeoutMs;
@@ -15567,8 +15739,9 @@ var WebRemoteBridge = class {
   /**
    * @param options session controller, transport, and optional config/logger/clock.
    */
-  constructor({ sessionController, transport, config = {}, logger = console, now = Date.now }) {
+  constructor({ sessionController, modelController, transport, config = {}, logger = console, now = Date.now }) {
     this.sessionController = sessionController;
+    this.modelController = modelController;
     this.transport = transport;
     this.approvalTimeoutMs = config.approvalTimeoutMs ?? 3e5;
     this.questionTimeoutMs = config.questionTimeoutMs ?? 3e5;
@@ -15641,7 +15814,7 @@ var WebRemoteBridge = class {
         return controller.events(request, this.#lifecycle.signal);
       }
       case "session.modelCatalog":
-        return controller.modelCatalog();
+        return await readModelCatalogFrom(this.modelController, controller);
       case "session.selectModel": {
         const request = {
           sessionId: requireSessionId(args),
@@ -16119,6 +16292,7 @@ function mountWebRemote(ctx, config, deps = {}) {
     };
   }
   const sessionController = resolvedController;
+  const modelController = ctx.get("modelController");
   const now = deps.now ?? Date.now;
   const dataDir = config.dataDir ? expandHome(config.dataDir) : join12(pluginDataDir("personal-hub"), "web-remote");
   const statusFile = join12(dataDir, "status.json");
@@ -16403,6 +16577,7 @@ function mountWebRemote(ctx, config, deps = {}) {
     if (bridge === void 0) {
       bridge = new WebRemoteBridge({
         sessionController,
+        modelController,
         transport: transportProxy,
         config: {
           ...config,

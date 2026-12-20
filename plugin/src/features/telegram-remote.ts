@@ -3,6 +3,7 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { expandHome, pluginDataDir } from '../lib/paths.ts'
+import { readHostModelCatalog } from '../lib/model-catalog.ts'
 import { JsonStateStore, writeJsonFile } from '../lib/state-store.ts'
 import { TelegramApi, TelegramError, isTokenFailure } from '../lib/telegram-api.ts'
 import type {
@@ -167,7 +168,7 @@ interface ModelCatalogGroup {
   models?: Array<{ id: string; name?: string }>
 }
 
-/** The model catalog `sessionController.modelCatalog` answers with. */
+/** The model catalog `modelController.catalog` answers with. */
 interface ModelCatalog {
   default?: ModelSelection | null
   groups?: ModelCatalogGroup[]
@@ -193,7 +194,8 @@ interface SessionControllerLike {
   }, signal?: AbortSignal): Promise<WaitResult>
   events(options: Record<string, unknown>, signal?: AbortSignal): Promise<EventsResult>
   cancel(options: { sessionId: string }): unknown
-  modelCatalog(): Promise<ModelCatalog>
+  /** Legacy DSH 0.2 member; DSH 0.3 moved it to `modelController.catalog()`. */
+  modelCatalog?(): Promise<ModelCatalog>
   selectModel(
     options: Record<string, unknown>,
     signal?: AbortSignal,
@@ -890,7 +892,7 @@ export function mountTelegramRemote(ctx: DshContext, config: TelegramConfig, dep
 
   async function loadModelCatalog(): Promise<ModelCatalog> {
     try {
-      return await sessionController.modelCatalog()
+      return await readHostModelCatalog<ModelCatalog>(ctx, sessionController)
     } catch (error) {
       logger.warn('telegram-remote: cannot read model catalog: %s', errorMessage(error))
       return { groups: [], failures: [] }
@@ -1750,7 +1752,7 @@ export function mountTelegramRemote(ctx: DshContext, config: TelegramConfig, dep
     let models = 0
     let modelError: string | undefined
     try {
-      const catalog = await sessionController.modelCatalog()
+      const catalog = await readHostModelCatalog<ModelCatalog>(ctx, sessionController)
       const flat = flattenModels(catalog)
       models = flat.length
       providers = new Set(flat.map((entry) => entry.provider)).size

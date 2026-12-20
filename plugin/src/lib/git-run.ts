@@ -134,8 +134,8 @@ export function createCommandRunner(options: {
     }): {
       done: Promise<{ exitCode?: number } | undefined>
       collected?: {
-        stdout?: { readFrom(offset: number): { text?: string; lossy?: boolean } }
-        stderr?: { readFrom(offset: number): { text?: string } }
+        stdout?: { readFrom(offset: number): { text?: string; lossy?: boolean; nextOffset?: number } }
+        stderr?: { readFrom(offset: number): { text?: string; nextOffset?: number } }
       }
     }
   }>('subprocess')
@@ -203,7 +203,11 @@ export function createCommandRunner(options: {
             const collector = stream === 'stdout' ? handle.collected?.stdout : handle.collected?.stderr
             if (collector === undefined) continue
             const chunk = collector.readFrom(offsets[stream])
-            offsets[stream] += (chunk.text ?? '').length
+            // DSH 0.3 offsets are whole-stream byte coordinates. Older builds
+            // omitted `nextOffset`; fall back to character length for those.
+            offsets[stream] = typeof chunk.nextOffset === 'number'
+              ? chunk.nextOffset
+              : offsets[stream] + (chunk.text ?? '').length
             if (chunk.text === undefined || chunk.text.length === 0) continue
             const joined = partial[stream] + chunk.text
             const lines = joined.split(/\r?\n/)
