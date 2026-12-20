@@ -1436,6 +1436,122 @@ test('the MCP form draws the model picker, the effort picker, and the catalog wa
   assert.equal(cleaned, 1)
 })
 
+test('the MCP form draws the on/off switch and the local token with a copy button', async () => {
+  const module = await loadClient()
+  const view = module.__internal as Record<string, unknown>
+  const McpSettingsForm = view.McpSettingsForm as (props: Record<string, unknown>) => unknown
+  const t = (key: string, values?: Record<string, string | number>) =>
+    values === undefined ? key : `${key}:${Object.values(values).join(',')}`
+  const toggles: boolean[] = []
+  let copies = 0
+  const base = {
+    t,
+    catalog: { groups: [], failures: [] },
+    catalogError: '',
+    draft: { provider: '', model: '', reasoningEffort: '' },
+    dirty: false,
+    busy: '',
+    error: '',
+    notice: '',
+    stale: false,
+    onDraft: () => {},
+    onSave: () => {},
+    onReloadCatalog: () => {},
+    onToggleServer: (enabled: boolean) => {
+      toggles.push(enabled)
+    },
+    onCopyToken: () => {
+      copies += 1
+    },
+  }
+  const cleanup = {
+    pending: 0,
+    settings: {
+      enabled: false,
+      afterHours: 24,
+      archiveSession: true,
+      removeWorktree: true,
+      deleteBranch: true,
+    },
+    last: null,
+  }
+  const off = {
+    writable: true,
+    token: 'tok_local_off_123',
+    settings: { enabled: false, provider: '', model: '', reasoningEffort: '' },
+    server: {
+      enabled: false,
+      state: 'disabled',
+      transport: null,
+      url: null,
+      lastError: null,
+      tasks: { total: 0, running: 0 },
+    },
+    cleanup,
+  }
+
+  const formOff = McpSettingsForm({ ...base, state: off })
+  assert.match(textOf(formOff), /mcpStateDisabled/)
+  const enable = findAll(formOff, (element) => element.type === 'button' && textOf(element) === 'mcpServerEnable')
+  assert.equal(enable.length, 1, 'the off server draws a turn-on button')
+  assert.equal(enable[0].props?.['aria-pressed'], false)
+  ;(enable[0].props?.onClick as () => void)()
+  assert.deepEqual(toggles, [true])
+
+  const tokenFields = findAll(formOff, (element) => element.type === 'input' && element.props?.type === 'text')
+  assert.equal(tokenFields.length, 1, 'the local token is shown in a read-only field')
+  assert.equal(tokenFields[0].props?.value, 'tok_local_off_123')
+  assert.equal(tokenFields[0].props?.readOnly, true)
+  assert.match(textOf(formOff), /mcpTokenHint/)
+  const copy = findAll(formOff, (element) => element.type === 'button' && textOf(element) === 'mcpCopyToken')
+  assert.equal(copy.length, 1, 'the token has a copy button')
+  ;(copy[0].props?.onClick as () => void)()
+  assert.equal(copies, 1)
+
+  const on = {
+    ...off,
+    token: 'tok_local_on_456',
+    settings: { ...off.settings, enabled: true },
+    server: {
+      enabled: true,
+      state: 'listening',
+      transport: 'listener',
+      url: 'http://127.0.0.1:50711/mcp',
+      lastError: null,
+      tasks: { total: 1, running: 0 },
+    },
+  }
+  const formOn = McpSettingsForm({ ...base, state: on, copied: true })
+  assert.match(textOf(formOn), /mcpStateListening:http:\/\/127\.0\.0\.1:50711\/mcp/)
+  const disable = findAll(formOn, (element) => element.type === 'button' && textOf(element) === 'mcpServerDisable')
+  assert.equal(disable.length, 1, 'the running server draws a turn-off button')
+  assert.equal(disable[0].props?.['aria-pressed'], true)
+  ;(disable[0].props?.onClick as () => void)()
+  assert.deepEqual(toggles, [true, false])
+  assert.match(textOf(formOn), /mcpTokenCopied/)
+  assert.doesNotMatch(textOf(formOn), /mcpDisabledHint/)
+
+  const firstRun = McpSettingsForm({ ...base, state: { ...off, token: null } })
+  assert.match(textOf(firstRun), /mcpTokenNotCreated/)
+  assert.equal(findAll(firstRun, (element) => element.type === 'input' && element.props?.type === 'text').length, 0)
+
+  const starting = McpSettingsForm({
+    ...base,
+    state: {
+      ...on,
+      token: null,
+      server: { ...on.server, state: 'starting', transport: null, url: null },
+    },
+  })
+  assert.match(textOf(starting), /mcpStateStarting/)
+  assert.match(textOf(starting), /mcpTokenPending/)
+
+  const switching = McpSettingsForm({ ...base, state: on, busy: 'serverOff', copied: false })
+  const busyButton = findAll(switching, (element) => element.type === 'button' && textOf(element) === 'mcpServerSwitching')
+  assert.equal(busyButton.length, 1)
+  assert.equal(busyButton[0].props?.disabled, true)
+})
+
 test('the MCP form edits and saves the automatic-cleanup schedule', async () => {
   const module = await loadClient()
   const view = module.__internal as Record<string, unknown>

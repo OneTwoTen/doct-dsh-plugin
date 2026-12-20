@@ -574,12 +574,25 @@
     /* MCP server */
     mcpTitle: "MCP server",
     mcpSummary: "Other coding agents call this DSH through a local MCP server; pick the model their tasks run and clean up the chats they leave.",
-    mcpStateDisabled: "MCP server is off. Turn it on in the plugin configuration, then reload.",
+    mcpStateDisabled: "MCP server is off.",
     mcpStateStarting: "Starting\u2026",
     mcpStateListening: "Listening at {url}",
     mcpStateError: "Failed to start: {message}",
     mcpStateStopped: "Stopped",
     mcpDisabledHint: "The model below is saved now and used as soon as the server is turned on.",
+    mcpServerEnable: "Turn on MCP server",
+    mcpServerDisable: "Turn off MCP server",
+    mcpServerSwitching: "Switching MCP server\u2026",
+    mcpServerEnabled: "MCP server turned on.",
+    mcpServerDisabled: "MCP server turned off.",
+    mcpServerToggleFailed: "Cannot switch the MCP server: {message}",
+    mcpTokenLabel: "Local bearer token",
+    mcpCopyToken: "Copy token",
+    mcpTokenCopied: "Copied",
+    mcpTokenCopyFailed: "Cannot copy the token to the clipboard.",
+    mcpTokenHint: "Use this token in the Authorization: Bearer header for the loopback URL above. It is only valid on this machine; do not share or commit it.",
+    mcpTokenPending: "The token appears once the server has finished starting.",
+    mcpTokenNotCreated: "No local token exists yet. Turn on the MCP server to create one.",
     mcpModelLabel: "Default model for MCP tasks",
     mcpModelHint: "A task that names no model runs this route; a caller can still override it per task. Choose the first entry to keep the Session default model.",
     mcpModelSessionDefault: "Session default model",
@@ -1149,12 +1162,25 @@
     /* MCP server */
     mcpTitle: "MCP server",
     mcpSummary: "Agent coding kh\xE1c g\u1ECDi v\xE0o DSH qua MCP server n\u1ED9i b\u1ED9; ch\u1ECDn model cho task c\u1EE7a h\u1ECD v\xE0 d\u1ECDn nh\u1EEFng chat h\u1ECD \u0111\u1EC3 l\u1EA1i.",
-    mcpStateDisabled: "MCP server \u0111ang t\u1EAFt. B\u1EADt trong c\u1EA5u h\xECnh plugin r\u1ED3i t\u1EA3i l\u1EA1i.",
+    mcpStateDisabled: "MCP server \u0111ang t\u1EAFt.",
     mcpStateStarting: "\u0110ang kh\u1EDFi \u0111\u1ED9ng\u2026",
     mcpStateListening: "\u0110ang nghe t\u1EA1i {url}",
     mcpStateError: "Kh\xF4ng kh\u1EDFi \u0111\u1ED9ng \u0111\u01B0\u1EE3c: {message}",
     mcpStateStopped: "\u0110\xE3 d\u1EEBng",
     mcpDisabledHint: "Model b\xEAn d\u01B0\u1EDBi \u0111\u01B0\u1EE3c l\u01B0u ngay v\xE0 d\xF9ng ngay khi server \u0111\u01B0\u1EE3c b\u1EADt.",
+    mcpServerEnable: "B\u1EADt MCP server",
+    mcpServerDisable: "T\u1EAFt MCP server",
+    mcpServerSwitching: "\u0110ang b\u1EADt/t\u1EAFt MCP server\u2026",
+    mcpServerEnabled: "\u0110\xE3 b\u1EADt MCP server.",
+    mcpServerDisabled: "\u0110\xE3 t\u1EAFt MCP server.",
+    mcpServerToggleFailed: "Kh\xF4ng b\u1EADt/t\u1EAFt \u0111\u01B0\u1EE3c MCP server: {message}",
+    mcpTokenLabel: "Bearer token c\u1EE5c b\u1ED9",
+    mcpCopyToken: "Sao ch\xE9p token",
+    mcpTokenCopied: "\u0110\xE3 sao ch\xE9p",
+    mcpTokenCopyFailed: "Kh\xF4ng sao ch\xE9p \u0111\u01B0\u1EE3c token v\xE0o clipboard.",
+    mcpTokenHint: "D\xF9ng token n\xE0y trong header Authorization: Bearer cho URL loopback \u1EDF tr\xEAn. Token ch\u1EC9 d\xF9ng \u0111\u01B0\u1EE3c tr\xEAn m\xE1y n\xE0y; kh\xF4ng chia s\u1EBB hay commit.",
+    mcpTokenPending: "Token s\u1EBD hi\u1EC7n khi server kh\u1EDFi \u0111\u1ED9ng xong.",
+    mcpTokenNotCreated: "Ch\u01B0a c\xF3 token c\u1EE5c b\u1ED9. B\u1EADt MCP server \u0111\u1EC3 t\u1EA1o token.",
     mcpModelLabel: "Model m\u1EB7c \u0111\u1ECBnh cho task MCP",
     mcpModelHint: "Task kh\xF4ng t\u1EF1 ch\u1ECDn model s\u1EBD ch\u1EA1y route n\xE0y; ng\u01B0\u1EDDi g\u1ECDi v\u1EABn ghi \u0111\xE8 \u0111\u01B0\u1EE3c cho t\u1EEBng task. Ch\u1ECDn m\u1EE5c \u0111\u1EA7u ti\xEAn \u0111\u1EC3 gi\u1EEF model m\u1EB7c \u0111\u1ECBnh c\u1EE7a phi\xEAn.",
     mcpModelSessionDefault: "Model m\u1EB7c \u0111\u1ECBnh c\u1EE7a phi\xEAn",
@@ -3203,6 +3229,7 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
         lastError: null,
         tasks: { total: 0, running: 0 }
       },
+      token: null,
       cleanup: {
         pending: 0,
         settings: {
@@ -3249,6 +3276,7 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
     const [cleanupDraft, setCleanupDraft] = useState(void 0);
     const [cleanupDirty, setCleanupDirty] = useState(false);
     const [busy, setBusy] = useState("");
+    const [copied, setCopied] = useState(false);
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
     const [loadError, setLoadError] = useState("");
@@ -3369,6 +3397,69 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
         }
       })();
     };
+    const toggleServer = (enabled) => {
+      setBusy(enabled ? "serverOn" : "serverOff");
+      setError("");
+      setNotice("");
+      const switched = enabled ? t("mcpServerEnabled") : t("mcpServerDisabled");
+      void (async () => {
+        try {
+          const answer = await api.settingsSet({ enabled });
+          const nextEnabled = answer.settings.enabled;
+          setLoaded((current) => current === void 0 ? current : {
+            ...current,
+            settings: { ...current.settings, enabled: nextEnabled },
+            server: nextEnabled ? {
+              ...current.server,
+              enabled: true,
+              state: current.server.enabled ? current.server.state : "starting",
+              lastError: null
+            } : {
+              ...current.server,
+              enabled: false,
+              state: "disabled",
+              transport: null,
+              url: null,
+              lastError: null
+            }
+          });
+          setNotice(switched);
+          await reload();
+        } catch (failure) {
+          const code = codeOf(failure);
+          if (code === "connection/failed" || code === "connection/empty") {
+            setLoaded((current) => current === void 0 ? current : {
+              ...current,
+              settings: { ...current.settings, enabled },
+              server: {
+                ...current.server,
+                enabled,
+                state: enabled ? "starting" : "disabled",
+                transport: enabled ? current.server.transport : null,
+                url: enabled ? current.server.url : null,
+                lastError: null
+              }
+            });
+            setNotice(switched);
+            await reload();
+          } else {
+            setError(t("mcpServerToggleFailed", { message: messageOf(failure) }));
+          }
+        } finally {
+          setBusy("");
+        }
+      })();
+    };
+    const copyToken = () => {
+      const token = loaded?.token ?? "";
+      if (token.length === 0) return;
+      setError("");
+      void copyText(token).then((ok) => {
+        setCopied(ok);
+        if (ok) setTimeout(() => setCopied(false), 2e3);
+        else setError(t("mcpTokenCopyFailed"));
+      });
+    };
     const runCleanup = () => {
       setBusy("cleanup");
       setError("");
@@ -3405,9 +3496,12 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
       error,
       notice,
       stale: loadError.length > 0,
+      copied,
       onDraft: changeDraft,
       onSave: save,
       onReloadCatalog: () => void reloadCatalog(),
+      onToggleServer: toggleServer,
+      onCopyToken: copyToken,
       cleanupDraft: cleanupDraft ?? loaded.cleanup.settings,
       cleanupDirty,
       onCleanupDraft: changeCleanupDraft,
@@ -3431,6 +3525,8 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
     const cleanupSaving = props.busy === "cleanupSettings";
     const cleanupBusy = props.busy === "cleanup";
     const status = describeServer(state, t);
+    const token = state.token ?? "";
+    const switching = props.busy === "serverOn" || props.busy === "serverOff";
     const chooseModel = (event) => {
       const route = splitModelValue(String(event?.target?.value ?? ""));
       if (route === void 0) {
@@ -3452,6 +3548,44 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
       h("div", { className: "ph-setting-head" }, t("mcpTitle")),
       h("p", { className: "ph-hint" }, status),
       state.server.enabled ? null : h("p", { className: "ph-hint" }, t("mcpDisabledHint")),
+      h(
+        "div",
+        { className: "ph-row" },
+        h("button", {
+          className: state.server.enabled ? "ph-button" : "ph-primary",
+          type: "button",
+          "aria-pressed": state.server.enabled,
+          disabled: disabled || switching,
+          onClick: () => {
+            if (!disabled && !switching) props.onToggleServer?.(!state.server.enabled);
+          }
+        }, switching ? t("mcpServerSwitching") : state.server.enabled ? t("mcpServerDisable") : t("mcpServerEnable"))
+      ),
+      token.length > 0 ? h(
+        "div",
+        { "data-personal-hub-mcp-token": true, className: "ph-field" },
+        h("label", { className: "ph-field-label" }, t("mcpTokenLabel")),
+        h(
+          "div",
+          { style: { display: "flex", gap: "6px", alignItems: "center" } },
+          h("input", {
+            className: "ph-input",
+            type: "text",
+            readOnly: true,
+            value: token,
+            "aria-label": t("mcpTokenLabel"),
+            spellCheck: false,
+            autoComplete: "off",
+            style: { flex: "1", minWidth: "0", fontFamily: "monospace" }
+          }),
+          h("button", {
+            className: "ph-button",
+            type: "button",
+            onClick: () => props.onCopyToken?.()
+          }, props.copied === true ? t("mcpTokenCopied") : t("mcpCopyToken"))
+        ),
+        h("p", { className: "ph-hint" }, t("mcpTokenHint"))
+      ) : h("p", { className: "ph-hint" }, state.server.enabled ? t("mcpTokenPending") : t("mcpTokenNotCreated")),
       h(
         "label",
         { className: "ph-field" },

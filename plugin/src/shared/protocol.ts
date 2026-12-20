@@ -1280,6 +1280,8 @@ export interface McpSettingsView {
 
 /** One settings edit from the MCP card. */
 export interface McpSettingsPatch {
+  /** Whether the loopback MCP server is switched on in the profile row. */
+  enabled?: boolean
   provider?: string
   model?: string
   reasoningEffort?: string
@@ -1373,6 +1375,11 @@ export interface McpCardState {
   writable: boolean
   settings: McpSettingsView
   server: McpServerStatusView
+  /**
+   * The bearer token local MCP clients present, when the server has generated
+   * one. It is only ever valid for the loopback endpoint in `server.url`.
+   */
+  token: string | null
   cleanup: McpCleanupStateView
 }
 
@@ -1380,6 +1387,7 @@ export interface McpCardState {
 export interface McpApi {
   state(payload?: Record<string, never>): Promise<McpCardState>
   catalog(payload?: Record<string, never>): Promise<McpCatalogView>
+  /** Persist the model settings and/or switch the server on or off. */
   settingsSet(payload: McpSettingsPatch): Promise<{ settings: McpSettingsView }>
   cleanupSet(payload: McpCleanupSettingsPatch): Promise<{ cleanup: McpCleanupStateView }>
   cleanup(payload?: McpCleanupCall): Promise<McpCleanupReport>

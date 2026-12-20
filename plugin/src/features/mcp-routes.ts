@@ -4,9 +4,9 @@
  * The MCP server is configured in the profile row, but the GUI cannot read the
  * profile from the browser. These exact POST routes are that door:
  *
- *   state        the model settings, the runtime status, and whether the card may edit
+ *   state        the model settings, the runtime status, the local bearer token, and whether the card may edit
  *   catalog      the Host model catalog the model picker renders
- *   settingsSet  persist the default provider/model into the profile row
+ *   settingsSet  persist the default provider/model and/or the on/off switch into the profile row
  *   cleanupSet   persist the automatic-cleanup rules into the profile row
  *   cleanup      clean the chats, checkouts, and branches this server created
  *
@@ -60,6 +60,11 @@ export interface McpRouteDeps {
   catalog(): Promise<McpCatalogView>
   /** The runtime state of the server, for the card's status line. */
   server(): McpServerStatusView
+  /**
+   * The bearer token local MCP clients present, read from the private data
+   * directory. Null until the server has generated it for the first time.
+   */
+  token(): Promise<string | null>
   /** What the cleanup section shows, and the pass it runs. */
   cleanup: {
     state(): Promise<McpCleanupStateView>
@@ -225,7 +230,21 @@ async function cardState(ctx: DshContext, deps: McpRouteDeps): Promise<McpCardSt
     writable: editorOf(ctx) !== undefined,
     settings: deps.settings(),
     server: deps.server(),
+    token: await tokenOf(deps),
     cleanup,
+  }
+}
+
+/**
+ * Read the local bearer token for the card, folding a read failure into null.
+ * @param deps the feature's token reader.
+ */
+async function tokenOf(deps: McpRouteDeps): Promise<string | null> {
+  try {
+    return await deps.token()
+  } catch (error) {
+    deps.logger.warn('mcp: cannot read the local token: %s', messageOf(error))
+    return null
   }
 }
 
@@ -286,7 +305,12 @@ async function catalogOf(deps: McpRouteDeps): Promise<McpCatalogView> {
 }
 
 /**
- * Persist the default route into the profile's plugin row.
+ * Persist the default route and/or the on/off switch into the profile's plugin row.
+ *
+ * Switching the server on or off changes `mcp.enabled`; the configuration
+ * editor reloads the plugin row, so the new mount either opens the loopback
+ * listener or withdraws it. Every other key in the row is left untouched.
+ *
  * @param ctx Harness plugin context.
  * @param deps the feature's settings.
  * @param payload the edit the card sent.
@@ -407,6 +431,7 @@ function editorOf(ctx: DshContext): ConfigEditorService | undefined {
  * @param payload the edit the card sent.
  */
 function mergeSettings(current: McpSettingsView, payload: McpSettingsPatch & Record<string, unknown>): McpSettingsView {
+  const enabled = payload.enabled === undefined ? current.enabled : asBoolean(payload.enabled, 'enabled')
   const provider = payload.provider === undefined ? current.provider : text(payload.provider, 'provider', MAX_ID)
   const model = payload.model === undefined ? current.model : text(payload.model, 'model', MAX_ID)
   const reasoningEffort = payload.reasoningEffort === undefined
@@ -415,7 +440,7 @@ function mergeSettings(current: McpSettingsView, payload: McpSettingsPatch & Rec
   if ((provider.length > 0) !== (model.length > 0)) {
     throw new ProtocolError('input/invalid', 'provider and model must be set together, or both cleared')
   }
-  return { enabled: current.enabled, provider, model, reasoningEffort }
+  return { enabled, provider, model, reasoningEffort }
 }
 
 /** One string field with a length bound. */
@@ -428,16 +453,17 @@ function text(value: unknown, name: string, max: number): string {
   return trimmed
 }
 
-/** Whether two settings snapshots ask for the same default route. */
+/** Whether two settings snapshots ask for the same route and switch state. */
 function sameSettings(left: McpSettingsView, right: McpSettingsView): boolean {
-  return left.provider === right.provider
+  return left.enabled === right.enabled
+    && left.provider === right.provider
     && left.model === right.model
     && left.reasoningEffort === right.reasoningEffort
 }
 
 /**
- * Write the card's three fields into one profile row, leaving every other key
- * — including `mcp.enabled`, the port, and every other feature — untouched.
+ * Write the card's model fields and on/off switch into one profile row, leaving
+ * every other key — the port, the approval policy, and every other feature — untouched.
  *
  * @param raw the row as the configuration editor holds it.
  * @param settings the next settings.
@@ -448,6 +474,7 @@ function writeRow(raw: unknown, settings: McpSettingsView): Record<string, unkno
     ...row,
     mcp: {
       ...record(row.mcp),
+      enabled: settings.enabled,
       provider: settings.provider,
       model: settings.model,
       reasoningEffort: settings.reasoningEffort,

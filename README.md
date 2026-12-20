@@ -36,6 +36,7 @@ Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
   giao việc cho DSH qua 10 tool `dsh_*`: xem model và năng lực, chạy đồng bộ hoặc nộp task bất đồng
   bộ, theo dõi, lấy kết quả, huỷ, và **dọn dẹp** chat/worktree/nhánh do MCP tạo. Mỗi task là một
   phiên DSH nên hiện và tiếp quản được trong GUI; server chỉ loopback, mặc định tắt, có token riêng.
+  Thẻ cấu hình MCP có nút **Bật/Tắt MCP server** và ô hiển thị token cục bộ kèm nút sao chép.
   **Model mặc định cho task MCP** chọn được trong thẻ cấu hình của plugin (hoặc
   `mcp.provider`/`mcp.model` trong YAML); thẻ có nút dọn dẹp, công tắc **Tự động dọn dẹp** kèm số
   giờ, và YAML vẫn có `mcp.cleanup` cho cùng cấu hình. Nghiên cứu/thiết kế:
@@ -100,7 +101,7 @@ Bundle được phát hành lên npm với tên **`@onetwoten/doct-dsh-plugin`**
 chỉ cần bấm cập nhật trong DSH:
 
 ```text
-plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.17.1
+plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.19.1
 ```
 
 Hoặc trong giao diện: **Plugins → Thêm plugin → dán `@onetwoten/doct-dsh-plugin` → Cài**.

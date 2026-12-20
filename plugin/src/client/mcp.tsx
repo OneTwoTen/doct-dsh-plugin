@@ -1,11 +1,12 @@
 /**
- * The plugin row's MCP card: the default model every MCP task runs.
+ * The plugin row's MCP card: the server switch, the local bearer token, and
+ * the default model every MCP task runs.
  *
  * The card lives in the row's configuration slot, so it reads the settings and
  * the Host model catalog through the exact POST routes under
  * `/api/personal-hub-mcp`, and writes an edit through the configuration editor.
- * It renders even while the server is off, so a model can be picked before the
- * loopback door is opened in the profile configuration.
+ * It renders even while the server is off, so a model can be picked and the
+ * local token copied before the loopback door is opened with the switch.
  */
 import { h, useCallback, useEffect, useState } from './runtime.ts'
 import type { Translate } from './i18n.ts'
@@ -19,7 +20,7 @@ import type {
   McpSettingsView,
 } from '../shared/protocol.ts'
 import { codeOf, messageOf } from './api.ts'
-import { useDocumentVisible } from './hooks.ts'
+import { copyText, useDocumentVisible } from './hooks.ts'
 
 /** The three fields the card edits. */
 export interface McpDraft {
@@ -41,6 +42,7 @@ export function emptyMcpCardState(): McpCardState {
       lastError: null,
       tasks: { total: 0, running: 0 },
     },
+    token: null,
     cleanup: {
       pending: 0,
       settings: {
@@ -107,6 +109,7 @@ export function McpCard(props: McpCardProps): ReturnType<typeof h> {
   const [cleanupDraft, setCleanupDraft] = useState<McpCleanupSettingsView | undefined>(undefined)
   const [cleanupDirty, setCleanupDirty] = useState(false)
   const [busy, setBusy] = useState('')
+  const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [loadError, setLoadError] = useState('')
@@ -252,6 +255,80 @@ export function McpCard(props: McpCardProps): ReturnType<typeof h> {
     })()
   }
 
+  const toggleServer = (enabled: boolean): void => {
+    setBusy(enabled ? 'serverOn' : 'serverOff')
+    setError('')
+    setNotice('')
+    const switched = enabled ? t('mcpServerEnabled') : t('mcpServerDisabled')
+    void (async () => {
+      try {
+        const answer = await api.settingsSet({ enabled })
+        const nextEnabled = answer.settings.enabled
+        setLoaded((current) => (current === undefined
+          ? current
+          : {
+              ...current,
+              settings: { ...current.settings, enabled: nextEnabled },
+              server: nextEnabled
+                ? {
+                    ...current.server,
+                    enabled: true,
+                    state: current.server.enabled ? current.server.state : 'starting',
+                    lastError: null,
+                  }
+                : {
+                    ...current.server,
+                    enabled: false,
+                    state: 'disabled',
+                    transport: null,
+                    url: null,
+                    lastError: null,
+                  },
+            }))
+        setNotice(switched)
+        // The restarted row opens or withdraws the listener asynchronously.
+        await reload()
+      } catch (failure) {
+        // Rewriting the profile reloads the plugin row, so the request that
+        // switched the server is often cut short; the poll reads the new state.
+        const code = codeOf(failure)
+        if (code === 'connection/failed' || code === 'connection/empty') {
+          setLoaded((current) => (current === undefined
+            ? current
+            : {
+                ...current,
+                settings: { ...current.settings, enabled },
+                server: {
+                  ...current.server,
+                  enabled,
+                  state: enabled ? 'starting' : 'disabled',
+                  transport: enabled ? current.server.transport : null,
+                  url: enabled ? current.server.url : null,
+                  lastError: null,
+                },
+              }))
+          setNotice(switched)
+          await reload()
+        } else {
+          setError(t('mcpServerToggleFailed', { message: messageOf(failure) }))
+        }
+      } finally {
+        setBusy('')
+      }
+    })()
+  }
+
+  const copyToken = (): void => {
+    const token = loaded?.token ?? ''
+    if (token.length === 0) return
+    setError('')
+    void copyText(token).then((ok) => {
+      setCopied(ok)
+      if (ok) setTimeout(() => setCopied(false), 2000)
+      else setError(t('mcpTokenCopyFailed'))
+    })
+  }
+
   const runCleanup = (): void => {
     setBusy('cleanup')
     setError('')
@@ -288,9 +365,12 @@ export function McpCard(props: McpCardProps): ReturnType<typeof h> {
     error,
     notice,
     stale: loadError.length > 0,
+    copied,
     onDraft: changeDraft,
     onSave: save,
     onReloadCatalog: () => void reloadCatalog(),
+    onToggleServer: toggleServer,
+    onCopyToken: copyToken,
     cleanupDraft: cleanupDraft ?? loaded.cleanup.settings,
     cleanupDirty,
     onCleanupDraft: changeCleanupDraft,
@@ -320,9 +400,15 @@ export interface McpSettingsFormProps {
   notice: string
   /** The last poll failed, so the snapshot may be older than it looks. */
   stale: boolean
+  /** The local token was just written to the clipboard. */
+  copied?: boolean
   onDraft(patch: Partial<McpDraft>): void
   onSave(): void
   onReloadCatalog(): void
+  /** Flip the persisted on/off switch; the Host restarts the loopback server. */
+  onToggleServer?(enabled: boolean): void
+  /** Copy the local bearer token shown in the card. */
+  onCopyToken?(): void
   /** The cleanup rules being edited; defaults to the last snapshot. */
   cleanupDraft?: McpCleanupSettingsView
   /** The cleanup form differs from the last saved rules. */
@@ -351,6 +437,8 @@ export function McpSettingsForm(props: McpSettingsFormProps): ReturnType<typeof 
   const cleanupBusy = props.busy === 'cleanup'
 
   const status = describeServer(state, t)
+  const token = state.token ?? ''
+  const switching = props.busy === 'serverOn' || props.busy === 'serverOff'
 
   const chooseModel = (event: { target?: { value?: unknown } }): void => {
     const route = splitModelValue(String(event?.target?.value ?? ''))
@@ -374,6 +462,40 @@ export function McpSettingsForm(props: McpSettingsFormProps): ReturnType<typeof 
   h('div', { className: 'ph-setting-head' }, t('mcpTitle')),
   h('p', { className: 'ph-hint' }, status),
   state.server.enabled ? null : h('p', { className: 'ph-hint' }, t('mcpDisabledHint')),
+  h('div', { className: 'ph-row' },
+    h('button', {
+      className: state.server.enabled ? 'ph-button' : 'ph-primary',
+      type: 'button',
+      'aria-pressed': state.server.enabled,
+      disabled: disabled || switching,
+      onClick: () => {
+        if (!disabled && !switching) props.onToggleServer?.(!state.server.enabled)
+      },
+    }, switching
+      ? t('mcpServerSwitching')
+      : state.server.enabled ? t('mcpServerDisable') : t('mcpServerEnable'))),
+
+  token.length > 0
+    ? h('div', { 'data-personal-hub-mcp-token': true, className: 'ph-field' },
+        h('label', { className: 'ph-field-label' }, t('mcpTokenLabel')),
+        h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center' } },
+          h('input', {
+            className: 'ph-input',
+            type: 'text',
+            readOnly: true,
+            value: token,
+            'aria-label': t('mcpTokenLabel'),
+            spellCheck: false,
+            autoComplete: 'off',
+            style: { flex: '1', minWidth: '0', fontFamily: 'monospace' },
+          }),
+          h('button', {
+            className: 'ph-button',
+            type: 'button',
+            onClick: () => props.onCopyToken?.(),
+          }, props.copied === true ? t('mcpTokenCopied') : t('mcpCopyToken'))),
+        h('p', { className: 'ph-hint' }, t('mcpTokenHint')))
+    : h('p', { className: 'ph-hint' }, state.server.enabled ? t('mcpTokenPending') : t('mcpTokenNotCreated')),
 
   h('label', { className: 'ph-field' },
     h('span', { className: 'ph-field-label' }, t('mcpModelLabel')),

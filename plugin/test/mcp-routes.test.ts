@@ -20,6 +20,9 @@ import type {
 
 const quietLogger = { info() {}, warn() {}, error() {} }
 
+/** The local bearer token the fake Host has generated. */
+const LOCAL_TOKEN = 'local-test-token'
+
 /** One route call's answer, already unwrapped from JSON. */
 type Answer = { ok: boolean; value?: any; error?: { code: string; message: string } }
 
@@ -56,6 +59,8 @@ function mountFeature(options: {
   withConfigEditor?: boolean
   hasConnection?: boolean
   row?: Record<string, unknown>
+  /** Override the local bearer token; null models a Host that has not generated one yet. */
+  token?: string | null
   /** Replace the fake pass, to run the routes against the real runner. */
   runCleanup?: McpRouteDeps['cleanup']['run']
 } = {}) {
@@ -67,10 +72,10 @@ function mountFeature(options: {
     ...options.settings,
   }
   const server: McpServerStatusView = {
-    enabled: true,
-    state: 'listening',
-    transport: 'web-server',
-    url: 'http://127.0.0.1:1234/mcp',
+    enabled: settings.enabled,
+    state: settings.enabled ? 'listening' : 'disabled',
+    transport: settings.enabled ? 'web-server' : null,
+    url: settings.enabled ? 'http://127.0.0.1:1234/mcp' : null,
     lastError: null,
     tasks: { total: 2, running: 1 },
   }
@@ -136,6 +141,7 @@ function mountFeature(options: {
       return options.catalog ?? CATALOG
     },
     server: () => server,
+    token: async () => (options.token === undefined ? LOCAL_TOKEN : options.token),
     cleanup: {
       state: async () => cleanupState,
       applySettings: (next) => {
@@ -161,6 +167,7 @@ function mountFeature(options: {
 
   return {
     routes,
+    deps,
     edits,
     applied,
     appliedCleanup,
@@ -199,9 +206,28 @@ test('state publishes the settings, the server status, and writability', async (
   assert.equal(answer.value.server.state, 'listening')
   assert.equal(answer.value.server.url, 'http://127.0.0.1:1234/mcp')
   assert.deepEqual(answer.value.server.tasks, { total: 2, running: 1 })
+  assert.equal(answer.value.token, LOCAL_TOKEN)
   assert.equal(answer.value.cleanup.pending, 2)
   assert.equal(answer.value.cleanup.settings.afterHours, 24)
   feature.dispose()
+})
+
+test('state reports a missing token as null and survives a token read failure', async () => {
+  const missing = mountFeature({ token: null })
+  const answer = await missing.call('state')
+  assert.equal(answer.ok, true)
+  assert.equal(answer.value.token, null)
+  missing.dispose()
+
+  const broken = mountFeature()
+  const deps = broken.deps
+  deps.token = async () => {
+    throw new Error('token file is unreadable')
+  }
+  const failure = await broken.call('state')
+  assert.equal(failure.ok, true)
+  assert.equal(failure.value.token, null)
+  broken.dispose()
 })
 
 test('state reports a read-only profile when the configuration editor is absent', async () => {
@@ -297,6 +323,71 @@ test('an effort-only edit keeps the configured route', async () => {
     model: 'deepseek-v4-flash',
     reasoningEffort: 'low',
   }])
+  feature.dispose()
+})
+
+test('settingsSet switches the server off and on by writing only mcp.enabled', async () => {
+  const feature = mountFeature({
+    settings: {
+      enabled: true,
+      provider: 'deepseek-official',
+      model: 'deepseek-v4-flash',
+      reasoningEffort: 'high',
+    },
+  })
+  const off = await feature.call('settingsSet', { enabled: false })
+  assert.equal(off.ok, true, JSON.stringify(off.error))
+  assert.deepEqual(off.value.settings, {
+    enabled: false,
+    provider: 'deepseek-official',
+    model: 'deepseek-v4-flash',
+    reasoningEffort: 'high',
+  })
+  assert.deepEqual(feature.applied[0], off.value.settings)
+  let row = feature.row() as Record<string, any>
+  assert.equal(row.mcp.enabled, false)
+  assert.equal(row.mcp.port, 1234)
+  assert.equal(row.mcp.provider, 'deepseek-official')
+  assert.equal(row.mcp.model, 'deepseek-v4-flash')
+  assert.equal(row.mcp.reasoningEffort, 'high')
+  assert.equal(row.mcp.unknownKey, 'kept')
+  assert.deepEqual(row.telegram, { token: 'kept' })
+  assert.deepEqual(row.git, { merged: { enabled: true } })
+
+  const on = await feature.call('settingsSet', { enabled: true })
+  assert.equal(on.ok, true, JSON.stringify(on.error))
+  assert.equal(on.value.settings.enabled, true)
+  assert.equal(feature.applied[1].enabled, true)
+  row = feature.row() as Record<string, any>
+  assert.equal(row.mcp.enabled, true)
+  assert.equal(row.mcp.port, 1234)
+  assert.equal(feature.edits.length, 2)
+  feature.dispose()
+})
+
+test('saving the model keeps a disabled server off', async () => {
+  const feature = mountFeature({ settings: { enabled: false } })
+  const answer = await feature.call('settingsSet', { provider: 'deepseek-official', model: 'deepseek-v4-flash' })
+  assert.equal(answer.ok, true, JSON.stringify(answer.error))
+  assert.equal(answer.value.settings.enabled, false)
+  const row = feature.row() as Record<string, any>
+  assert.equal(row.mcp.enabled, false)
+  assert.equal(row.mcp.provider, 'deepseek-official')
+  assert.equal(row.mcp.model, 'deepseek-v4-flash')
+  feature.dispose()
+})
+
+test('settingsSet refuses a non-boolean switch and an unchanged switch does not reload', async () => {
+  const feature = mountFeature({ settings: { enabled: true } })
+  for (const value of ['yes', 1, null]) {
+    const answer = await feature.call('settingsSet', { enabled: value })
+    assert.equal(answer.ok, false)
+    assert.equal(answer.error?.code, 'input/invalid')
+  }
+  assert.equal(feature.edits.length, 0)
+  const same = await feature.call('settingsSet', { enabled: true })
+  assert.equal(same.ok, true)
+  assert.equal(feature.edits.length, 0)
   feature.dispose()
 })
 
