@@ -12537,8 +12537,17 @@ async function cardState2(ctx, deps) {
     writable: editorOf2(ctx) !== void 0,
     settings: deps.settings(),
     server: deps.server(),
+    token: await tokenOf(deps),
     cleanup
   };
+}
+async function tokenOf(deps) {
+  try {
+    return await deps.token();
+  } catch (error) {
+    deps.logger.warn("mcp: cannot read the local token: %s", messageOf13(error));
+    return null;
+  }
 }
 async function cleanupRun(deps, payload) {
   const dryRun = payload.dryRun === void 0 ? false : typeof payload.dryRun === "boolean" ? payload.dryRun : invalid("dryRun must be true or false");
@@ -12633,13 +12642,14 @@ function editorOf2(ctx) {
   return service !== void 0 && typeof service.edit === "function" && typeof service.entries === "function" ? service : void 0;
 }
 function mergeSettings2(current, payload) {
+  const enabled = payload.enabled === void 0 ? current.enabled : asBoolean2(payload.enabled, "enabled");
   const provider = payload.provider === void 0 ? current.provider : text(payload.provider, "provider", MAX_ID);
   const model = payload.model === void 0 ? current.model : text(payload.model, "model", MAX_ID);
   const reasoningEffort = payload.reasoningEffort === void 0 ? current.reasoningEffort : text(payload.reasoningEffort, "reasoningEffort", MAX_EFFORT);
   if (provider.length > 0 !== model.length > 0) {
     throw new ProtocolError("input/invalid", "provider and model must be set together, or both cleared");
   }
-  return { enabled: current.enabled, provider, model, reasoningEffort };
+  return { enabled, provider, model, reasoningEffort };
 }
 function text(value, name2, max) {
   if (typeof value !== "string") throw new ProtocolError("input/invalid", `${name2} must be a string`);
@@ -12650,7 +12660,7 @@ function text(value, name2, max) {
   return trimmed;
 }
 function sameSettings2(left, right) {
-  return left.provider === right.provider && left.model === right.model && left.reasoningEffort === right.reasoningEffort;
+  return left.enabled === right.enabled && left.provider === right.provider && left.model === right.model && left.reasoningEffort === right.reasoningEffort;
 }
 function writeRow2(raw, settings) {
   const row = record2(raw);
@@ -12658,6 +12668,7 @@ function writeRow2(raw, settings) {
     ...row,
     mcp: {
       ...record2(row.mcp),
+      enabled: settings.enabled,
       provider: settings.provider,
       model: settings.model,
       reasoningEffort: settings.reasoningEffort
@@ -12737,6 +12748,7 @@ function mountMcpServer(ctx, config, deps) {
     reasoningEffort: config.reasoningEffort
   };
   const cleanupSettings = { ...config.cleanup };
+  let bearerToken = null;
   const sessionRegistry = new McpSessionRegistry(join9(dataDir, "sessions.json"));
   const registryReady = sessionRegistry.load().then(async () => {
     const settled = await sessionRegistry.reconcileRunning(Date.now());
@@ -12807,6 +12819,7 @@ function mountMcpServer(ctx, config, deps) {
     logger,
     settings: () => ({ ...settings }),
     applySettings: (next) => {
+      settings.enabled = next.enabled;
       settings.provider = next.provider;
       settings.model = next.model;
       settings.reasoningEffort = next.reasoningEffort;
@@ -12814,6 +12827,15 @@ function mountMcpServer(ctx, config, deps) {
     },
     catalog: () => sessionDriver.modelCatalog(),
     server: serverView,
+    token: async () => {
+      if (bearerToken !== null) return bearerToken;
+      try {
+        const stored = (await readFile5(tokenFile, "utf8")).trim();
+        if (stored.length > 0) bearerToken = stored;
+      } catch {
+      }
+      return bearerToken;
+    },
     cleanup: {
       state: cleanupState,
       applySettings: (next) => {
@@ -12879,6 +12901,7 @@ function mountMcpServer(ctx, config, deps) {
     await registryReady;
     await mkdir4(dataDir, { recursive: true });
     const token = await resolveToken(ctx, tokenFile, logger);
+    bearerToken = token;
     handler = createMcpFetchHandler({
       protocol,
       token,

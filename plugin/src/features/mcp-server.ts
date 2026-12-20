@@ -128,6 +128,8 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
     reasoningEffort: config.reasoningEffort,
   }
   const cleanupSettings = { ...config.cleanup }
+  /** The bearer token this process serves, once generated or read back from disk. */
+  let bearerToken: string | null = null
   const sessionRegistry = new McpSessionRegistry(join(dataDir, 'sessions.json'))
   // A task can only run in this process, so anything the previous process left
   // marked `running` is interrupted and must become cleanable.
@@ -214,6 +216,7 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
     logger,
     settings: () => ({ ...settings }),
     applySettings: (next) => {
+      settings.enabled = next.enabled
       settings.provider = next.provider
       settings.model = next.model
       settings.reasoningEffort = next.reasoningEffort
@@ -221,6 +224,18 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
     },
     catalog: () => sessionDriver.modelCatalog(),
     server: serverView,
+    token: async () => {
+      if (bearerToken !== null) return bearerToken
+      try {
+        // A mount that starts switched off still lets the card show the token an
+        // earlier run generated, so the client configuration can be prepared.
+        const stored = (await readFile(tokenFile, 'utf8')).trim()
+        if (stored.length > 0) bearerToken = stored
+      } catch {
+        // No token exists until the server is switched on for the first time.
+      }
+      return bearerToken
+    },
     cleanup: {
       state: cleanupState,
       applySettings: (next) => {
@@ -293,6 +308,7 @@ export function mountMcpServer(ctx: DshContext, config: McpConfig, deps: McpServ
     await registryReady
     await mkdir(dataDir, { recursive: true })
     const token = await resolveToken(ctx, tokenFile, logger)
+    bearerToken = token
     handler = createMcpFetchHandler({
       protocol,
       token,

@@ -22,10 +22,10 @@ Toàn bộ mã là TypeScript trong `src/`; `npm run build` tạo `dist/` mà Ho
 Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói đã kèm `dist/` nên máy cài không
 cần build:
 
-- **Tương thích** — bản `0.19.0` dành cho DSH `>=0.3.0-rc.4 <0.4.0` (đã kiểm chứng trên
+- **Tương thích** — bản `0.19.1` dành cho DSH `>=0.3.0-rc.4 <0.4.0` (đã kiểm chứng trên
   `0.3.0-rc.4`). Bản `0.18.0` trở về trước chỉ dành cho DSH `0.2.x`.
 - **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
-  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.19.0`.
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.19.1`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
@@ -953,10 +953,24 @@ Plugin có thể phơi DSH thành một **MCP server** để Claude Code, Codex,
 Google Antigravity… giao việc cho DSH. Mỗi task là một Session DSH thật, nên bạn **thấy và tiếp
 quản được trong GUI**. Server chỉ chạy trên loopback và **mặc định tắt**.
 
-### Bật
+### Bật, tắt và lấy token
 
-Thêm vào hàng `personal-hub` trong `$DSH_HOME/profiles/desktop/cordis.patch.yml` rồi reload/khởi
-động lại DSH:
+Mở **Plugins → hàng `personal-hub` → thẻ cấu hình → MCP server**. Thẻ có nút **Bật MCP server** /
+**Tắt MCP server**: bấm là plugin ghi `mcp.enabled` vào hàng `personal-hub` trong
+`$DSH_HOME/profiles/<profile>/cordis.patch.yml`, rồi Loader nạp lại hàng đó — bật thì mở listener
+loopback, tắt thì đóng listener và gỡ `endpoint.json`. Không cần sửa YAML hay tải lại DSH cho thao
+tác này. Khi server đang tắt, nút vẫn hiện (nếu profile sửa được từ giao diện) để bật lại; phần chọn
+model và dọn dẹp vẫn dùng được như trước.
+
+Khi server đã sinh token, ngay dưới nút là ô **Bearer token cục bộ** hiển thị nguyên token để chọn
+hoặc bấm **Sao chép token**. Token chỉ có giá trị cho endpoint loopback `127.0.0.1` của máy này; đừng
+chia sẻ hay commit nó. Nếu chưa từng bật server, thẻ ghi *Chưa có token cục bộ*; sau khi bật, token
+sinh một lần và được đọc lại từ tệp `token`, nên vẫn xem/copy được sau khi tắt server hay khởi động
+lại DSH.
+
+URL và token cũng nằm trong cùng thư mục dữ liệu. Muốn đặt sẵn cấu hình từ đầu (ví dụ khi cài mới,
+chưa có thẻ để bấm), thêm vào hàng `personal-hub` trong `cordis.patch.yml` rồi reload/khởi động lại
+DSH:
 
 ```yaml
 - id: personal-hub
@@ -1065,6 +1079,8 @@ Quy tắc an toàn:
   task đã giao.
 
 ### Nối client
+
+Lấy `url` và `token` từ thẻ MCP server (hoặc đọc `endpoint.json` và `token`), rồi đưa vào client:
 
 ```jsonc
 // Claude Code — .mcp.json (HTTP)
