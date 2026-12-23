@@ -10,6 +10,15 @@
 import { CommandError } from './git-run.ts'
 import { resolveDefaultBase } from './worktree.ts'
 import {
+  credentialFingerprint,
+  GitHubQuota,
+  githubRetryAt,
+  headerOf,
+  isGitHubRateLimited,
+  RateLimitGate,
+  RateLimitPaused,
+} from './forge-limits.ts'
+import {
   describeChecks,
   describeGitLabPipeline,
   gitlabDiffStats,
@@ -331,11 +340,22 @@ export interface CreateForgeOptions {
   env?: Record<string, string | undefined>
 }
 
+/** How long a last-good answer may stand in for a failed refresh of transient cause. */
+const STALE_FALLBACK_MS = 10 * 60_000
+/** How long a GitHub ETag may be revalidated before it is fetched again. */
+const VALIDATOR_TTL_MS = 60 * 60_000
+/** Most ETag validators kept at once; the oldest is dropped first. */
+const VALIDATOR_LIMIT = 256
+
 /** GraphQL-flavoured JSON from `gh` is parsed here; REST answers are mapped into the same shape. */
 export function createForge({ runner, config, logger, resolveToken, resolveGitLabToken, env = process.env }: CreateForgeOptions): Forge {
   const cache = new Map<string, { at: number; value: unknown }>()
   const inflight = new Map<string, Promise<unknown>>()
   const probes = new Map<string, { at: number; value: ProbeResult }>()
+  const rateLimits = new RateLimitGate()
+  const githubQuota = new GitHubQuota()
+  /** GitHub ETag and raw body, keyed by credential scope and REST path. */
+  const validators = new Map<string, { etag: string; body: string; at: number }>()
 
   const ttl = Math.max(0, Number(config.cacheMs) || 0)
   const providerChoice = String(config.forge ?? 'auto')
@@ -360,6 +380,41 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
       ...(options.env === undefined ? {} : { env: options.env }),
       ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
     })
+  }
+
+  /** Local clock time a rate-limited request may resume. */
+  function retryTime(retryAt: number | undefined): string {
+    if (retryAt === undefined || !Number.isFinite(retryAt)) return ''
+    const time = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(retryAt))
+    return ` lúc ${time}`
+  }
+
+  /** One rate-limit failure the panel can show, with the retry instant when known. */
+  function rateLimitedError(hostLabel: string, retryAt: number | undefined): CommandError {
+    const when = retryTime(retryAt)
+    const message = when.length > 0
+      ? `${hostLabel} tạm giới hạn lượt gọi, thử lại${when}`
+      : `${hostLabel} tạm giới hạn lượt gọi, thử lại sau ít phút`
+    return new CommandError('forge/rate-limited', message, retryAt === undefined ? {} : { retryAt })
+  }
+
+  /**
+   * Reserve a code-host request, turning an active pause into the panel's error.
+   * @param key provider, host, and credential scope.
+   * @param interactive whether a user action may pass a pause from background reads.
+   */
+  function beginLimit(key: string, interactive: boolean): number {
+    try {
+      return rateLimits.check(key, { allowPaused: interactive })
+    } catch (error) {
+      if (error instanceof RateLimitPaused) throw rateLimitedError('GitHub', error.retryAt)
+      throw error
+    }
+  }
+
+  /** The pause key of one signed-in GitHub CLI account. */
+  function githubCliKey(info: Pick<ForgeCliDescription, 'cli' | 'login'>): string {
+    return `github|cli:${info.cli}|${info.login ?? ''}`
   }
 
   /** Normalize a configured or remote host to the form the APIs compare. */
@@ -617,11 +672,23 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
       const pending = inflight.get(key)
       if (pending !== undefined) return await (pending as Promise<T>)
     }
-    const promise = produce().then((value) => {
+    let promise: Promise<T>
+    promise = produce().then((value) => {
       cache.set(key, { at: Date.now(), value })
       return value
+    }).catch((error: unknown) => {
+      // A rate limit or a lost connection must not blank a panel that showed
+      // recent data. T3 Code keeps the last good answer for ten minutes too.
+      const hit = cache.get(key)
+      const transient = error instanceof CommandError
+        && (error.code === 'forge/rate-limited' || error.code === 'forge/offline')
+      if (hit !== undefined && transient && Date.now() - hit.at <= STALE_FALLBACK_MS) {
+        logger.warn('git: serving recent %s after %s', key, messageOf(error))
+        return hit.value as T
+      }
+      throw error
     }).finally(() => {
-      inflight.delete(key)
+      if (inflight.get(key) === promise) inflight.delete(key)
     })
     inflight.set(key, promise)
     return await promise
@@ -629,13 +696,30 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
 
   /**
    * Run one `gh` command and read its JSON answer.
-   * @param program CLI to run.
+   * @param info the signed-in GitHub CLI.
    * @param args arguments.
    * @param options run options.
    */
-  async function ghJson(program: string, args: string[], options: { cwd: string; signal?: AbortSignal }): Promise<unknown> {
+  async function ghJson(
+    info: Pick<ForgeCliDescription, 'cli' | 'login'>,
+    args: string[],
+    options: { cwd: string; signal?: AbortSignal; interactive?: boolean },
+  ): Promise<unknown> {
+    const program = info.cli
+    const key = githubCliKey(info)
+    const lease = beginLimit(key, options.interactive === true)
     const result = await exec(program, args, { cwd: options.cwd, signal: options.signal })
-    if (result.code !== 0) throw ghFailure(result.stderr, program)
+    if (result.code !== 0) {
+      const error = ghFailure(result.stderr, program)
+      if (error.code === 'forge/rate-limited') {
+        // `gh` does not expose the reset headers here; the shared gate supplies
+        // exponential backoff and keeps the next background poll off the API.
+        const retryAt = rateLimits.recordRateLimit(key, lease)
+        throw rateLimitedError('GitHub', retryAt)
+      }
+      throw error
+    }
+    rateLimits.recordSuccess(key, lease)
     const text = result.stdout.trim()
     if (text.length === 0) return []
     try {
@@ -805,34 +889,115 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
 
   /**
    * Read a GitHub REST resource.
+   *
+   * Reads remember the answer's ETag and send it back as `If-None-Match`, so an
+   * unchanged resource returns 304 and spends no primary quota. A rate-limit or
+   * low-quota answer pauses later background reads before they reach GitHub.
    * @param path API path beginning with `/`.
    * @param options request options.
    */
-  async function rest(path: string, options: { signal?: AbortSignal; allow404?: boolean } = {}): Promise<unknown> {
+  async function rest(
+    path: string,
+    options: { signal?: AbortSignal; allow404?: boolean; interactive?: boolean } = {},
+  ): Promise<unknown> {
+    const interactive = options.interactive === true
+    const value = await token()
+    const scope = credentialFingerprint(value)
+    const key = `github|api.github.com|${scope}`
+    const lease = beginLimit(key, interactive)
     const headers: Record<string, string> = {
       accept: 'application/vnd.github+json',
       'user-agent': 'dsh-personal-hub',
       'x-github-api-version': '2022-11-28',
     }
-    const value = await token()
     if (value.length > 0) headers.authorization = `Bearer ${value}`
+    const validatorKey = `${scope}\0${path}`
+    const cachedValidator = validators.get(validatorKey)
+    if (cachedValidator !== undefined && Date.now() - cachedValidator.at > VALIDATOR_TTL_MS) {
+      validators.delete(validatorKey)
+    }
+    const previous = validators.get(validatorKey)
+    if (previous !== undefined) headers['if-none-match'] = previous.etag
     let response: Response
     try {
+      githubQuota.admit(key, 'core', { allowReserve: interactive })
       response = await fetch(`https://api.github.com${path}`, { headers, ...(options.signal === undefined ? {} : { signal: options.signal }) })
     } catch (error) {
+      if (error instanceof RateLimitPaused) throw rateLimitedError('GitHub', error.retryAt)
+      if (options.signal?.aborted === true) throw error
       throw new CommandError('forge/offline', `Không gọi được GitHub: ${messageOf(error)}`)
+    }
+    githubQuota.observe(key, response.headers)
+    const remaining = headerOf(response.headers, 'x-ratelimit-remaining')
+    if (response.status === 403 || response.status === 429) {
+      // Secondary limits can arrive as a bare 403; only their body names them.
+      const body = response.status === 403 && remaining?.trim() !== '0'
+        ? await response.text().catch(() => '')
+        : ''
+      if (isGitHubRateLimited({ status: response.status, remaining, body })) {
+        const retryAt = rateLimits.recordRateLimit(key, lease, githubRetryAt(response.headers, Date.now()))
+        throw rateLimitedError('GitHub', retryAt)
+      }
     }
     if (response.status === 404) {
       if (options.allow404 === true) return undefined
       throw new CommandError('forge/unknown-repository', 'Không thấy kho mã trên GitHub')
     }
     if (response.status === 401) throw new CommandError('forge/not-signed-in', 'Token GitHub không hợp lệ')
-    if (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') {
-      throw new CommandError('forge/rate-limited', 'GitHub tạm giới hạn lượt gọi, thử lại sau ít phút')
+    if (response.status === 304) {
+      if (previous === undefined) throw new CommandError('forge/failed', 'GitHub trả về HTTP 304')
+      rateLimits.recordSuccess(key, lease)
+      // Writing the entry back keeps a validator alive for as long as it is polled.
+      validators.delete(validatorKey)
+      validators.set(validatorKey, {
+        etag: headerOf(response.headers, 'etag') ?? previous.etag,
+        body: previous.body,
+        at: Date.now(),
+      })
+      return parseRestJson(previous.body)
     }
     if (!response.ok) throw new CommandError('forge/failed', `GitHub trả về HTTP ${response.status}`)
-    const payload: unknown = await response.json()
+    rateLimits.recordSuccess(key, lease)
+    const body = await response.text()
+    const payload = parseRestJson(body)
+    const etag = headerOf(response.headers, 'etag')?.trim()
+    if (etag !== undefined && etag.length > 0) {
+      if (validators.size >= VALIDATOR_LIMIT) {
+        const oldest = validators.keys().next().value
+        if (oldest !== undefined) validators.delete(oldest)
+      }
+      validators.set(validatorKey, { etag, body, at: Date.now() })
+    } else {
+      validators.delete(validatorKey)
+    }
     return payload
+  }
+
+  /** Decode one GitHub REST body, reporting malformed JSON as a stable failure. */
+  function parseRestJson(body: string): unknown {
+    if (body.trim().length === 0) return undefined
+    try {
+      return JSON.parse(body) as unknown
+    } catch {
+      throw new CommandError('forge/failed', 'GitHub trả về dữ liệu không đọc được')
+    }
+  }
+
+  /**
+   * Read one optional GitHub sub-resource without hiding a rate limit or an
+   * expired sign-in, so the caller can fall back to its last good full answer.
+   */
+  async function restOptional(path: string, options: { signal?: AbortSignal; interactive?: boolean }): Promise<unknown> {
+    try {
+      return await rest(path, { ...options, allow404: true })
+    } catch (error) {
+      if (
+        error instanceof CommandError
+        && (error.code === 'forge/rate-limited' || error.code === 'forge/not-signed-in' || error.code === 'forge/offline')
+      ) throw error
+      logger.warn('git: GitHub sub-resource %s failed: %s', path, messageOf(error))
+      return []
+    }
   }
 
   /**
@@ -852,7 +1017,7 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
         return { ...info, pulls }
       }
       if (info.backend === 'cli') {
-        const raw = await ghJson(info.cli, [
+        const raw = await ghJson(info, [
           'pr',
           'list',
           '--repo',
@@ -863,11 +1028,11 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
           String(limit),
           '--json',
           PULL_FIELDS,
-        ], { cwd: root, signal })
+        ], { cwd: root, signal, interactive: refresh })
         return { ...info, pulls: asArray(raw).map(normalizePull) }
       }
       const query = state === 'merged' ? 'closed' : state === 'all' ? 'all' : state
-      const raw = await rest(`/repos/${remote.slug}/pulls?state=${query}&per_page=${limit}&sort=updated&direction=desc`, { signal })
+      const raw = await rest(`/repos/${remote.slug}/pulls?state=${query}&per_page=${limit}&sort=updated&direction=desc`, { signal, interactive: refresh })
       let pulls = asArray(raw).map(restPull).map(normalizePull)
       if (state === 'merged') pulls = pulls.filter((pull) => pull.state === 'merged')
       return { ...info, checksUnavailable: true, pulls }
@@ -936,7 +1101,7 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
         }
       }
       if (info.backend === 'cli') {
-        const raw = await ghJson(info.cli, [
+        const raw = await ghJson(info, [
           'pr',
           'view',
           String(number),
@@ -944,7 +1109,7 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
           String(remote.slug),
           '--json',
           PULL_DETAIL_FIELDS,
-        ], { cwd: root, signal })
+        ], { cwd: root, signal, interactive: refresh })
         const node = asRecord(raw)
         return {
           ...info,
@@ -963,10 +1128,10 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
           }),
         }
       }
-      const node = asRecord(await rest(`/repos/${remote.slug}/pulls/${number}`, { signal }))
+      const node = asRecord(await rest(`/repos/${remote.slug}/pulls/${number}`, { signal, interactive: refresh }))
       const [reviews, comments] = await Promise.all([
-        rest(`/repos/${remote.slug}/pulls/${number}/reviews?per_page=30`, { signal, allow404: true }).catch(() => []),
-        rest(`/repos/${remote.slug}/issues/${number}/comments?per_page=50`, { signal, allow404: true }).catch(() => []),
+        restOptional(`/repos/${remote.slug}/pulls/${number}/reviews?per_page=30`, { signal, interactive: refresh }),
+        restOptional(`/repos/${remote.slug}/issues/${number}/comments?per_page=50`, { signal, interactive: refresh }),
       ])
       const pull = normalizePull(restPull(node))
       return {
@@ -1002,7 +1167,7 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
         return { ...info, pull: preferred ?? null }
       }
       if (info.backend === 'cli') {
-        const raw = await ghJson(info.cli, [
+        const raw = await ghJson(info, [
           'pr',
           'list',
           '--repo',
@@ -1015,12 +1180,12 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
           '5',
           '--json',
           PULL_FIELDS,
-        ], { cwd: root, signal })
+        ], { cwd: root, signal, interactive: refresh })
         const pulls = asArray(raw).map(normalizePull)
         const preferred = pulls.find((pull) => pull.state === 'open') ?? pulls.find((pull) => pull.state === 'draft') ?? pulls[0]
         return { ...info, pull: preferred ?? null }
       }
-      const raw = await rest(`/repos/${remote.slug}/pulls?state=all&head=${encodeURIComponent(`${remote.owner}:${branch}`)}&per_page=5`, { signal })
+      const raw = await rest(`/repos/${remote.slug}/pulls?state=all&head=${encodeURIComponent(`${remote.owner}:${branch}`)}&per_page=5`, { signal, interactive: refresh })
       const pulls = asArray(raw).map(restPull).map(normalizePull)
       const preferred = pulls.find((pull) => pull.state === 'open') ?? pulls[0]
       return { ...info, pull: preferred ?? null }
@@ -1047,7 +1212,7 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
         return { ...info, issues: asArray(raw).map(normalizeGitLabIssue) }
       }
       if (info.backend === 'cli') {
-        const raw = await ghJson(info.cli, [
+        const raw = await ghJson(info, [
           'issue',
           'list',
           '--repo',
@@ -1058,10 +1223,10 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
           String(limit),
           '--json',
           ISSUE_FIELDS,
-        ], { cwd: root, signal })
+        ], { cwd: root, signal, interactive: refresh })
         return { ...info, issues: asArray(raw).map(normalizeIssue) }
       }
-      const raw = await rest(`/repos/${remote.slug}/issues?state=${state}&per_page=${limit}&sort=updated&direction=desc`, { signal })
+      const raw = await rest(`/repos/${remote.slug}/issues?state=${state}&per_page=${limit}&sort=updated&direction=desc`, { signal, interactive: refresh })
       return { ...info, issues: asArray(raw).filter((item) => (item as Record<string, unknown> | null)?.pull_request === undefined).map(restIssue).map(normalizeIssue) }
     })
   }
@@ -1087,7 +1252,7 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
         }
       }
       if (info.backend === 'cli') {
-        const raw = await ghJson(info.cli, [
+        const raw = await ghJson(info, [
           'issue',
           'view',
           String(number),
@@ -1095,7 +1260,7 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
           String(remote.slug),
           '--json',
           ISSUE_DETAIL_FIELDS,
-        ], { cwd: root, signal })
+        ], { cwd: root, signal, interactive: refresh })
         const node = asRecord(raw)
         return {
           ...info,
@@ -1104,8 +1269,8 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
           comments: asArray(node.comments).map(normalizeComment),
         }
       }
-      const node = asRecord(await rest(`/repos/${remote.slug}/issues/${number}`, { signal }))
-      const comments = await rest(`/repos/${remote.slug}/issues/${number}/comments?per_page=50`, { signal, allow404: true }).catch(() => [])
+      const node = asRecord(await rest(`/repos/${remote.slug}/issues/${number}`, { signal, interactive: refresh }))
+      const comments = await restOptional(`/repos/${remote.slug}/issues/${number}/comments?per_page=50`, { signal, interactive: refresh })
       return {
         ...info,
         issue: normalizeIssue(restIssue(node)),
@@ -1126,16 +1291,22 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
     body: Record<string, unknown> | undefined,
     options: { signal?: AbortSignal; method?: 'POST' | 'PUT' | 'DELETE' } = {},
   ): Promise<Record<string, unknown>> {
+    const value = await token()
+    const scope = credentialFingerprint(value)
+    const key = `github|api.github.com|${scope}`
+    // A write is a user action: it can spend the quota reserved for interactive
+    // requests, but a known primary exhaustion still pauses it.
+    const lease = beginLimit(key, true)
     const headers: Record<string, string> = {
       accept: 'application/vnd.github+json',
       'content-type': 'application/json',
       'user-agent': 'dsh-personal-hub',
       'x-github-api-version': '2022-11-28',
     }
-    const value = await token()
     if (value.length > 0) headers.authorization = `Bearer ${value}`
     let response: Response
     try {
+      githubQuota.admit(key, 'core', { allowReserve: true })
       response = await fetch(`https://api.github.com${path}`, {
         method: options.method ?? 'POST',
         headers,
@@ -1143,7 +1314,19 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       })
     } catch (error) {
+      if (error instanceof RateLimitPaused) throw rateLimitedError('GitHub', error.retryAt)
       throw new CommandError('forge/offline', `Không gọi được GitHub: ${messageOf(error)}`)
+    }
+    githubQuota.observe(key, response.headers)
+    const remaining = headerOf(response.headers, 'x-ratelimit-remaining')
+    if (response.status === 403 || response.status === 429) {
+      const detail = response.status === 403 && remaining?.trim() !== '0'
+        ? await response.text().catch(() => '')
+        : ''
+      if (isGitHubRateLimited({ status: response.status, remaining, body: detail })) {
+        const retryAt = rateLimits.recordRateLimit(key, lease, githubRetryAt(response.headers, Date.now()))
+        throw rateLimitedError('GitHub', retryAt)
+      }
     }
     if (response.status === 401) throw new CommandError('forge/not-signed-in', 'Token GitHub không hợp lệ')
     if (response.status === 405) {
@@ -1157,6 +1340,7 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
       throw new CommandError('pr/rejected', 'GitHub từ chối yêu cầu', { detail: detail.slice(0, 2000) })
     }
     if (!response.ok) throw new CommandError('forge/failed', `GitHub trả về HTTP ${response.status}`)
+    rateLimits.recordSuccess(key, lease)
     if (response.status === 204) return {}
     const text = await response.text().catch(() => '')
     if (text.trim().length === 0) return {}
@@ -1214,6 +1398,8 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
     }
     if (info.backend === 'cli') {
       const program = info.cli
+      const key = githubCliKey(info)
+      const lease = beginLimit(key, true)
       const result = await exec(program, [
         'pr', 'create',
         '--repo', String(remote.slug),
@@ -1222,7 +1408,14 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
         '--title', title,
         '--body', body,
       ], { cwd: root, signal })
-      if (result.code !== 0) throw ghFailure(result.stderr, program)
+      if (result.code !== 0) {
+        const error = ghFailure(result.stderr, program)
+        if (error.code === 'forge/rate-limited') {
+          throw rateLimitedError('GitHub', rateLimits.recordRateLimit(key, lease))
+        }
+        throw error
+      }
+      rateLimits.recordSuccess(key, lease)
       const url = firstUrl(result.stdout) ?? firstUrl(result.stderr) ?? ''
       return {
         number: numberFromUrl(url),
@@ -1288,19 +1481,28 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
     if (info.backend === 'cli') {
       const program = info.cli
       const flag = method === 'merge' ? '--merge' : method === 'squash' ? '--squash' : '--rebase'
+      const key = githubCliKey(info)
+      const lease = beginLimit(key, true)
       const result = await exec(program, [
         'pr', 'merge', String(number),
         '--repo', String(remote.slug),
         flag,
       ], { cwd: root, signal })
-      if (result.code !== 0) throw ghMergeFailure(result.stderr, program)
+      if (result.code !== 0) {
+        const error = ghMergeFailure(result.stderr, program)
+        if (error.code === 'forge/rate-limited') {
+          throw rateLimitedError('GitHub', rateLimits.recordRateLimit(key, lease))
+        }
+        throw error
+      }
+      rateLimits.recordSuccess(key, lease)
       // A merge queue or an auto-merge can accept the request without merging
       // yet, so the state is read back instead of assumed.
-      const view = asRecord(await ghJson(program, [
+      const view = asRecord(await ghJson(info, [
         'pr', 'view', String(number),
         '--repo', String(remote.slug),
         '--json', 'state,mergedAt,url,mergeCommit,headRefName',
-      ], { cwd: root, signal }))
+      ], { cwd: root, signal, interactive: true }))
       const state = normalizePull(view).state
       const merged = typeof view.mergedAt === 'string' && view.mergedAt.length > 0
       let branchDeleted: boolean | null = deleteBranch === true ? false : null
@@ -1323,7 +1525,7 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
     let url = `https://github.com/${String(remote.slug ?? '')}/pull/${number}`
     let head = ''
     if (deleteBranch === true) {
-      const pull = asRecord(await rest(`/repos/${remote.slug}/pulls/${number}`, { signal }))
+      const pull = asRecord(await rest(`/repos/${remote.slug}/pulls/${number}`, { signal, interactive: true }))
       url = String(pull.html_url ?? url)
       const ref = asRecord(pull.head).ref
       if (typeof ref === 'string') head = ref
@@ -1416,7 +1618,7 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
       }
     }
     if (info.backend === 'cli') {
-      const raw = await ghJson(info.cli, [
+      const raw = await ghJson(info, [
         'pr',
         'view',
         String(number),

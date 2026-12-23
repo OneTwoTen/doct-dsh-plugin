@@ -31,7 +31,8 @@ export function IssuesView(props: IssuesViewProps): ReturnType<typeof h> {
       sessionId: props.sessionId,
       cwd: props.cwd || undefined,
       state: props.filter,
-      limit: 30,
+      // Same page size as the tab counters, so both read one cached GitHub answer.
+      limit: 50,
     }),
     [props.sessionId, props.cwd, props.filter, props.revision],
   )

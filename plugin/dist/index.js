@@ -3759,6 +3759,148 @@ import { realpathSync } from "node:fs";
 import { realpath as realpath4, rm as rm2, stat as stat7 } from "node:fs/promises";
 import { isAbsolute as isAbsolute4, join as join8, relative as relative4, resolve as resolve8 } from "node:path";
 
+// src/lib/forge-limits.ts
+import { createHash } from "node:crypto";
+var FALLBACK_COOLDOWN_MS = 3e4;
+var MAX_FALLBACK_COOLDOWN_MS = 15 * 6e4;
+var RESERVE_RATIO = 0.1;
+var RateLimitPaused = class extends Error {
+  retryAt;
+  constructor(retryAt) {
+    super("The code host is temporarily rate limited");
+    this.name = "RateLimitPaused";
+    this.retryAt = retryAt;
+  }
+};
+function headerOf(headers, name2) {
+  if (headers === null || headers === void 0 || typeof headers.get !== "function") return null;
+  const value = headers.get(name2);
+  return typeof value === "string" ? value : null;
+}
+function retryAtFromHeader(value, now) {
+  if (value === null || value === void 0) return void 0;
+  const normalized = value.trim();
+  if (normalized.length === 0) return void 0;
+  if (/^\d+$/u.test(normalized)) {
+    const retryAt2 = now + Number(normalized) * 1e3;
+    return Number.isSafeInteger(retryAt2) ? retryAt2 : void 0;
+  }
+  const retryAt = Date.parse(normalized);
+  return Number.isFinite(retryAt) && retryAt > now ? retryAt : void 0;
+}
+function isGitHubRateLimited(input) {
+  const { status } = input;
+  const remaining = String(input.remaining ?? "").trim();
+  if (status === 429) return true;
+  if (status !== 403) return false;
+  return remaining === "0" || /rate limit|abuse detection mechanism/i.test(String(input.body ?? ""));
+}
+function githubRetryAt(headers, now) {
+  const fromRetryAfter = retryAtFromHeader(headerOf(headers, "retry-after"), now);
+  if (fromRetryAfter !== void 0) return fromRetryAfter;
+  const raw = headerOf(headers, "x-ratelimit-reset");
+  if (raw === null || raw.trim().length === 0) return void 0;
+  const seconds = Number(raw);
+  const retryAt = seconds * 1e3;
+  return Number.isFinite(retryAt) && retryAt > now ? retryAt : void 0;
+}
+function credentialFingerprint(value) {
+  return createHash("sha256").update(value).digest("hex").slice(0, 16);
+}
+function fallbackCooldownMs(attempt) {
+  return Math.min(FALLBACK_COOLDOWN_MS * 2 ** Math.max(0, attempt - 1), MAX_FALLBACK_COOLDOWN_MS);
+}
+var RateLimitGate = class {
+  entries = /* @__PURE__ */ new Map();
+  /**
+   * Reserve a lease for one request.
+   * @param key provider, host, and credential scope.
+   * @param options interactive requests may pass an active pause.
+   * @param now current epoch milliseconds.
+   * @throws RateLimitPaused when a background request is not allowed through yet.
+   */
+  check(key, options = {}, now = Date.now()) {
+    const entry = this.entries.get(key);
+    if (entry !== void 0 && entry.retryAt > now && options.allowPaused !== true) {
+      throw new RateLimitPaused(entry.retryAt);
+    }
+    return entry?.generation ?? 0;
+  }
+  /**
+   * Record one rate-limit refusal and return the pause end that now applies.
+   * @param key provider, host, and credential scope.
+   * @param lease value returned by {@link check}.
+   * @param retryAt retry time named by the host, when it named one.
+   * @param now current epoch milliseconds.
+   */
+  recordRateLimit(key, lease, retryAt, now = Date.now()) {
+    const previous = this.entries.get(key);
+    if (previous !== void 0 && previous.generation > lease) {
+      if (previous.retryAt <= now && (retryAt === void 0 || retryAt <= now)) return previous.retryAt;
+      const extended = retryAt !== void 0 && retryAt > previous.retryAt ? retryAt : previous.retryAt;
+      if (extended === previous.retryAt) return previous.retryAt;
+      this.entries.set(key, { ...previous, retryAt: extended });
+      return extended;
+    }
+    const attempt = (previous?.attempt ?? 0) + 1;
+    const proposed = retryAt !== void 0 && retryAt > now ? retryAt : now + fallbackCooldownMs(attempt);
+    const effective = previous !== void 0 && previous.retryAt > now ? Math.max(previous.retryAt, proposed) : proposed;
+    this.entries.set(key, {
+      attempt,
+      generation: Math.max(previous?.generation ?? 0, lease) + 1,
+      retryAt: effective
+    });
+    return effective;
+  }
+  /**
+   * Record one successful request. Only the generation that owns the entry may
+   * reset the fallback attempts, and never while a pause is still active.
+   * @param key provider, host, and credential scope.
+   * @param lease value returned by {@link check}.
+   * @param now current epoch milliseconds.
+   */
+  recordSuccess(key, lease, now = Date.now()) {
+    const previous = this.entries.get(key);
+    if (previous === void 0 || previous.generation !== lease || previous.retryAt > now) return;
+    this.entries.set(key, { attempt: 0, generation: previous.generation, retryAt: 0 });
+  }
+};
+var GitHubQuota = class {
+  snapshots = /* @__PURE__ */ new Map();
+  /**
+   * Remember the quota headers of one answer.
+   * @param scope host and credential key.
+   * @param headers response headers.
+   */
+  observe(scope, headers) {
+    const resource = (headerOf(headers, "x-ratelimit-resource") ?? "").trim();
+    const limit = Number(headerOf(headers, "x-ratelimit-limit"));
+    const remaining = Number(headerOf(headers, "x-ratelimit-remaining"));
+    const reset = Number(headerOf(headers, "x-ratelimit-reset"));
+    if (resource.length === 0 || !Number.isFinite(limit) || limit <= 0 || !Number.isFinite(remaining) || remaining < 0 || !Number.isFinite(reset) || reset <= 0) return;
+    const key = `${scope}\0${resource}`;
+    const snapshot = { limit, remaining, resetAtMs: reset * 1e3 };
+    const previous = this.snapshots.get(key);
+    if (previous !== void 0 && snapshot.resetAtMs < previous.resetAtMs) return;
+    this.snapshots.set(key, snapshot);
+  }
+  /**
+   * Refuse a request that would dip into the reserved quota.
+   * @param scope host and credential key.
+   * @param resource GitHub quota resource, `core` for REST.
+   * @param options interactive requests may spend the reserve down to one request.
+   * @param now current epoch milliseconds.
+   * @throws RateLimitPaused until the reported reset.
+   */
+  admit(scope, resource, options = {}, now = Date.now()) {
+    const snapshot = this.snapshots.get(`${scope}\0${resource}`);
+    if (snapshot === void 0 || snapshot.resetAtMs <= now) return;
+    const floor = options.allowReserve === true ? 1 : snapshot.limit * RESERVE_RATIO;
+    if (snapshot.remaining >= floor) return;
+    throw new RateLimitPaused(snapshot.resetAtMs);
+  }
+};
+
 // src/lib/forge-core.ts
 var CHECK_OUTCOMES = /* @__PURE__ */ new Set(["success", "failure", "pending", "cancelled", "neutral"]);
 function asRecord2(value) {
@@ -4138,10 +4280,16 @@ var PULL_FIELDS = [
 var PULL_DETAIL_FIELDS = `${PULL_FIELDS},body,reviews,files`;
 var ISSUE_FIELDS = ["number", "title", "state", "url", "author", "createdAt", "updatedAt", "closedAt", "labels", "comments"].join(",");
 var ISSUE_DETAIL_FIELDS = `${ISSUE_FIELDS},body`;
+var STALE_FALLBACK_MS = 10 * 6e4;
+var VALIDATOR_TTL_MS = 60 * 6e4;
+var VALIDATOR_LIMIT = 256;
 function createForge({ runner, config, logger, resolveToken: resolveToken2, resolveGitLabToken, env = process.env }) {
   const cache = /* @__PURE__ */ new Map();
   const inflight = /* @__PURE__ */ new Map();
   const probes = /* @__PURE__ */ new Map();
+  const rateLimits = new RateLimitGate();
+  const githubQuota = new GitHubQuota();
+  const validators = /* @__PURE__ */ new Map();
   const ttl = Math.max(0, Number(config.cacheMs) || 0);
   const providerChoice = String(config.forge ?? "auto");
   let tokenCache;
@@ -4154,6 +4302,27 @@ function createForge({ runner, config, logger, resolveToken: resolveToken2, reso
       ...options.env === void 0 ? {} : { env: options.env },
       ...options.stdin === void 0 ? {} : { stdin: options.stdin }
     });
+  }
+  function retryTime(retryAt) {
+    if (retryAt === void 0 || !Number.isFinite(retryAt)) return "";
+    const time = new Intl.DateTimeFormat("vi-VN", { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(retryAt));
+    return ` l\xFAc ${time}`;
+  }
+  function rateLimitedError(hostLabel, retryAt) {
+    const when = retryTime(retryAt);
+    const message3 = when.length > 0 ? `${hostLabel} t\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi, th\u1EED l\u1EA1i${when}` : `${hostLabel} t\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi, th\u1EED l\u1EA1i sau \xEDt ph\xFAt`;
+    return new CommandError("forge/rate-limited", message3, retryAt === void 0 ? {} : { retryAt });
+  }
+  function beginLimit(key, interactive) {
+    try {
+      return rateLimits.check(key, { allowPaused: interactive });
+    } catch (error) {
+      if (error instanceof RateLimitPaused) throw rateLimitedError("GitHub", error.retryAt);
+      throw error;
+    }
+  }
+  function githubCliKey(info) {
+    return `github|cli:${info.cli}|${info.login ?? ""}`;
   }
   function normalizedHost(value) {
     const raw = String(value ?? "").trim();
@@ -4346,18 +4515,38 @@ ${status.stderr}`;
       const pending = inflight.get(key);
       if (pending !== void 0) return await pending;
     }
-    const promise = produce().then((value) => {
+    let promise;
+    promise = produce().then((value) => {
       cache.set(key, { at: Date.now(), value });
       return value;
+    }).catch((error) => {
+      const hit = cache.get(key);
+      const transient = error instanceof CommandError && (error.code === "forge/rate-limited" || error.code === "forge/offline");
+      if (hit !== void 0 && transient && Date.now() - hit.at <= STALE_FALLBACK_MS) {
+        logger.warn("git: serving recent %s after %s", key, messageOf4(error));
+        return hit.value;
+      }
+      throw error;
     }).finally(() => {
-      inflight.delete(key);
+      if (inflight.get(key) === promise) inflight.delete(key);
     });
     inflight.set(key, promise);
     return await promise;
   }
-  async function ghJson(program, args, options) {
+  async function ghJson(info, args, options) {
+    const program = info.cli;
+    const key = githubCliKey(info);
+    const lease = beginLimit(key, options.interactive === true);
     const result = await exec(program, args, { cwd: options.cwd, signal: options.signal });
-    if (result.code !== 0) throw ghFailure(result.stderr, program);
+    if (result.code !== 0) {
+      const error = ghFailure(result.stderr, program);
+      if (error.code === "forge/rate-limited") {
+        const retryAt = rateLimits.recordRateLimit(key, lease);
+        throw rateLimitedError("GitHub", retryAt);
+      }
+      throw error;
+    }
+    rateLimits.recordSuccess(key, lease);
     const text3 = result.stdout.trim();
     if (text3.length === 0) return [];
     try {
@@ -4484,30 +4673,90 @@ ${status.stderr}`;
     }
   }
   async function rest(path, options = {}) {
+    const interactive = options.interactive === true;
+    const value = await token();
+    const scope = credentialFingerprint(value);
+    const key = `github|api.github.com|${scope}`;
+    const lease = beginLimit(key, interactive);
     const headers = {
       accept: "application/vnd.github+json",
       "user-agent": "dsh-personal-hub",
       "x-github-api-version": "2022-11-28"
     };
-    const value = await token();
     if (value.length > 0) headers.authorization = `Bearer ${value}`;
+    const validatorKey = `${scope}\0${path}`;
+    const cachedValidator = validators.get(validatorKey);
+    if (cachedValidator !== void 0 && Date.now() - cachedValidator.at > VALIDATOR_TTL_MS) {
+      validators.delete(validatorKey);
+    }
+    const previous = validators.get(validatorKey);
+    if (previous !== void 0) headers["if-none-match"] = previous.etag;
     let response;
     try {
+      githubQuota.admit(key, "core", { allowReserve: interactive });
       response = await fetch(`https://api.github.com${path}`, { headers, ...options.signal === void 0 ? {} : { signal: options.signal } });
     } catch (error) {
+      if (error instanceof RateLimitPaused) throw rateLimitedError("GitHub", error.retryAt);
+      if (options.signal?.aborted === true) throw error;
       throw new CommandError("forge/offline", `Kh\xF4ng g\u1ECDi \u0111\u01B0\u1EE3c GitHub: ${messageOf4(error)}`);
+    }
+    githubQuota.observe(key, response.headers);
+    const remaining = headerOf(response.headers, "x-ratelimit-remaining");
+    if (response.status === 403 || response.status === 429) {
+      const body2 = response.status === 403 && remaining?.trim() !== "0" ? await response.text().catch(() => "") : "";
+      if (isGitHubRateLimited({ status: response.status, remaining, body: body2 })) {
+        const retryAt = rateLimits.recordRateLimit(key, lease, githubRetryAt(response.headers, Date.now()));
+        throw rateLimitedError("GitHub", retryAt);
+      }
     }
     if (response.status === 404) {
       if (options.allow404 === true) return void 0;
       throw new CommandError("forge/unknown-repository", "Kh\xF4ng th\u1EA5y kho m\xE3 tr\xEAn GitHub");
     }
     if (response.status === 401) throw new CommandError("forge/not-signed-in", "Token GitHub kh\xF4ng h\u1EE3p l\u1EC7");
-    if (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0") {
-      throw new CommandError("forge/rate-limited", "GitHub t\u1EA1m gi\u1EDBi h\u1EA1n l\u01B0\u1EE3t g\u1ECDi, th\u1EED l\u1EA1i sau \xEDt ph\xFAt");
+    if (response.status === 304) {
+      if (previous === void 0) throw new CommandError("forge/failed", "GitHub tr\u1EA3 v\u1EC1 HTTP 304");
+      rateLimits.recordSuccess(key, lease);
+      validators.delete(validatorKey);
+      validators.set(validatorKey, {
+        etag: headerOf(response.headers, "etag") ?? previous.etag,
+        body: previous.body,
+        at: Date.now()
+      });
+      return parseRestJson(previous.body);
     }
     if (!response.ok) throw new CommandError("forge/failed", `GitHub tr\u1EA3 v\u1EC1 HTTP ${response.status}`);
-    const payload = await response.json();
+    rateLimits.recordSuccess(key, lease);
+    const body = await response.text();
+    const payload = parseRestJson(body);
+    const etag = headerOf(response.headers, "etag")?.trim();
+    if (etag !== void 0 && etag.length > 0) {
+      if (validators.size >= VALIDATOR_LIMIT) {
+        const oldest = validators.keys().next().value;
+        if (oldest !== void 0) validators.delete(oldest);
+      }
+      validators.set(validatorKey, { etag, body, at: Date.now() });
+    } else {
+      validators.delete(validatorKey);
+    }
     return payload;
+  }
+  function parseRestJson(body) {
+    if (body.trim().length === 0) return void 0;
+    try {
+      return JSON.parse(body);
+    } catch {
+      throw new CommandError("forge/failed", "GitHub tr\u1EA3 v\u1EC1 d\u1EEF li\u1EC7u kh\xF4ng \u0111\u1ECDc \u0111\u01B0\u1EE3c");
+    }
+  }
+  async function restOptional(path, options) {
+    try {
+      return await rest(path, { ...options, allow404: true });
+    } catch (error) {
+      if (error instanceof CommandError && (error.code === "forge/rate-limited" || error.code === "forge/not-signed-in" || error.code === "forge/offline")) throw error;
+      logger.warn("git: GitHub sub-resource %s failed: %s", path, messageOf4(error));
+      return [];
+    }
   }
   async function listPulls({ root, remote, state = "open", limit = 20, signal, refresh = false }) {
     const info = await describe({ root, remote, signal });
@@ -4523,7 +4772,7 @@ ${status.stderr}`;
         return { ...info, pulls: pulls2 };
       }
       if (info.backend === "cli") {
-        const raw2 = await ghJson(info.cli, [
+        const raw2 = await ghJson(info, [
           "pr",
           "list",
           "--repo",
@@ -4534,11 +4783,11 @@ ${status.stderr}`;
           String(limit),
           "--json",
           PULL_FIELDS
-        ], { cwd: root, signal });
+        ], { cwd: root, signal, interactive: refresh });
         return { ...info, pulls: asArray(raw2).map(normalizePull) };
       }
       const query = state === "merged" ? "closed" : state === "all" ? "all" : state;
-      const raw = await rest(`/repos/${remote.slug}/pulls?state=${query}&per_page=${limit}&sort=updated&direction=desc`, { signal });
+      const raw = await rest(`/repos/${remote.slug}/pulls?state=${query}&per_page=${limit}&sort=updated&direction=desc`, { signal, interactive: refresh });
       let pulls = asArray(raw).map(restPull).map(normalizePull);
       if (state === "merged") pulls = pulls.filter((pull) => pull.state === "merged");
       return { ...info, checksUnavailable: true, pulls };
@@ -4590,7 +4839,7 @@ ${status.stderr}`;
         };
       }
       if (info.backend === "cli") {
-        const raw = await ghJson(info.cli, [
+        const raw = await ghJson(info, [
           "pr",
           "view",
           String(number),
@@ -4598,7 +4847,7 @@ ${status.stderr}`;
           String(remote.slug),
           "--json",
           PULL_DETAIL_FIELDS
-        ], { cwd: root, signal });
+        ], { cwd: root, signal, interactive: refresh });
         const node2 = asRecord3(raw);
         return {
           ...info,
@@ -4617,10 +4866,10 @@ ${status.stderr}`;
           })
         };
       }
-      const node = asRecord3(await rest(`/repos/${remote.slug}/pulls/${number}`, { signal }));
+      const node = asRecord3(await rest(`/repos/${remote.slug}/pulls/${number}`, { signal, interactive: refresh }));
       const [reviews, comments] = await Promise.all([
-        rest(`/repos/${remote.slug}/pulls/${number}/reviews?per_page=30`, { signal, allow404: true }).catch(() => []),
-        rest(`/repos/${remote.slug}/issues/${number}/comments?per_page=50`, { signal, allow404: true }).catch(() => [])
+        restOptional(`/repos/${remote.slug}/pulls/${number}/reviews?per_page=30`, { signal, interactive: refresh }),
+        restOptional(`/repos/${remote.slug}/issues/${number}/comments?per_page=50`, { signal, interactive: refresh })
       ]);
       const pull = normalizePull(restPull(node));
       return {
@@ -4650,7 +4899,7 @@ ${status.stderr}`;
         return { ...info, pull: preferred2 ?? null };
       }
       if (info.backend === "cli") {
-        const raw2 = await ghJson(info.cli, [
+        const raw2 = await ghJson(info, [
           "pr",
           "list",
           "--repo",
@@ -4663,12 +4912,12 @@ ${status.stderr}`;
           "5",
           "--json",
           PULL_FIELDS
-        ], { cwd: root, signal });
+        ], { cwd: root, signal, interactive: refresh });
         const pulls2 = asArray(raw2).map(normalizePull);
         const preferred2 = pulls2.find((pull) => pull.state === "open") ?? pulls2.find((pull) => pull.state === "draft") ?? pulls2[0];
         return { ...info, pull: preferred2 ?? null };
       }
-      const raw = await rest(`/repos/${remote.slug}/pulls?state=all&head=${encodeURIComponent(`${remote.owner}:${branch}`)}&per_page=5`, { signal });
+      const raw = await rest(`/repos/${remote.slug}/pulls?state=all&head=${encodeURIComponent(`${remote.owner}:${branch}`)}&per_page=5`, { signal, interactive: refresh });
       const pulls = asArray(raw).map(restPull).map(normalizePull);
       const preferred = pulls.find((pull) => pull.state === "open") ?? pulls[0];
       return { ...info, pull: preferred ?? null };
@@ -4691,7 +4940,7 @@ ${status.stderr}`;
         return { ...info, issues: asArray(raw2).map(normalizeGitLabIssue) };
       }
       if (info.backend === "cli") {
-        const raw2 = await ghJson(info.cli, [
+        const raw2 = await ghJson(info, [
           "issue",
           "list",
           "--repo",
@@ -4702,10 +4951,10 @@ ${status.stderr}`;
           String(limit),
           "--json",
           ISSUE_FIELDS
-        ], { cwd: root, signal });
+        ], { cwd: root, signal, interactive: refresh });
         return { ...info, issues: asArray(raw2).map(normalizeIssue) };
       }
-      const raw = await rest(`/repos/${remote.slug}/issues?state=${state}&per_page=${limit}&sort=updated&direction=desc`, { signal });
+      const raw = await rest(`/repos/${remote.slug}/issues?state=${state}&per_page=${limit}&sort=updated&direction=desc`, { signal, interactive: refresh });
       return { ...info, issues: asArray(raw).filter((item) => item?.pull_request === void 0).map(restIssue).map(normalizeIssue) };
     });
   }
@@ -4727,7 +4976,7 @@ ${status.stderr}`;
         };
       }
       if (info.backend === "cli") {
-        const raw = await ghJson(info.cli, [
+        const raw = await ghJson(info, [
           "issue",
           "view",
           String(number),
@@ -4735,7 +4984,7 @@ ${status.stderr}`;
           String(remote.slug),
           "--json",
           ISSUE_DETAIL_FIELDS
-        ], { cwd: root, signal });
+        ], { cwd: root, signal, interactive: refresh });
         const node2 = asRecord3(raw);
         return {
           ...info,
@@ -4744,8 +4993,8 @@ ${status.stderr}`;
           comments: asArray(node2.comments).map(normalizeComment)
         };
       }
-      const node = asRecord3(await rest(`/repos/${remote.slug}/issues/${number}`, { signal }));
-      const comments = await rest(`/repos/${remote.slug}/issues/${number}/comments?per_page=50`, { signal, allow404: true }).catch(() => []);
+      const node = asRecord3(await rest(`/repos/${remote.slug}/issues/${number}`, { signal, interactive: refresh }));
+      const comments = await restOptional(`/repos/${remote.slug}/issues/${number}/comments?per_page=50`, { signal, interactive: refresh });
       return {
         ...info,
         issue: normalizeIssue(restIssue(node)),
@@ -4755,16 +5004,20 @@ ${status.stderr}`;
     });
   }
   async function restWrite(path, body, options = {}) {
+    const value = await token();
+    const scope = credentialFingerprint(value);
+    const key = `github|api.github.com|${scope}`;
+    const lease = beginLimit(key, true);
     const headers = {
       accept: "application/vnd.github+json",
       "content-type": "application/json",
       "user-agent": "dsh-personal-hub",
       "x-github-api-version": "2022-11-28"
     };
-    const value = await token();
     if (value.length > 0) headers.authorization = `Bearer ${value}`;
     let response;
     try {
+      githubQuota.admit(key, "core", { allowReserve: true });
       response = await fetch(`https://api.github.com${path}`, {
         method: options.method ?? "POST",
         headers,
@@ -4772,7 +5025,17 @@ ${status.stderr}`;
         ...options.signal === void 0 ? {} : { signal: options.signal }
       });
     } catch (error) {
+      if (error instanceof RateLimitPaused) throw rateLimitedError("GitHub", error.retryAt);
       throw new CommandError("forge/offline", `Kh\xF4ng g\u1ECDi \u0111\u01B0\u1EE3c GitHub: ${messageOf4(error)}`);
+    }
+    githubQuota.observe(key, response.headers);
+    const remaining = headerOf(response.headers, "x-ratelimit-remaining");
+    if (response.status === 403 || response.status === 429) {
+      const detail = response.status === 403 && remaining?.trim() !== "0" ? await response.text().catch(() => "") : "";
+      if (isGitHubRateLimited({ status: response.status, remaining, body: detail })) {
+        const retryAt = rateLimits.recordRateLimit(key, lease, githubRetryAt(response.headers, Date.now()));
+        throw rateLimitedError("GitHub", retryAt);
+      }
     }
     if (response.status === 401) throw new CommandError("forge/not-signed-in", "Token GitHub kh\xF4ng h\u1EE3p l\u1EC7");
     if (response.status === 405) {
@@ -4786,6 +5049,7 @@ ${status.stderr}`;
       throw new CommandError("pr/rejected", "GitHub t\u1EEB ch\u1ED1i y\xEAu c\u1EA7u", { detail: detail.slice(0, 2e3) });
     }
     if (!response.ok) throw new CommandError("forge/failed", `GitHub tr\u1EA3 v\u1EC1 HTTP ${response.status}`);
+    rateLimits.recordSuccess(key, lease);
     if (response.status === 204) return {};
     const text3 = await response.text().catch(() => "");
     if (text3.trim().length === 0) return {};
@@ -4830,6 +5094,8 @@ ${status.stderr}`;
     }
     if (info.backend === "cli") {
       const program = info.cli;
+      const key = githubCliKey(info);
+      const lease = beginLimit(key, true);
       const result = await exec(program, [
         "pr",
         "create",
@@ -4844,7 +5110,14 @@ ${status.stderr}`;
         "--body",
         body
       ], { cwd: root, signal });
-      if (result.code !== 0) throw ghFailure(result.stderr, program);
+      if (result.code !== 0) {
+        const error = ghFailure(result.stderr, program);
+        if (error.code === "forge/rate-limited") {
+          throw rateLimitedError("GitHub", rateLimits.recordRateLimit(key, lease));
+        }
+        throw error;
+      }
+      rateLimits.recordSuccess(key, lease);
       const url = firstUrl(result.stdout) ?? firstUrl(result.stderr) ?? "";
       return {
         number: numberFromUrl(url),
@@ -4900,6 +5173,8 @@ ${status.stderr}`;
     if (info.backend === "cli") {
       const program = info.cli;
       const flag = method === "merge" ? "--merge" : method === "squash" ? "--squash" : "--rebase";
+      const key = githubCliKey(info);
+      const lease = beginLimit(key, true);
       const result = await exec(program, [
         "pr",
         "merge",
@@ -4908,8 +5183,15 @@ ${status.stderr}`;
         String(remote.slug),
         flag
       ], { cwd: root, signal });
-      if (result.code !== 0) throw ghMergeFailure(result.stderr, program);
-      const view = asRecord3(await ghJson(program, [
+      if (result.code !== 0) {
+        const error = ghMergeFailure(result.stderr, program);
+        if (error.code === "forge/rate-limited") {
+          throw rateLimitedError("GitHub", rateLimits.recordRateLimit(key, lease));
+        }
+        throw error;
+      }
+      rateLimits.recordSuccess(key, lease);
+      const view = asRecord3(await ghJson(info, [
         "pr",
         "view",
         String(number),
@@ -4917,7 +5199,7 @@ ${status.stderr}`;
         String(remote.slug),
         "--json",
         "state,mergedAt,url,mergeCommit,headRefName"
-      ], { cwd: root, signal }));
+      ], { cwd: root, signal, interactive: true }));
       const state = normalizePull(view).state;
       const merged2 = typeof view.mergedAt === "string" && view.mergedAt.length > 0;
       let branchDeleted2 = deleteBranch === true ? false : null;
@@ -4938,7 +5220,7 @@ ${status.stderr}`;
     let url = `https://github.com/${String(remote.slug ?? "")}/pull/${number}`;
     let head = "";
     if (deleteBranch === true) {
-      const pull = asRecord3(await rest(`/repos/${remote.slug}/pulls/${number}`, { signal }));
+      const pull = asRecord3(await rest(`/repos/${remote.slug}/pulls/${number}`, { signal, interactive: true }));
       url = String(pull.html_url ?? url);
       const ref = asRecord3(pull.head).ref;
       if (typeof ref === "string") head = ref;
@@ -5009,7 +5291,7 @@ ${status.stderr}`;
       };
     }
     if (info.backend === "cli") {
-      const raw = await ghJson(info.cli, [
+      const raw = await ghJson(info, [
         "pr",
         "view",
         String(number),
@@ -14897,7 +15179,7 @@ import { join as join12 } from "node:path";
 
 // src/lib/remote-device.ts
 import {
-  createHash,
+  createHash as createHash2,
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
@@ -14915,11 +15197,11 @@ function makeNonce() {
   return randomBytes2(16).toString("base64url");
 }
 function deviceIdFor(publicKeyBase64) {
-  const digest = createHash("sha256").update(Buffer.from(publicKeyBase64, "base64")).digest("hex");
+  const digest = createHash2("sha256").update(Buffer.from(publicKeyBase64, "base64")).digest("hex");
   return `dev_${digest.slice(0, 16)}`;
 }
 function fingerprintFor(publicKeyBase64) {
-  const digest = createHash("sha256").update(Buffer.from(publicKeyBase64, "base64")).digest("hex");
+  const digest = createHash2("sha256").update(Buffer.from(publicKeyBase64, "base64")).digest("hex");
   const pairs = digest.slice(0, 32).toUpperCase().match(/.{2}/g) ?? [];
   return `SHA256:${pairs.join(":")}`;
 }
