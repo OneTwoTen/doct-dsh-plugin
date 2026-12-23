@@ -368,3 +368,193 @@ test('the GitHub REST fallback merges with the chosen method', async () => {
     globalThis.fetch = previousFetch
   }
 })
+
+/** A minimal Response for GitHub REST reads in tests. */
+function githubResponse(body: string, status: number, headers: Record<string, string> = {}) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers(headers),
+    text: async () => body,
+  }
+}
+
+/** The rate-limit headers GitHub reports on a successful core request. */
+function rateHeaders(remaining: number, now = Date.now(), extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    'x-ratelimit-resource': 'core',
+    'x-ratelimit-limit': '60',
+    'x-ratelimit-remaining': String(remaining),
+    'x-ratelimit-reset': String(Math.ceil((now + 60_000) / 1_000)),
+    ...extra,
+  }
+}
+
+/** One open pull request as GitHub's REST list returns it. */
+const githubPull = {
+  number: 1,
+  title: 'First change',
+  state: 'open',
+  draft: false,
+  html_url: 'https://github.com/owner/repo/pull/1',
+  user: { login: 'ada' },
+  head: { ref: 'feat/panel' },
+  base: { ref: 'main' },
+  created_at: '2024-01-01T00:00:00Z',
+  updated_at: '2024-01-02T00:00:00Z',
+  comments: 0,
+  labels: [],
+}
+
+/** Let the one-millisecond forge cache expire before the next poll. */
+function expireForgeCache(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 5))
+}
+
+test('GitHub REST revalidates a cached read with its ETag and reuses the 304 answer', async () => {
+  const remote = { name: 'origin', host: 'github.com', slug: 'owner/repo', provider: 'github', owner: 'owner' }
+  const calls: Array<{ url: string; headers: Record<string, string> }> = []
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = (async (url: string, init: { headers?: Record<string, string> }) => {
+    calls.push({ url, headers: init.headers ?? {} })
+    if (calls.length === 1) {
+      return githubResponse(JSON.stringify([githubPull]), 200, rateHeaders(59, Date.now(), { etag: '"pulls-v1"' }))
+    }
+    return githubResponse('', 304, rateHeaders(59, Date.now(), { etag: '"pulls-v1"' }))
+  }) as unknown as typeof fetch
+  try {
+    const runner = fakeRunner(() => ({ code: 1, stdout: '', stderr: 'gh not found', truncated: false }))
+    const forge = createForge({ runner, config: gitConfig({ cacheMs: 1 }), logger, env: { GITHUB_TOKEN: 'secret' } })
+    const first = await forge.listPulls({ root: '/repo', remote, state: 'open', limit: 50 })
+    await expireForgeCache()
+    const second = await forge.listPulls({ root: '/repo', remote, state: 'open', limit: 50 })
+
+    assert.equal(first.pulls?.[0].title, 'First change')
+    assert.equal(second.pulls?.[0].title, 'First change')
+    assert.equal(calls.length, 2)
+    assert.equal(calls[0].headers['if-none-match'], undefined)
+    assert.equal(calls[1].headers['if-none-match'], '"pulls-v1"')
+    assert.match(calls[0].url, /\/repos\/owner\/repo\/pulls\?state=open&per_page=50/)
+  } finally {
+    globalThis.fetch = previousFetch
+  }
+})
+
+test('the reserved GitHub quota pauses background reads and serves the last good answer', async () => {
+  const remote = { name: 'origin', host: 'github.com', slug: 'owner/repo', provider: 'github', owner: 'owner' }
+  let calls = 0
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = (async () => {
+    calls += 1
+    // The first answer leaves the last public request; the refresh spends it.
+    const remaining = calls === 1 ? 1 : 0
+    const title = calls === 1 ? 'First change' : 'Refreshed change'
+    return githubResponse(JSON.stringify([{ ...githubPull, title }]), 200, rateHeaders(remaining))
+  }) as unknown as typeof fetch
+  try {
+    const runner = fakeRunner(() => ({ code: 1, stdout: '', stderr: 'gh not found', truncated: false }))
+    const forge = createForge({ runner, config: gitConfig({ cacheMs: 1 }), logger, env: { GITHUB_TOKEN: 'secret' } })
+
+    const first = await forge.listPulls({ root: '/repo', remote, state: 'open', limit: 50 })
+    assert.equal(first.pulls?.[0].title, 'First change')
+    assert.equal(calls, 1)
+
+    // Below the 10% reserve: a background poll is not sent and the panel keeps the last answer.
+    await expireForgeCache()
+    const cached = await forge.listPulls({ root: '/repo', remote, state: 'open', limit: 50 })
+    assert.equal(cached.pulls?.[0].title, 'First change')
+    assert.equal(calls, 1)
+
+    // A manual refresh may spend the reserve, but still cannot go past zero.
+    const refreshed = await forge.listPulls({ root: '/repo', remote, state: 'open', limit: 50, refresh: true })
+    assert.equal(refreshed.pulls?.[0].title, 'Refreshed change')
+    assert.equal(calls, 2)
+
+    await expireForgeCache()
+    const afterRefresh = await forge.listPulls({ root: '/repo', remote, state: 'open', limit: 50 })
+    assert.equal(afterRefresh.pulls?.[0].title, 'Refreshed change')
+    assert.equal(calls, 2)
+  } finally {
+    globalThis.fetch = previousFetch
+  }
+})
+
+test('a GitHub rate-limit refusal pauses later background reads and reports when to retry', async () => {
+  const remote = { name: 'origin', host: 'github.com', slug: 'owner/repo', provider: 'github', owner: 'owner' }
+  let calls = 0
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = (async () => {
+    calls += 1
+    if (calls === 1) {
+      return githubResponse(JSON.stringify({ message: 'You have exceeded a secondary rate limit' }), 429, {
+        'retry-after': '120',
+      })
+    }
+    return githubResponse(JSON.stringify([{ ...githubPull, title: 'After refresh' }]), 200, rateHeaders(59))
+  }) as unknown as typeof fetch
+  try {
+    const runner = fakeRunner(() => ({ code: 1, stdout: '', stderr: 'gh not found', truncated: false }))
+    const forge = createForge({ runner, config: gitConfig({ cacheMs: 1 }), logger, env: { GITHUB_TOKEN: 'secret' } })
+    const started = Date.now()
+
+    await assert.rejects(
+      () => forge.listPulls({ root: '/repo', remote, state: 'open', limit: 50 }),
+      (error: { code?: string; message?: string; details?: { retryAt?: number } }) => {
+        assert.equal(error.code, 'forge/rate-limited')
+        assert.match(error.message ?? '', /GitHub tạm giới hạn lượt gọi, thử lại lúc/)
+        assert.ok((error.details?.retryAt ?? 0) >= started + 119_000)
+        assert.ok((error.details?.retryAt ?? 0) <= Date.now() + 121_000)
+        return true
+      },
+    )
+    // The next background poll fails fast instead of sending another request.
+    await assert.rejects(
+      () => forge.listPulls({ root: '/repo', remote, state: 'open', limit: 50 }),
+      (error: { code?: string }) => error.code === 'forge/rate-limited',
+    )
+    assert.equal(calls, 1)
+
+    // An explicit refresh may pass a background pause, and the answer is still cached.
+    const refreshed = await forge.listPulls({ root: '/repo', remote, state: 'open', limit: 50, refresh: true })
+    assert.equal(refreshed.pulls?.[0].title, 'After refresh')
+    assert.equal(calls, 2)
+
+    // An older success never clears the active pause, but last-good data remains available.
+    await expireForgeCache()
+    const held = await forge.listPulls({ root: '/repo', remote, state: 'open', limit: 50 })
+    assert.equal(held.pulls?.[0].title, 'After refresh')
+    assert.equal(calls, 2)
+  } finally {
+    globalThis.fetch = previousFetch
+  }
+})
+
+test('a GitHub CLI rate limit pauses the next background poll without running gh again', async () => {
+  const remote = { name: 'origin', host: 'github.com', slug: 'owner/repo', provider: 'github', owner: 'owner' }
+  let listCalls = 0
+  const runner = fakeRunner((_program, args) => {
+    if (args[0] === '--version') return { code: 0, stdout: 'gh version 2.60.0', stderr: '', truncated: false }
+    if (args[0] === 'auth') return { code: 0, stdout: 'Logged in to github.com account ada', stderr: '', truncated: false }
+    if (args[0] === 'pr' && args[1] === 'list') {
+      listCalls += 1
+      return { code: 1, stdout: '', stderr: 'GraphQL: API rate limit already exceeded for user ID 1.', truncated: false }
+    }
+    return { code: 0, stdout: '[]', stderr: '', truncated: false }
+  })
+  const forge = createForge({ runner, config: gitConfig({ cacheMs: 1 }), logger, env: {} })
+
+  await assert.rejects(
+    () => forge.listPulls({ root: '/repo', remote, state: 'open', limit: 50 }),
+    (error: { code?: string; message?: string; details?: { retryAt?: number } }) => {
+      assert.equal(error.code, 'forge/rate-limited')
+      assert.match(error.message ?? '', /GitHub tạm giới hạn lượt gọi, thử lại lúc/)
+      assert.equal(typeof error.details?.retryAt, 'number')
+      return true
+    },
+  )
+  await assert.rejects(
+    () => forge.listPulls({ root: '/repo', remote, state: 'open', limit: 50 }),
+    (error: { code?: string; message?: string }) => error.code === 'forge/rate-limited' && /thử lại lúc/.test(error.message ?? ''),
+  )
+  assert.equal(listCalls, 1)
+})

@@ -22,10 +22,10 @@ Toàn bộ mã là TypeScript trong `src/`; `npm run build` tạo `dist/` mà Ho
 Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói đã kèm `dist/` nên máy cài không
 cần build:
 
-- **Tương thích** — bản `0.19.1` dành cho DSH `>=0.3.0-rc.4 <0.4.0` (đã kiểm chứng trên
+- **Tương thích** — bản `0.20.0` dành cho DSH `>=0.3.0-rc.4 <0.4.0` (đã kiểm chứng trên
   `0.3.0-rc.4`). Bản `0.18.0` trở về trước chỉ dành cho DSH `0.2.x`.
 - **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
-  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.19.1`.
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.20.0`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
@@ -494,6 +494,15 @@ phiên đăng nhập của bạn. Nếu `gh` không có hoặc chưa đăng nh�
 GitHub (60 lượt/giờ khi không có token; đặt token ở `GITHUB_TOKEN`, `GH_TOKEN` hoặc credential
 `DSH_GITHUB_TOKEN` để tăng hạn mức). Với GitLab, plugin gọi `glab` nếu có; thiếu `glab` thì dùng REST
 với `GITLAB_TOKEN` / `DSH_GITLAB_TOKEN` (xem mục **GitHub, GitLab và GitLab tự host** ở trên).
+
+Đọc GitHub được bảo vệ theo cơ chế của T3 Code: câu trả lời REST được nhớ kèm `ETag` và gửi lại bằng
+`If-None-Match`, nên tài nguyên không đổi trả `304` mà không tốn hạn mức; tab PR/issue và bộ đếm dùng
+cùng một trang 50 mục nên chỉ hỏi API một lần. Khi GitHub báo giới hạn (`403`/`429`, kể cả giới hạn
+phụ), plugin tạm dừng các lượt đọc nền theo từng máy chủ và tài khoản cho đến mốc `Retry-After` /
+`x-ratelimit-reset`, hoặc lùi dần 30 giây → 15 phút nếu máy chủ không nêu mốc. 10% hạn mức cuối được
+giữ cho thao tác người dùng (bấm làm mới, tạo/merge PR). Trong lúc chờ, bảng dùng lại câu trả lời tốt
+gần nhất còn dưới 10 phút thay vì báo lỗi; nếu chưa có dữ liệu, lỗi `forge/rate-limited` nêu rõ giờ
+thử lại.
 
 ### Cầu nối với Host (lưu ý khi nâng cấp DSH)
 

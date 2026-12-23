@@ -6358,7 +6358,8 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
         sessionId: props.sessionId,
         cwd: props.cwd || void 0,
         state: props.filter,
-        limit: 30
+        // Same page size as the tab counters, so both read one cached GitHub answer.
+        limit: 50
       }),
       [props.sessionId, props.cwd, props.filter, props.revision]
     );
@@ -6721,7 +6722,8 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
         sessionId: props.sessionId,
         cwd: props.cwd || void 0,
         state: props.filter,
-        limit: 30
+        // Same page size as the tab counters, so both read one cached GitHub answer.
+        limit: 50
       }),
       [props.sessionId, props.cwd, props.filter, props.revision]
     );
