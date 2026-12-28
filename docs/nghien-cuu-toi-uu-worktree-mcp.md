@@ -31,7 +31,7 @@ nay ẩn đúng như README đã hứa.
 
 Chat cũ đã tạo checkout thừa từ trước cũng được xử lý: `mcp.cleanup` (1 giờ) và auto-archive đã dọn
 phần lớn; thêm một **quy tắc checkout trùng** trong `git.worktree.cleanup` nhận ra chat vốn đã có
-checkout sẵn và xoá checkout thừa **ngay khi nó sạch**, không cần chờ tuổi — còn việc thì được báo
+checkout sẵn và xóa checkout thừa **ngay khi nó sạch**, không cần chờ tuổi — còn việc thì được báo
 lại (`redundant-work`, `redundant-commits`) để người dùng quyết định (§5, §7.6).
 
 ## 1. Số đo hiện trạng
@@ -73,7 +73,7 @@ ghi checkout:
 |---|---|---|
 | `session-e51753a4-…` | `~/.t3/worktrees/your-invitations/t3-f58bf838-…` | `dsh-e51753a4-7c04` (còn, vì còn thay đổi chưa commit) |
 | `session-e57dc1c9-…` | cùng T3 worktree trên | `dsh-e57dc1c9-35fb` (còn, cùng lý do) |
-| `session-4ce01630-…` | cùng T3 worktree trên | đã tạo rồi bị `mcp.cleanup` xoá |
+| `session-4ce01630-…` | cùng T3 worktree trên | đã tạo rồi bị `mcp.cleanup` xóa |
 | `session-f5d8e012-…` | `~/Desktop/workspace/omni` (workspace nhiều kho) | context rỗng — **đúng thiết kế** |
 | `session-2ff7ade4-…` | `~/Desktop/workspace/omni/mobile-omniai-se-two-level` (linked worktree) | đã tạo rồi bị dọn |
 | `session-5750e90a-…` | `…/sapo-omni-frontend-se-two-level` (linked worktree) | đã tạo rồi bị dọn |
@@ -91,13 +91,13 @@ biến mất khi lượt dọn dẹp `git.worktree.cleanup` hoặc `mcp.cleanup`
 
 ### 1.4 Dọn dẹp đã có trong 0.16.0 (không đủ)
 
-- `mcp.cleanup` (bật, `afterHours: 1` theo profile): lưu trữ chat MCP, xoá checkout, xoá nhánh local
+- `mcp.cleanup` (bật, `afterHours: 1` theo profile): lưu trữ chat MCP, xóa checkout, xóa nhánh local
   khi không còn commit chưa gộp. Báo cáo `mcp/sessions.json` cho thấy nó đã dọn 4 chat; **giữ lại 2
   checkout vì còn thay đổi chưa commit** — đúng nguyên tắc an toàn, nhưng nghĩa là checkout dư vẫn
   tồn tại khi task MCP có sửa dở.
 - `git.worktree.cleanup` (bật, `inactiveDays: 2`, `whenNoCommits: true`, `noCommitsAfterHours: 6`,
-  `keepChanges: none`): chỉ xoá checkout **không có commit** quá 6 giờ, hoặc không ai chạm 2 ngày.
-- Auto-archive: khi lưu trữ chat thì xoá checkout theo bản ghi (nếu cấu hình cho phép).
+  `keepChanges: none`): chỉ xóa checkout **không có commit** quá 6 giờ, hoặc không ai chạm 2 ngày.
+- Auto-archive: khi lưu trữ chat thì xóa checkout theo bản ghi (nếu cấu hình cho phép).
 
 Cả ba đều dọn **sau khi** worktree đã được tạo. Không cái nào ngăn việc tạo thừa ngay từ đầu — mà
 mỗi lần tạo là một lần checkout toàn bộ working tree (kho `your-invitations` ~700 MB) cộng thêm
@@ -187,9 +187,9 @@ phân biệt checkout của lõi với checkout của plugin (xem §7.5).
 
 | # | Phương án | Ưu | Nhược | Kết luận |
 |---|---|---|---|---|
-| A | **Nhận checkout có sẵn** (adopt) khi chat đã đứng trong linked worktree không do plugin tạo | Xoá đúng nguyên nhân R1; không tạo thư mục/nhánh/fetch; task làm đúng trên cây của agent gọi; 0 cấu hình mới; không đụng chat thường | Hành vi đổi: chat mở trong linked worktree không còn được cấp checkout riêng | **Chọn** |
+| A | **Nhận checkout có sẵn** (adopt) khi chat đã đứng trong linked worktree không do plugin tạo | Xóa đúng nguyên nhân R1; không tạo thư mục/nhánh/fetch; task làm đúng trên cây của agent gọi; 0 cấu hình mới; không đụng chat thường | Hành vi đổi: chat mở trong linked worktree không còn được cấp checkout riêng | **Chọn** |
 | B | Không tạo worktree cho **mọi** chat MCP | Đơn giản về khái niệm | Cần cờ phân biệt — DSH không có (§2.2); phải ghép chéo feature MCP↔Git; chat MCP chạy trong checkout chính nếu agent gọi không cách ly → mất an toàn | Không chọn v1 |
-| C | Dọn mạnh tay hơn (`afterHours: 0`, xoá cả checkout bẩn) | Giảm số ngay | Mất việc chưa commit của task; vẫn phí một lần checkout mỗi task | Không chọn |
+| C | Dọn mạnh tay hơn (`afterHours: 0`, xóa cả checkout bẩn) | Giảm số ngay | Mất việc chưa commit của task; vẫn phí một lần checkout mỗi task | Không chọn |
 | D | Gộp/dedupe repo trong workspace theo `--git-common-dir` | Sửa R2, bảng Git sạch | Đổi ngữ nghĩa workspace, cần quyết định hiển thị; không giải quyết R1 | Để sau (§7.1) |
 
 Phương án A được chọn vì nó là **điều kiện đúng**: nếu chat đã được cách ly thì không cần cách ly
@@ -205,7 +205,7 @@ Trong `plugin/src/features/git.ts`:
    do plugin tạo thì không phải "của người khác").
 2. **`createCheckoutForMessage(..., intent)`**: sau khi loại trường hợp đã ở trong pool, nếu
    `isForeignCheckout`:
-   - `intent === 'auto'` → **adopt**: đánh dấu phiên đã có chỗ làm, xoá yêu cầu đang chờ, ghi log
+   - `intent === 'auto'` → **adopt**: đánh dấu phiên đã có chỗ làm, xóa yêu cầu đang chờ, ghi log
      `keeps the existing checkout`, **không** tạo gì;
    - `intent === 'explicit'` → ghi lỗi `worktree/linked-project` thay vì lồng thêm checkout.
 3. **`worktreeState`**: dùng `isForeignCheckout` cho cả nhánh `lite` (Hero poll) và nhánh đầy đủ →
@@ -217,7 +217,7 @@ Trong `plugin/src/features/git.ts`:
    `isRedundantCheckout(runner, record, originalDirectory)` đối chiếu thư mục gốc của chat (header
    cwd bất biến, đọc qua `sessionController.list` một lần mỗi phút, hoặc agent đang sống) với
    checkout chính. Nếu thư mục gốc đã là linked worktree cùng kho và không nằm trong pool của
-   plugin ⇒ checkout đã ghi là thừa. `cleanupDecision` thêm nhánh `redundant`: xoá ngay khi không
+   plugin ⇒ checkout đã ghi là thừa. `cleanupDecision` thêm nhánh `redundant`: xóa ngay khi không
    còn tệp local và không có commit chưa gộp; ngược lại giữ và báo lý do. Kèm một dòng giải thích
    trong thẻ cấu hình Git (en/vi).
 
@@ -273,7 +273,7 @@ feature MCP với Git (ví dụ đăng ký id chat MCP vào một service nhỏ 
 - `mcp.cleanup` đang bật, 1 giờ; nên chạy một lượt `dsh_cleanup` cho các chat cũ hoặc để lượt định kỳ
   xử lý. Hai checkout bị giữ vì còn thay đổi chưa commit (`dsh-e51753a4-7c04`, `dsh-e57dc1c9-35fb`)
   cần người xem rồi quyết định.
-- 11/36 bản ghi thuộc chat đã lưu trữ; `git.worktree.cleanup` (2 ngày) sẽ xoá dần.
+- 11/36 bản ghi thuộc chat đã lưu trữ; `git.worktree.cleanup` (2 ngày) sẽ xóa dần.
 - Pool T3 (`~/.t3/worktrees`, **16 GB**, 20 checkout) là của T3 Code, không phải plugin — nên dọn
   bằng chính T3 hoặc tay.
 
@@ -298,28 +298,28 @@ sẵn cũng tránh tạo thêm Session/checkout mới khi làm nhiều bước t
 |---|---:|---|
 | Context của workspace nhiều kho | 18 | bỏ qua (không phải checkout thừa) |
 | Chat bắt đầu trong checkout chính | 16 | không đụng, vẫn theo quy tắc tuổi |
-| Chat bắt đầu trong checkout liên kết, checkout thừa **sạch** | 1 | xoá ngay khi chat không mở (`redundant-isolation`) |
+| Chat bắt đầu trong checkout liên kết, checkout thừa **sạch** | 1 | xóa ngay khi chat không mở (`redundant-isolation`) |
 | Chat bắt đầu trong checkout liên kết, checkout thừa **có việc** | 1 | giữ và báo (`redundant-work` / `redundant-commits`) |
-| Chat có **thư mục gốc đã bị công cụ gọi xoá** | 2 | không phân loại được; giữ (còn thay đổi chưa commit), cần người xem |
+| Chat có **thư mục gốc đã bị công cụ gọi xóa** | 2 | không phân loại được; giữ (còn thay đổi chưa commit), cần người xem |
 
 Hai ca cuối là các chat MCP cũ trong `your-invitations`: T3 Code đã dọn worktree `t3-…` của nó, nên
 không còn mốc để so; checkout DSH còn thay đổi chưa commit nên cả `mcp.cleanup` lẫn quy tắc tuổi đều
 giữ — đúng nguyên tắc an toàn, và chúng nằm trong báo cáo để người dùng quyết định. Với 7 chat MCP
 cũ, `mcp.cleanup` đã dọn 4 checkout; 1 checkout sạch còn lại (`dsh-89322304-9d2d`) sẽ bị quy tắc mới
-xoá ở lượt dọn kế tiếp sau khi chat không mở, còn 1 checkout bẩn được báo là `redundant-work`.
+xóa ở lượt dọn kế tiếp sau khi chat không mở, còn 1 checkout bẩn được báo là `redundant-work`.
 
 Lưu ý thứ tự: bản đang chạy trong profile là 0.16.0 **chưa có** bản sửa, nên các task MCP mới vẫn
 tạo checkout thừa cho tới khi cài bản mới (lúc khảo sát đã thấy thêm `dsh-7819ca64-afd9` cho một chat
 mới). Sau khi cài, chạy **Dọn ngay** trong thẻ Git (hoặc chờ lượt định kỳ) để áp quy tắc mới.
 
-Lưu ý: quy tắc chỉ chạy khi `git.worktree.cleanup.enabled: true` (mặc định tắt) và chỉ xoá checkout
+Lưu ý: quy tắc chỉ chạy khi `git.worktree.cleanup.enabled: true` (mặc định tắt) và chỉ xóa checkout
 **do plugin tạo** — chưa bao giờ chạm vào checkout của T3 Code/Codex/Antigravity. Nhánh
-`dsh-*` chỉ bị xoá khi `deleteBranch: true`; với cấu hình hiện tại (`false`) nhánh ở lại và có thể
+`dsh-*` chỉ bị xóa khi `deleteBranch: true`; với cấu hình hiện tại (`false`) nhánh ở lại và có thể
 dọn bằng tab Worktree.
 
 ## 8. Bản sửa 2 (0.18.0) — chat MCP không tạo worktree nữa
 
-Phương án A (§4) chỉ xoá các ca **lồng nhau**: chat đã đứng trong checkout liên kết thì dùng luôn
+Phương án A (§4) chỉ xóa các ca **lồng nhau**: chat đã đứng trong checkout liên kết thì dùng luôn
 checkout đó. Nhưng agent gọi vẫn có thể truyền `cwd` là **checkout chính** của kho (rất phổ biến với
 T3 Code/Codex khi task chỉ đọc, hoặc khi agent gọi làm việc ngay trên cây chính). Khi đó plugin vẫn
 cấp cho chat MCP một checkout `dsh-*` riêng: một lần checkout toàn bộ working tree, một nhánh mới,
@@ -351,7 +351,7 @@ API, không cần đoán từ filesystem.
 4. **Không đụng chat của caller.** `dsh_execute`/`dsh_submit_task` có `session_id` (nối tiếp chat có
    sẵn) thì hook **không chạy** — chat đó thuộc về người dùng, không phải do server tạo.
 5. **Hỏng ghi không làm gãy task.** Hook lỗi chỉ ghi warning; task vẫn chạy trong `cwd` đã chọn.
-6. **Dọn theo chat.** Lượt `mcp.cleanup` xoá luôn bản ghi "giữ thư mục" của chat vừa dọn, nên
+6. **Dọn theo chat.** Lượt `mcp.cleanup` xóa luôn bản ghi "giữ thư mục" của chat vừa dọn, nên
    `git.json` không phình thêm một mục cho mỗi task đã giao.
 
 ### 8.2 Test

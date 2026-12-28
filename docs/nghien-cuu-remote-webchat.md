@@ -91,7 +91,7 @@ Plugin hiện tại cũng đang dừng ở mức "thông báo": README ghi rõ "
 Ba điểm cần biết trước khi chọn A/B:
 
 1. **Desktop app hardcode loopback.** Tiến trình host của app desktop chạy với `--host 127.0.0.1 --port 0` (`apps/desktop-host/src/index.ts:30`). Bạn không thể bật `--host 0.0.0.0` cho app desktop bằng config. Muốn dùng remote kiểu A, phải chạy `dsh --profile web` như một tiến trình riêng (cùng `DSH_HOME`) — cần kiểm chứng chuyện hai host cùng mở một profile có xung đột lock/JSONL hay không.
-2. **Một số tính năng bị khoá theo loopback.** `isLoopback` quyết định settings có được lưu bền hay chỉ trong bộ nhớ (`packages/client/ui-settings/src/client/index.ts:39`), directory picker chuyển sang chế độ browse, và các tính năng "desktop-only" biến mất. Remote browser là công dân hạng hai — đúng như thiết kế.
+2. **Một số tính năng bị khóa theo loopback.** `isLoopback` quyết định settings có được lưu bền hay chỉ trong bộ nhớ (`packages/client/ui-settings/src/client/index.ts:39`), directory picker chuyển sang chế độ browse, và các tính năng "desktop-only" biến mất. Remote browser là công dân hạng hai — đúng như thiết kế.
 3. **UI DSH là desktop-first.** Có `@media (pointer: coarse)` và vài breakpoint 480/560/720/760 px, nhưng layout chính vẫn là sidebar + trajectory table. Chưa có bằng chứng nó thoải mái trên điện thoại; đây là lý do chính đáng để làm UI riêng (B hoặc C).
 4. **API drift là rủi ro thật, có bằng chứng.** Plugin hiện tại gọi `sessionController.wait()` và `events()`; bản cài `0.2.2-rc.1` có cả hai, còn checkout `0.2.1-alpha.2` **không có** — tức là API đã đổi giữa các bản. README plugin cũng ghi nhận `connection.rpc.handle()` hỏng trên `0.2.2-rc.1` và phải chuyển sang route Fetch (`plugin/README.md:261–265`). Vì vậy bridge phải **feature-detect** (`follow`/`page`/`wait`/`events`) và ghi rõ dải phiên bản DSH hỗ trợ; đừng giả định API cố định.
 
@@ -112,7 +112,7 @@ Ba điểm cần biết trước khi chọn A/B:
 ### 2.2 Phần thiếu hoặc sai
 
 **(a) Envelope quá mỏng cho một hệ stream.**
-`{v,id,type,deviceId,sessionId,payload}` không có: `streamId`, `seq` ở tầng frame, `ack`, `cancel`, `end`, phân biệt unary vs stream, và mã lỗi có cấu trúc. Khi một prompt chạy 10 phút sinh hàng nghìn event, bạn cần biết frame nào thuộc stream nào, stream nào bị huỷ, và ai đang chậm.
+`{v,id,type,deviceId,sessionId,payload}` không có: `streamId`, `seq` ở tầng frame, `ack`, `cancel`, `end`, phân biệt unary vs stream, và mã lỗi có cấu trúc. Khi một prompt chạy 10 phút sinh hàng nghìn event, bạn cần biết frame nào thuộc stream nào, stream nào bị hủy, và ai đang chậm.
 
 **(b) `deviceId` trên mọi message là thừa và nguy hiểm.**
 Routing phải theo **connection đã xác thực**, không theo field client tự khai. Giữ `deviceId` trong envelope mở ra lớp lỗi "tin deviceId client gửi" — đúng loại lỗi dẫn tới IDOR.
@@ -122,7 +122,7 @@ Muốn resume sau reconnect, relay phải biết stream nào còn mở, seq cu�
 
 **(d) Thiếu approval round-trip.** Như mục 1.3.
 
-**(e) Thiếu spec pairing và khoá.** "Mã ngắn hạn, xác nhận trên desktop" chưa đủ: ai hiển thị mã, mã sống bao lâu, chống brute-force thế nào, device key lưu ở đâu, thu hồi ra sao, relay có thấy plaintext không.
+**(e) Thiếu spec pairing và khóa.** "Mã ngắn hạn, xác nhận trên desktop" chưa đủ: ai hiển thị mã, mã sống bao lâu, chống brute-force thế nào, device key lưu ở đâu, thu hồi ra sao, relay có thấy plaintext không.
 
 **(f) `session.event` broadcast là bẫy.** Nếu plugin đẩy mọi event của mọi session lên relay, bạn vừa tốn băng thông vừa tạo kênh rò rỉ metadata. Chỉ mở stream khi có subscriber, và đóng khi subscriber cuối rời đi.
 
@@ -160,7 +160,7 @@ relay  → web:    web.ok { devices: [{ id, name, online }] }
 **Quy tắc bắt buộc**
 
 - `seq` đơn điệu theo `(sessionId)`; client bỏ item trùng, và **reset toàn bộ window** khi gặp snapshot mới.
-- Xử lý `surfaceOp: "replace"` (xoá/ghi đè range) — không chỉ append.
+- Xử lý `surfaceOp: "replace"` (xóa/ghi đè range) — không chỉ append.
 - Frame tối đa 256 KiB; queue mỗi stream tối đa 256 KiB; vượt → đóng stream với `overflow` (giống DSH).
 - Heartbeat 20–30 giây; client coi `pagehide`/`freeze` là "socket đã chết".
 - Resume: client gửi `lastSeq`; nếu relay/plugin không còn buffer → mở `follow` mới và thay window.
@@ -176,7 +176,7 @@ relay  → web:    web.ok { devices: [{ id, name, online }] }
 
 - **Stable mới nhất: 0.17.1 (2026-11-02)**; trước đó 0.17.0 (2026-10-01), 0.16.0 (2026-04-13), 0.15.2 (2025-10-11). Master đang là 0.18.0-dev.
 - Nhịp phát hành ~2 bản minor/năm; vá trong vài tuần.
-- **Vẫn pre-1.0, chưa có ngày 1.0.** 0.17 xoá hẳn `@cImport`, deprecate `@intFromEnum`/`@enumFromInt`, và đổi nghĩa `@bitCast` theo cách mà release notes nói "has the potential to break existing code without triggering a compile error".
+- **Vẫn pre-1.0, chưa có ngày 1.0.** 0.17 xóa hẳn `@cImport`, deprecate `@intFromEnum`/`@enumFromInt`, và đổi nghĩa `@bitCast` theo cách mà release notes nói "has the potential to break existing code without triggering a compile error".
 - Build system bị làm lại mạnh trong 0.17 (tách maker/configurer, cache mới, Build Server Protocol).
 
 **Hệ quả thực tế:** mỗi lần nâng Zig là một đợt migration. Phải pin chính xác compiler + vendor dependency theo hash, và CI chỉ chạy trên đúng phiên bản đó.
@@ -216,7 +216,7 @@ Kết luận: helper này đủ cho handshake và message điều khiển nhỏ,
 `lib/std/crypto/tls/` tại tag 0.17.1 **chỉ có `Client.zig`** — không có TLS server. Client cũng chỉ TLS 1.3. Vì vậy:
 
 - Hoặc terminate TLS ở Caddy/nginx (khuyến nghị: được thêm HTTP/2, ALPN, timeout, OCSP).
-- Hoặc link mbedTLS/BoringSSL — nhưng từ 0.17 `@cImport` đã bị xoá, phải dùng package `translate-c` hoặc `addCSourceFile`, tăng đáng kể công bảo trì.
+- Hoặc link mbedTLS/BoringSSL — nhưng từ 0.17 `@cImport` đã bị xóa, phải dùng package `translate-c` hoặc `addCSourceFile`, tăng đáng kể công bảo trì.
 
 ### 3.5 SQLite
 
@@ -229,7 +229,7 @@ Với dữ liệu user/device/pairing (nhỏ, ghi ít), cả hai đều ổn. R�
 ### 3.6 Async và mô hình đồng thời
 
 - 0.16 giới thiệu "I/O as an Interface": `std.Io` là vtable cho I/O + concurrency (`Threaded`, `Uring`, `Kqueue`, `Dispatch`).
-- Nhưng source 0.17.1 vẫn ghi `Evented = if (fiber.supported) ... else void` với ghi chú "context-switching code not implemented yet"; `std.Thread.Pool` đã bị xoá từ 0.16.
+- Nhưng source 0.17.1 vẫn ghi `Evented = if (fiber.supported) ... else void` với ghi chú "context-switching code not implemented yet"; `std.Thread.Pool` đã bị xóa từ 0.16.
 - **Kết luận thiết kế:** dùng thread-per-core + epoll/kqueue (websocket.zig/http.zig đã làm sẵn), **không đưa async vào kiến trúc** cho đến khi 1.0.
 
 ### 3.7 Vận hành
@@ -364,18 +364,18 @@ Danh sách tối thiểu để ngang một phần UI DSH:
 3. Web nhập mã → relay xác thực mã, nhận device public key, bind vào account.
 4. Relay phát **device-scoped token** cho web (không phải token của device).
 5. Mọi message device→relay ký bằng private key + `nonce` + `ts` (chống replay).
-6. Thu hồi: xoá binding ở relay + rotate key ở plugin; web mất quyền ngay.
+6. Thu hồi: xóa binding ở relay + rotate key ở plugin; web mất quyền ngay.
 
 Chống brute-force: mã 8 ký tự ~ 40 bit nếu base32; giới hạn 5 lần/phút/IP + 20 lần/giờ/account; mã gắn với device cụ thể.
 
 > Chi tiết đầy đủ (hai luồng ghép cặp, API, schema SQLite, token, rate limit, UX): [Đặc tả v1 — Ghép cặp & xác thực](dac-ta-v1-pairing-va-xac-thuc.md).
 
-### 5.3 E2E (tuỳ chọn, Phase 4)
+### 5.3 E2E (tùy chọn, Phase 4)
 
-- Dùng **SPAKE2/PAKE** với mã pairing làm pre-shared key → hai bên derive khoá phiên, relay không biết khoá.
-- Sau đó mã hoá từng frame bằng AEAD (XChaCha20-Poly1305), nonce tăng dần.
+- Dùng **SPAKE2/PAKE** với mã pairing làm pre-shared key → hai bên derive khóa phiên, relay không biết khóa.
+- Sau đó mã hóa từng frame bằng AEAD (XChaCha20-Poly1305), nonce tăng dần.
 - Relay chỉ thấy `streamId`, kích thước, thời điểm.
-- Chi phí: +2–3 tuần, thêm phức tạp cho multi-device (mỗi thiết bị một khoá), và **không bảo vệ metadata**.
+- Chi phí: +2–3 tuần, thêm phức tạp cho multi-device (mỗi thiết bị một khóa), và **không bảo vệ metadata**.
 
 Khuyến nghị: **không làm E2E ở MVP**. TLS + relay không log payload là đủ cho giai đoạn đầu; ghi rõ giới hạn trong tài liệu.
 

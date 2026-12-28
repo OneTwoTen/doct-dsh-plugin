@@ -13,7 +13,7 @@ Bundle cũng **tự động lưu trữ chat không tương tác**: chat không c
 chế độ chạy thử và nút chạy ngay.
 
 Bundle cũng **bổ sung tiếng Việt cho toàn bộ giao diện DSH**: ngôn ngữ `vi` xuất hiện trong
-Settings → General → Language, và 76 namespace giao diện (hơn 4.200 chuỗi) được dịch sẵn.
+Settings → General → Language, và 88 namespace giao diện (5.492 chuỗi của DSH `0.4.0-rc.1`) được dịch sẵn.
 
 Toàn bộ mã là TypeScript trong `src/`; `npm run build` tạo `dist/` mà Host và trình duyệt nạp.
 
@@ -67,7 +67,7 @@ Nếu token sai, trạng thái là `invalid-token` và plugin thử lại mỗi 
 
 Nhắn `/start` cho bot. Chat đầu tiên gửi `/start` sẽ được ghép nối và ghi vào
 `state.json`; mọi chat khác bị từ chối. Muốn đổi chủ, sửa `allowedChatIds` trong cấu hình
-hoặc xoá `allowedChatIds` trong `state.json`.
+hoặc xóa `allowedChatIds` trong `state.json`.
 
 ## 4. Cấu hình
 
@@ -93,12 +93,12 @@ telegram:
 Mỗi lượt trả lời được đẩy về chat thành nhiều tin:
 
 - 💬 từng phản hồi trung gian (phần trợ lý nói trước khi gọi công cụ);
-- 🔧 **Thay đổi chính** — các tệp đã đổi trong lượt kèm số dòng thêm/xoá, đọc từ dịch vụ
+- 🔧 **Thay đổi chính** — các tệp đã đổi trong lượt kèm số dòng thêm/xóa, đọc từ dịch vụ
   `workspaceChanges` của DSH; nếu profile không mount dịch vụ này thì plugin tóm tắt từ
   công cụ sửa tệp và lệnh đã chạy;
 - ✅ phản hồi cuối cùng.
 
-Tin `⏳ Đang xử lý…` hiển thị tiến độ (số phản hồi, số tệp) và bị xoá khi lượt xong.
+Tin `⏳ Đang xử lý…` hiển thị tiến độ (số phản hồi, số tệp) và bị xóa khi lượt xong.
 Đặt `pushResponses: false` hoặc `pushChanges: false` để tắt từng loại tin.
 
 ## 5. Lệnh trong chat
@@ -130,8 +130,8 @@ giống như bộ chọn model trong giao diện.
 `/sessions` đọc danh sách phiên từ `sessionController.list()` và hiển thị theo trang (8 phiên/trang).
 Mỗi dòng có nút chọn phiên và nút 📦 để lưu trữ; lưu trữ là thao tác của `workspaceRegistry`
 nên phiên vẫn giữ nguyên dữ liệu và có thể khôi phục bằng `/archived`. Lưu trữ phiên đang gắn sẽ
-tự bỏ gắn chat; phiên đang chạy phải `/cancel` trước. DSH hiện chưa có API xoá phiên, nên plugin
-không xoá tệp phiên.
+tự bỏ gắn chat; phiên đang chạy phải `/cancel` trước. DSH hiện chưa có API xóa phiên, nên plugin
+không xóa tệp phiên.
 
 Tin nhắn văn bản thường = prompt. Tin nhắn dài được chia thành nhiều tin ≤ 4096 ký tự.
 
@@ -163,7 +163,7 @@ mở, issue đang mở (một trang 50 mục, hiện `50+` khi trang đầy), v�
 | **Push** / **Push & tạo pull request** | cây sạch, có commit local chưa đẩy |
 | **Pull** | nhánh chậm hơn upstream |
 | **Publish repository** | kho chưa có remote |
-| **Sync branch** (khoá) | nhánh đã tách khỏi upstream — rebase/merge trước |
+| **Sync branch** (khóa) | nhánh đã tách khỏi upstream — rebase/merge trước |
 
 Bấm nút chính là chạy ngay; nếu ô thông điệp đang trống thì model của phiên tự viết. Menu liệt kê
 **Commit**, **Push**, **Tạo pull request** và **Publish repository**; mục nào không dùng được thì có
@@ -203,7 +203,7 @@ Ngăn Changes là **một khối cuộn gồm mọi tệp thay đổi**, mỗi t
 - **Header dính** khi cuộn: checkbox chọn commit, mũi tên mở/thu, nhãn A/M/D/R/C/!/U, đường dẫn
   (thư mục mờ, tên tệp sáng), `+n −m`, nút sao chép đường dẫn.
 - **Thao tác từng tệp** ngay trên header: `+` **Stage**, `×` **Bỏ stage** (khi tệp đã nằm trong index),
-  và **Huỷ thay đổi** (hỏi xác nhận; tệp chưa theo dõi bị xoá, tệp đã stage được bỏ stage trước).
+  và **Hủy thay đổi** (hỏi xác nhận; tệp chưa theo dõi bị xóa, tệp đã stage được bỏ stage trước).
   Thao tác chạy xong thì bảng đọc lại cả overview lẫn diff để trạng thái index và diff không lệch nhau.
 - **Một cột / Hai cột** (unified/split), **xuống dòng**, **ẩn thay đổi khoảng trắng**, **mở tất cả**,
   **thu gọn tất cả**. Lựa chọn được nhớ trong trình duyệt.
@@ -238,13 +238,13 @@ Lỗi checkout (cây bẩn, nhánh đã bị checkout ở worktree khác) hiện
 
 Trang chi tiết pull request đang mở có thẻ **Gộp pull request** với ba cách: **Gộp** (merge commit),
 **Squash & gộp**, và **Rebase & gộp** (GitLab không hỗ trợ rebase-merge nên chỉ hiện hai nút đầu).
-Hộp xác nhận nêu nhánh nguồn → nhánh đích, cho chọn **xoá nhánh nguồn sau khi gộp**, và liệt kê lại
+Hộp xác nhận nêu nhánh nguồn → nhánh đích, cho chọn **xóa nhánh nguồn sau khi gộp**, và liệt kê lại
 ba cách gộp để đổi ngay tại chỗ.
 
 Plugin không ép gộp: kiểm tra CI, review và quy tắc bảo vệ nhánh vẫn do máy chủ quyết định, nên lỗi
 trả về thành mã `merge/blocked` (điều kiện chưa đạt), `merge/conflict` (nhánh đã đổi/xung đột), hoặc
 `merge/unsupported` (GitLab + rebase). Khi máy chủ chỉ bật auto-merge hoặc đưa PR vào hàng đợi merge,
-kết quả hiện **đã gửi yêu cầu gộp** chứ không giả báo đã gộp. Nếu xoá nhánh nguồn thất bại sau khi gộp
+kết quả hiện **đã gửi yêu cầu gộp** chứ không giả báo đã gộp. Nếu xóa nhánh nguồn thất bại sau khi gộp
 thành công, dòng kết quả ghi rõ merge đã xong nhưng nhánh còn lại. Gộp xong, bảng tự làm mới và cơ chế
 dọn worktree sau khi PR được gộp vẫn chạy như cũ.
 
@@ -292,7 +292,7 @@ từ commit.
 
 Nếu không gọi được model (chưa có LLM, model lỗi, timeout) thì plugin vẫn dựng bản nháp từ commit và
 tên tệp (ghi lý do vào kết quả) — không chặn thao tác. Nhánh chưa có commit mới so với nhánh nền sẽ bị
-từ chối với `pr/no-commits`, và nút **Tạo pull request** bị khoá kèm lý do.
+từ chối với `pr/no-commits`, và nút **Tạo pull request** bị khóa kèm lý do.
 
 ### Publish repository
 
@@ -308,19 +308,19 @@ phiên tạo:
 
 - **Danh sách** gồm checkout chính, các worktree trong pool `.agents/worktrees/`, và cả worktree
   liên kết bên ngoài. Mỗi dòng có nhánh, đường dẫn, chip `hiện tại` / `chính` / `HEAD rời` /
-  `đang khoá` / `mất thư mục`, số tệp đang thay đổi, chat đang dùng, và thời điểm tạo.
+  `đang khóa` / `mất thư mục`, số tệp đang thay đổi, chat đang dùng, và thời điểm tạo.
 - **Worktree mới**: đặt tên nhánh (để trống thì tự sinh `dsh-…`), chọn nhánh nền từ local hoặc
-  remote đã fetch, và tuỳ chọn **Chuyển chat này sang đây**. Checkout có nhánh riêng nên không đụng
+  remote đã fetch, và tùy chọn **Chuyển chat này sang đây**. Checkout có nhánh riêng nên không đụng
   checkout chính.
 - **Làm việc ở đây**: chuyển thư mục làm việc của chat hiện tại sang checkout đó (kể cả quay về
   checkout chính).
 - **Mở chat**: tạo một chat mới ngay trong checkout đó, để hai chat cùng làm một nhánh.
-- **Xoá**: xoá checkout (kèm tuỳ chọn xoá nhánh). Checkout còn thay đổi chưa commit sẽ bị Git giữ
-  lại; bật **Vẫn xoá** để buộc. Checkout chính không bao giờ bị xoá.
+- **Xóa**: xóa checkout (kèm tùy chọn xóa nhánh). Checkout còn thay đổi chưa commit sẽ bị Git giữ
+  lại; bật **Vẫn xóa** để buộc. Checkout chính không bao giờ bị xóa.
 - **Dọn đăng ký** (`prune`): quên những worktree có thư mục đã biến mất.
 
 Khi chat đang làm ngoài checkout chính, header hiện thêm chip thư mục; bấm vào là mở tab Worktree.
-Xoá checkout đang dùng sẽ đưa chat về checkout chính trước, nên không có phiên nào trỏ vào thư mục
+Xóa checkout đang dùng sẽ đưa chat về checkout chính trước, nên không có phiên nào trỏ vào thư mục
 đã mất.
 
 ### Worktree cho phiên mới
@@ -332,7 +332,7 @@ T3 Code.
 Hàng này gồm ô chọn **Worktree** (bật sẵn theo `git.worktree.auto`), ô **nhánh nền** (mặc định là
 nhánh mặc định của kho, hoặc `git.worktree.base`), và hai nút **Nhánh local** / **Nhánh remote**
 (mặc định remote qua `git.worktree.source`). Kho chưa có nhánh remote nào thì hàng tự chuyển về
-**Nhánh local** để ô chọn không bị khoá.
+**Nhánh local** để ô chọn không bị khóa.
 
 - **Gửi tin nhắn đầu tiên** là Host giữ lượt của tin đó (`agent.runMaintenance`), chạy
   `git fetch <remote> <nhánh>` rồi `git worktree add` tại `<kho>/.agents/worktrees/dsh-<8 ký tự
@@ -358,7 +358,7 @@ nhánh mặc định của kho, hoặc `git.worktree.base`), và hai nút **Nhá
 
 Tính năng cần một git checkout thường (không phải worktree liên kết) và `git.worktree.enabled: true`.
 Các lý do từ chối đều có mã riêng: `worktree/no-agent`, `worktree/already`, `worktree/linked-project`,
-`worktree/unknown-base`, `worktree/fetch-failed`, `worktree/dirty` (xoá khi còn thay đổi chưa commit).
+`worktree/unknown-base`, `worktree/fetch-failed`, `worktree/dirty` (xóa khi còn thay đổi chưa commit).
 
 **Vì sao tạo lúc gửi, không phải lúc bật:** DSH lắp prompt của một bước trước khi plugin kịp chen
 vào, nên muốn tạo checkout "đúng lúc gửi" thì phải giữ lượt của tin nhắn ngay khi nó vào inbox —
@@ -395,22 +395,22 @@ git:
   worktree:
     cleanup:
       enabled: false
-      inactiveDays: 7           # xoá sau N ngày không đụng tới; 0 = tắt quy tắc này
-      whenNoCommits: true       # xoá khi nhánh chưa có commit nào mới so với nhánh nền
+      inactiveDays: 7           # xóa sau N ngày không đụng tới; 0 = tắt quy tắc này
+      whenNoCommits: true       # xóa khi nhánh chưa có commit nào mới so với nhánh nền
       noCommitsAfterHours: 6    # ân hạn cho checkout vừa tạo
       keepChanges: tracked      # tracked | any | none
       deleteBranch: false
       checkMs: 3600000
 ```
 
-Chỉ xoá checkout do plugin tạo. Phiên đang mở luôn được giữ; `keepChanges: tracked` giữ khi còn
+Chỉ xóa checkout do plugin tạo. Phiên đang mở luôn được giữ; `keepChanges: tracked` giữ khi còn
 thay đổi chưa commit của tệp được theo dõi, `any` giữ cả khi chỉ có tệp chưa theo dõi, `none` bỏ qua
-cả hai và xoá checkout dù còn tệp local (Git được gọi với `--force`). "Không hoạt động" đo bằng thời điểm tạo checkout và mtime thư mục. Kết quả mỗi lượt được ghi
+cả hai và xóa checkout dù còn tệp local (Git được gọi với `--force`). "Không hoạt động" đo bằng thời điểm tạo checkout và mtime thư mục. Kết quả mỗi lượt được ghi
 vào `cleanup` trong `git.json`, và thẻ cấu hình có nút **Dọn ngay** cùng dòng tóm tắt lần gần nhất.
 
-Ngoài các quy tắc theo tuổi, một **checkout trùng** bị xoá ngay khi sạch: chat vốn đã đứng sẵn trong
+Ngoài các quy tắc theo tuổi, một **checkout trùng** bị xóa ngay khi sạch: chat vốn đã đứng sẵn trong
 checkout liên kết của công cụ khác (T3 Code, Codex…) mà bản cũ vẫn tạo thêm checkout của plugin. Quy
-tắc này chạy bất kể tuổi checkout — chỉ xoá khi không còn tệp local và không có commit chưa gộp; còn
+tắc này chạy bất kể tuổi checkout — chỉ xóa khi không còn tệp local và không có commit chưa gộp; còn
 việc thì được báo trong `cleanup.kept` với lý do `redundant-work` hoặc `redundant-commits` để người
 dùng quyết định. Nhờ vậy các chat cũ đã tạo checkout thừa cũng được dọn dần, không cần thao tác tay.
 
@@ -429,11 +429,11 @@ repo). Panel phát hiện repo, hiện chip theo repo; Git vẫn độc lập t�
   theo tên, id, vai trò hoặc mô tả. Nút **Quét lại** bỏ qua cache 30 giây để thấy repo mới clone;
   cache cũng tự đổi khi sửa `.dsh-workspace.json`. Panel thăm dò `checkoutState` nên thấy cả
   checkout do agent gọi `checkout_repo` tạo. Commit/push/PR/diff vẫn theo repo đang chọn.
-- Nếu thư mục context bị xoá mất (vẫn còn bản ghi trong `git.json`), panel báo **Context đã mất**
+- Nếu thư mục context bị xóa mất (vẫn còn bản ghi trong `git.json`), panel báo **Context đã mất**
   và nút **Tạo lại** dựng lại context rỗng từ workspace gốc; tin nhắn kế tiếp cũng tự phục hồi.
 - Chip `Tất cả` mở **change set** xuyên repo: nhóm tệp đã đổi của từng repo đã checkout (chỉ đọc,
   không commit/push gộp); repo chưa checkout hiện trạng thái riêng.
-- Tab **Worktree** có mục checkout của chat: tạo/xoá từng repo, xoá cả context, và dọn dẹp từng
+- Tab **Worktree** có mục checkout của chat: tạo/xóa từng repo, xóa cả context, và dọn dẹp từng
   checkout theo tuổi/quy tắc.
 - Agent có thêm tool `workspace_repos` (chỉ đọc) để liệt kê repo, vai trò và trạng thái checkout.
 - Context dir có `AGENTS.md` sinh tự động liệt kê repo và đường dẫn tài liệu hướng dẫn của từng repo;
@@ -444,7 +444,7 @@ repo). Panel phát hiện repo, hiện chip theo repo; Git vẫn độc lập t�
 - Mặc định `lazy`. Cấu hình: `git.checkout.mode` (`lazy`/`eager`/`off`), `dirtyMain` (`warn`/`abort`),
   `enforceIsolation`; `git.workspace.scanDepth`. Ô **Cách ly theo nhu cầu** ở New Session cho chọn
   `lazy` (tạo khi sửa) hoặc `eager` (tạo sẵn checkout cho mọi repo `core` ở tin nhắn đầu).
-- Manifest tuỳ chọn `<workspace>/.dsh-workspace.json`: `core`, `exclude`, `roles`, `description`,
+- Manifest tùy chọn `<workspace>/.dsh-workspace.json`: `core`, `exclude`, `roles`, `description`,
   `base`, `remote`, `checkout`. `checkout.mode` trong manifest được ưu tiên over cấu hình plugin.
   Không có manifest plugin vẫn khám phá và chạy.
 
@@ -462,32 +462,32 @@ Bật trong cấu hình (hoặc trong thẻ cấu hình của plugin ở trang *
 git:
   merged:
     enabled: true          # mặc định tắt
-    removeWorktree: true   # xoá worktree plugin đã tạo cho phiên
-    deleteBranch: false    # xoá luôn nhánh đã gộp
+    removeWorktree: true   # xóa worktree plugin đã tạo cho phiên
+    deleteBranch: false    # xóa luôn nhánh đã gộp
     archiveSession: true   # ẩn phiên khỏi danh sách đang hoạt động
     checkMs: 60000         # nhịp kiểm tra trạng thái PR
 ```
 
 Plugin giữ liên kết phiên ↔ pull request trong `git.json` và hỏi máy chủ mã nguồn theo
 `checkMs`. Khi PR **đã gộp**: lưu trữ phiên trước (dừng lượt hoặc job còn chạy, đúng như thao tác
-**Dừng và lưu trữ** trong giao diện), rồi xoá worktree (và nhánh nếu bật) — phiên biến khỏi danh sách
+**Dừng và lưu trữ** trong giao diện), rồi xóa worktree (và nhánh nếu bật) — phiên biến khỏi danh sách
 đang hoạt động nhưng vẫn khôi phục được; nếu phiên còn mở trong checkout thì nó được đưa về repo
-chính trước khi thư mục bị xoá. PR **đã đóng** thì ngừng theo dõi mà không dọn. Một lượt lỗi (ví dụ
-thư mục còn bị khoá trên Windows) được thử lại ở các lượt sau, tối đa 5 lần, thay vì bỏ luôn. Khi
+chính trước khi thư mục bị xóa. PR **đã đóng** thì ngừng theo dõi mà không dọn. Một lượt lỗi (ví dụ
+thư mục còn bị khóa trên Windows) được thử lại ở các lượt sau, tối đa 5 lần, thay vì bỏ luôn. Khi
 PR đã gộp mà bản cũ từng không lưu trữ được phiên, lượt kiểm tra kế tiếp tự sửa lại. Nếu worktree còn
-thay đổi chưa commit, plugin **không** xoá: nó ghi lý do vào `git.json` và để bạn quyết định.
+thay đổi chưa commit, plugin **không** xóa: nó ghi lý do vào `git.json` và để bạn quyết định.
 
 Việc dọn chỉ áp dụng cho **PR đúng nhánh checkout của phiên**. Nếu bản DSH đang dùng không có
-`workspaceRegistry.archiveSession` và phiên còn đứng trong checkout, plugin hoãn việc xoá cho tới
+`workspaceRegistry.archiveSession` và phiên còn đứng trong checkout, plugin hoãn việc xóa cho tới
 khi chat rời đi. Một PR đã gộp của nhánh khác (ví dụ nhánh của repo chính mà bảng Git đọc khi
-phiên đang đóng) không bao giờ được gắn vào phiên, nên không thể xoá worktree hay lưu trữ phiên.
+phiên đang đóng) không bao giờ được gắn vào phiên, nên không thể xóa worktree hay lưu trữ phiên.
 
 Ngoài liên kết do bảng Git tạo, plugin **đối soát** ngay khi nạp và mỗi 5 phút: với từng checkout đã
 ghi, nó đọc nhánh Git thật đang checkout (sửa lại record nếu nhánh bị đổi tên tại chỗ), rồi hỏi máy
 chủ mã nguồn các PR đã gộp trong 7 ngày gần nhất và gắn PR trùng đúng nhánh đó để dọn như trên. Nhờ
 vậy PR mở ngoài bảng Git — hoặc PR mà bảng Git chưa từng thấy — vẫn được dọn sau khi gộp. Nếu
 `git.json` ghi phiên đã lưu trữ nhưng danh sách lưu trữ của DSH không còn (một lần ghi bị mất),
-plugin lưu trữ lại; khôi phục phiên bằng tay sẽ xoá dấu đã lưu trữ nên lần đối soát sau không ẩn lại.
+plugin lưu trữ lại; khôi phục phiên bằng tay sẽ xóa dấu đã lưu trữ nên lần đối soát sau không ẩn lại.
 
 ### Nguồn dữ liệu
 
@@ -618,7 +618,7 @@ autoArchive:
   skipActive: true       # giữ chat đang mở trong cửa sổ này (agent còn nạp trong bộ nhớ)
   archiveRunning: false  # false = bỏ qua chat còn việc chạy; true = dừng việc đó rồi lưu trữ
   archiveBlank: true     # lưu trữ cả chat chưa từng có tin nhắn
-  deleteBranch: false    # xoá worktree + nhánh local của chat khi lưu trữ; tắt mặc định
+  deleteBranch: false    # xóa worktree + nhánh local của chat khi lưu trữ; tắt mặc định
   dryRun: false          # chỉ báo cáo, không lưu trữ thật
   maxPerPass: 50         # số chat lưu trữ tối đa mỗi lượt; 0 = không giới hạn
 ```
@@ -646,23 +646,23 @@ Lượt kiểm tra chạy lúc mở DSH (sau `startupDelayMs`) rồi mỗi `chec
 DSH sau nhiều ngày thì lượt đầu lưu trữ bù ngay các chat đã quá hạn. Mỗi lượt chỉ lưu trữ tối đa
 `maxPerPass` chat; phần còn lại để lượt sau. `dryRun: true` chỉ ghi báo cáo "sẽ lưu trữ ai".
 
-### Xoá nhánh khi lưu trữ
+### Xóa nhánh khi lưu trữ
 
-`deleteBranch: false` là mặc định vì xoá nhánh là thao tác phá huỷ. Bật lên thì mỗi chat được lưu trữ
+`deleteBranch: false` là mặc định vì xóa nhánh là thao tác phá hủy. Bật lên thì mỗi chat được lưu trữ
 có thêm bước thứ hai: bỏ checkout mà chat sở hữu (ghi trong `git.json` của plugin, do tính năng
-worktree tạo ra) rồi xoá nhánh local của nó. Git không cho xoá nhánh đang được checkout, nên phải bỏ
-checkout trước. Chat nhiều repo thì xoá từng checkout của nó; thư mục context được giữ lại.
+worktree tạo ra) rồi xóa nhánh local của nó. Git không cho xóa nhánh đang được checkout, nên phải bỏ
+checkout trước. Chat nhiều repo thì xóa từng checkout của nó; thư mục context được giữ lại.
 
-Worktree của chat bị lưu trữ luôn bị xoá, kể cả khi còn thay đổi chưa commit: chat đã không được
+Worktree của chat bị lưu trữ luôn bị xóa, kể cả khi còn thay đổi chưa commit: chat đã không được
 nhắn tới nhiều ngày và bạn đã bật `deleteBranch`, nên giữ lại checkout chỉ để dồn thêm rác. Nhánh chỉ bị
-xoá khi **không còn gì để mất**:
+xóa khi **không còn gì để mất**:
 
 - nhánh còn commit mà ref nền (`start` trong bản ghi) chưa nhận → giữ cả checkout lẫn nhánh (nhánh là
   bản sao duy nhất của công việc đó);
 - chat không có bản ghi checkout (chưa từng mở worktree) → chỉ lưu trữ như cũ.
 
-Chat vẫn được lưu trữ trong cả hai trường hợp trên; báo cáo của lượt chạy ghi số nhánh đã xoá, số nhánh
-bị giữ và lý do. `dryRun` không xoá nhánh. Vì checkout đã mất, khôi phục chat đó sẽ mở ở thư mục gốc
+Chat vẫn được lưu trữ trong cả hai trường hợp trên; báo cáo của lượt chạy ghi số nhánh đã xóa, số nhánh
+bị giữ và lý do. `dryRun` không xóa nhánh. Vì checkout đã mất, khôi phục chat đó sẽ mở ở thư mục gốc
 của repo, và lần sửa đầu tiên có thể tạo checkout mới. Bản ghi `git.json` của chat được dọn theo, nên
 bảng Worktree không còn dòng mồ côi.
 
@@ -670,15 +670,15 @@ bảng Worktree không còn dòng mồ côi.
 
 Lưu trữ một chat bằng nút trong sidebar (hoặc `/archive` bên Telegram) cũng dọn checkout của chat đó:
 plugin nghe sự kiện `workspace/session-archived`, nên không cần bật tự động lưu trữ. Worktree bị
-xoá kể cả khi còn thay đổi chưa commit, nhánh local bị xoá khi không còn commit mà ref nền chưa
+xóa kể cả khi còn thay đổi chưa commit, nhánh local bị xóa khi không còn commit mà ref nền chưa
 nhận, và bản ghi trong `git.json` được dọn theo nên bảng Worktree không còn dòng mồ côi. Ba đường
 lưu trữ tự động của plugin (tự động lưu trữ, dọn sau khi gộp, dọn MCP) đánh dấu chat trong lúc gọi
-archive để listener không giành mất việc của chúng. Huỷ lưu trữ ngay sau đó sẽ huỷ luôn lượt dọn
+archive để listener không giành mất việc của chúng. Hủy lưu trữ ngay sau đó sẽ hủy luôn lượt dọn
 còn đang chạy.
 
 Thẻ cấu hình trong **Plugins** có đủ công tắc, số ngày, nhịp kiểm tra, nút **Lưu** và **Chạy ngay**,
 kèm báo cáo lượt gần nhất (quét bao nhiêu, đã lưu trữ, còn việc chạy, lỗi; khi bật `deleteBranch` thì
-thêm số nhánh đã xoá và số nhánh bị giữ kèm lý do). Báo cáo và giờ chạy nằm ở
+thêm số nhánh đã xóa và số nhánh bị giữ kèm lý do). Báo cáo và giờ chạy nằm ở
 `<DSH_HOME>/personal-hub/auto-archive/state.json`. Thẻ gọi ba route POST
 `/api/personal-hub-auto-archive/{state,settingsSet,runNow}`, nên bật/tắt và chạy thử không cần sửa tay
 `cordis.patch.yml` hay khởi động lại DSH.
@@ -716,7 +716,7 @@ webRemote:
 ```
 
 Bật bằng **Plugins** → thẻ cấu hình hàng `personal-hub` → **Web Remote** → tick **Bật Web Remote** →
-**Lưu** (hoặc sửa `cordis.patch.yml` của profile). Sửa `relayUrl` của một thiết bị đã ghép cặp sẽ xoá
+**Lưu** (hoặc sửa `cordis.patch.yml` của profile). Sửa `relayUrl` của một thiết bị đã ghép cặp sẽ xóa
 credential cũ: thiết bị phải ghép cặp lại với relay mới.
 
 ### Thẻ Web Remote trong DSH
@@ -724,16 +724,16 @@ credential cũ: thiết bị phải ghép cặp lại với relay mới.
 Hàng `personal-hub` trong **Plugins** có thẻ **Web Remote** nằm giữa thẻ Telegram và phần thiết lập
 Git; thẻ này là chỗ duy nhất thấy mã ghép cặp mà không phải đọc log.
 
-- **Bật/tắt Web Remote** — `webRemote.enabled`. Khi tắt, feature không mở socket và không đọc/tạo khoá
+- **Bật/tắt Web Remote** — `webRemote.enabled`. Khi tắt, feature không mở socket và không đọc/tạo khóa
   thiết bị, nhưng thẻ vẫn sống để bật lại; bật lên thì Harness tải lại hàng plugin và tự ghép cặp nếu
   chưa có credential.
 - **Thiết lập relay** — địa chỉ relay, tên thiết bị, tự ghép cặp. Lưu bằng configuration editor của
-  profile, nên Harness tải lại hàng plugin và thay đổi áp dụng ngay; đổi relay xoá credential cũ.
+  profile, nên Harness tải lại hàng plugin và thay đổi áp dụng ngay; đổi relay xóa credential cũ.
 - **Trạng thái** — cùng các giá trị `state` trong bảng dưới, tự làm mới mỗi 2 giây khi thẻ đang mở.
 - **Mã ghép cặp** — hiện to, kèm liên kết tới trang duyệt, nút sao chép và đếm ngược hết hạn;
-  **Huỷ ghép cặp** dừng lượt đang chờ mà không cần khởi động lại DSH.
+  **Hủy ghép cặp** dừng lượt đang chờ mà không cần khởi động lại DSH.
 - **Thiết bị** — tên, fingerprint `SHA256:…`, số phiên web đang theo dõi, lỗi gần nhất.
-- **Ghép cặp ngay / Ghép cặp lại** và **Ngắt ghép nối** (xoá credential đã lưu rồi đóng socket).
+- **Ghép cặp ngay / Ghép cặp lại** và **Ngắt ghép nối** (xóa credential đã lưu rồi đóng socket).
 
 Thẻ gọi các route POST `/api/personal-hub-web-remote/{state,settingsSet,pair,pairCancel,unpair}` trên
 Connection service; không route nào mở thêm cổng. Mã và trạng thái vẫn được ghi ra `status.json` cho
@@ -741,14 +741,14 @@ script đọc.
 
 ### Ghép cặp (luồng B)
 
-1. Plugin tạo (hoặc đọc) khoá Ed25519 tại `<dataDir>/device.key`, quyền `0600`.
+1. Plugin tạo (hoặc đọc) khóa Ed25519 tại `<dataDir>/device.key`, quyền `0600`.
 2. Nó gọi `POST /v1/device/authorize` và nhận `user_code` + `verification_uri`.
 3. Mã và URL được ghi vào `status.json` và log Host:
    `web-remote: open https://…/pair and enter code ABCD-EFGH (expires in 10 minutes)`.
 4. Người dùng đăng nhập WebChat, nhập mã, xem tên máy + fingerprint rồi bấm **Duyệt**.
 5. Plugin poll `POST /v1/device/token`, lưu refresh token vào credential store
    (`DSH_WEB_REMOTE_REFRESH_TOKEN`; fallback `<dataDir>/refresh-token.json`), rồi mở WebSocket.
-6. Mọi lần kết nối lại đều ký `hello` bằng khoá riêng (nonce + timestamp), không dùng Bearer trần.
+6. Mọi lần kết nối lại đều ký `hello` bằng khóa riêng (nonce + timestamp), không dùng Bearer trần.
 
 Token được gửi qua **subprotocol** (`dsh-remote.v1`, `bearer.<access>`, `device.<id>`), không nằm
 trong query string.
@@ -759,13 +759,13 @@ trong query string.
 
 | `state` | Nghĩa |
 |---|---|
-| `disabled` | `webRemote.enabled: false`; không mở socket, không đọc/tạo khoá (thẻ vẫn bật được) |
+| `disabled` | `webRemote.enabled: false`; không mở socket, không đọc/tạo khóa (thẻ vẫn bật được) |
 | `waiting-relay` | chưa cấu hình `relayUrl` |
 | `pairing` | đang chờ duyệt; `pairing.code`/`pairing.uri` để nhập |
-| `pairing-required` | chưa có credential và `autoPair: false`, hoặc ghép cặp thất bại/bị huỷ/đã ngắt |
+| `pairing-required` | chưa có credential và `autoPair: false`, hoặc ghép cặp thất bại/bị hủy/đã ngắt |
 | `connecting` / `reconnecting` | đang mở hoặc mở lại WebSocket (backoff 1→30 giây, full jitter) |
 | `connected` | đã `hello.ok`; `watching` là các phiên đang được web theo dõi |
-| `auth-required` | relay từ chối token; plugin xoá credential và ghép cặp lại (tối đa 2 lần) |
+| `auth-required` | relay từ chối token; plugin xóa credential và ghép cặp lại (tối đa 2 lần) |
 | `revoked` | thiết bị bị thu hồi từ web; dừng kết nối |
 | `error` | lỗi gần nhất nằm ở `lastError` |
 
@@ -792,7 +792,7 @@ Chi tiết frame: [`protocol/README.md`](../protocol/README.md).
 - Relay Node trong `tools/dev-relay/` chỉ để phát triển (RAM, một người dùng, không TLS); relay
   production bằng Zig nằm trong [`server/`](../server/README.md) — cùng giao thức, có SQLite, rate
   limit và test e2e với bridge này.
-- Chỉ prompt văn bản; ảnh/tệp, xoá phiên, đổi workspace chưa có trong giao thức.
+- Chỉ prompt văn bản; ảnh/tệp, xóa phiên, đổi workspace chưa có trong giao thức.
 - Chưa có E2E: relay thấy plaintext. Chỉ dùng TLS và relay do bạn kiểm soát.
 
 ## 9. Tệp dữ liệu
@@ -806,7 +806,7 @@ Chi tiết frame: [`protocol/README.md`](../protocol/README.md).
 
 `%USERPROFILE%\.dsh\personal-hub\web-remote\` (hoặc `$DSH_HOME/personal-hub/web-remote/`):
 
-- `device.key` — khoá riêng Ed25519, `0600`; **không** sao lưu lên relay.
+- `device.key` — khóa riêng Ed25519, `0600`; **không** sao lưu lên relay.
 - `state.json` — `deviceId`, `relayUrl`, `pairedAt`.
 - `refresh-token.json` — chỉ dùng khi credential store không khả dụng.
 - `status.json` — trạng thái kết nối/ghép cặp như bảng ở mục 8.
@@ -825,7 +825,7 @@ Chi tiết frame: [`protocol/README.md`](../protocol/README.md).
 
 - `last` — báo cáo lượt kiểm tra gần nhất: `at`, `dryRun`, số chat đã quét, số quá hạn, số còn việc
   chạy, và danh sách `archived`, `failed`, `active`, `deferred` (mỗi mục có `sessionId`, `title` khi
-  DSH có đặt tên, và `idleDays`). Tệp này chỉ để xem/kiểm tra; xoá nó chỉ mất báo cáo, không mất chat.
+  DSH có đặt tên, và `idleDays`). Tệp này chỉ để xem/kiểm tra; xóa nó chỉ mất báo cáo, không mất chat.
 
 ## 10. Mã nguồn TypeScript và thêm tính năng mới
 
@@ -840,14 +840,14 @@ Toàn bộ mã nằm trong `src/` và viết bằng TypeScript:
 | `src/features/auto-archive.ts` | Tự động lưu trữ: quét `sessionController.list()`, lịch kiểm tra, lớp bảo vệ |
 | `src/features/auto-archive-routes.ts` | Ba route `/api/personal-hub-auto-archive/*` cho thẻ cấu hình |
 | `src/lib/auto-archive.ts` | Quyết định thuần và runner lưu trữ, test được không cần Host |
-| `src/lib/session-checkout.ts` | Bỏ checkout và xoá nhánh local của chat đã lưu trữ, test được không cần Host |
+| `src/lib/session-checkout.ts` | Bỏ checkout và xóa nhánh local của chat đã lưu trữ, test được không cần Host |
 | `src/lib/remote-*.ts` | Giao thức v1, identity Ed25519, pairing, WebSocket transport |
 | `src/lib/` | Phần thuần: đọc Git, forge, soạn PR/commit, worktree, text, state store |
 | `src/shared/protocol.ts` | Kiểu dữ liệu dùng chung giữa Host và trình duyệt |
 | `src/client/` | Giao diện: panel Git, hành động, diff, worktree, thẻ cấu hình |
 | `src/client/git/markdown.tsx` | Renderer Markdown cho mô tả/bình luận PR và issue (không phụ thuộc) |
 | `src/client/vi-language-pack.ts` | Gói tiếng Việt: thêm ngôn ngữ `vi` và đăng ký từ điển theo namespace |
-| `src/client/vi-dictionaries.ts` | Từ điển tiếng Việt sinh tự động (76 namespace, 4.253 chuỗi) |
+| `src/client/vi-dictionaries.ts` | Từ điển tiếng Việt sinh tự động (88 namespace, 5.492 chuỗi) |
 | `src/host/dsh.ts` | Kiểu structural của API Harness mà plugin gọi |
 | `dist/index.js`, `dist/client.js` | Sản phẩm build (Host ESM và bundle trình duyệt) |
 | `test/*.test.ts` | Test chạy bằng `node --test` (Node 24 strip types) |
@@ -863,7 +863,7 @@ npm test             # build rồi chạy toàn bộ test
 ```
 
 Thêm tính năng mới: tạo `src/features/<tên>.ts` export `mount(ctx, config, deps)` trả về hàm dọn
-dẹp, thêm một mục vào `FEATURES` trong `src/index.ts` và một khoá cấu hình trong `src/lib/config.ts`.
+dẹp, thêm một mục vào `FEATURES` trong `src/index.ts` và một khóa cấu hình trong `src/lib/config.ts`.
 Đặt `mountWhenDisabled: true` cho mục đó khi thẻ cấu hình của nó là công tắc bật tính năng (như
 `webRemote` và `autoArchive`): feature vẫn mount để phục vụ thẻ, nhưng không chạy việc gì khi tắt.
 
@@ -875,10 +875,10 @@ namespace đã dịch bằng `ctx.locale.register(ns, 'vi', dict)`.
 
 - **Bật**: Settings → General → Language → **Tiếng Việt**. Áp dụng ngay, không cần khởi động lại;
   lựa chọn được lưu vào `locale.preference` của profile và giữ cho lần mở sau.
-- **Phạm vi**: 76 namespace giao diện, 4.253 chuỗi — gồm `common`, `conversation`, `chat`,
-  `settings.*`, `pluginManager`, `workspace`, `sidebar*`, `forgePanel`, `trajectory`, import/export,
-  hộp thoại chọn thư mục, v.v.
-- **Chuỗi chưa dịch** (DSH mới thêm khoá) tự rơi về tiếng Anh theo chuỗi fallback `vi → en`.
+- **Phạm vi**: 88 namespace giao diện, 5.492 chuỗi của DSH `0.4.0-rc.1` — gồm `common`,
+  `conversation`, `chat`, `settings.*`, `pluginManager`, `workspace`, `sidebar*`, `forgePanel`,
+  `connectors`, `timeline`, `worktreeUi`, `trajectory`, import/export, hộp thoại chọn thư mục, v.v.
+- **Chuỗi chưa dịch** (DSH mới thêm khóa sau `0.4.0-rc.1`) tự rơi về tiếng Anh theo chuỗi fallback `vi → en`.
   Danh sách không cần cấu hình: gói luôn thụ động, chỉ có tác dụng sau khi bạn chọn tiếng Việt.
 - **Chuỗi của chính bundle** (bảng Git, Web Remote, Telegram) đã có bản dịch riêng trong
   `src/client/i18n.ts` và đổi theo ngôn ngữ đang chọn.
@@ -887,7 +887,7 @@ namespace đã dịch bằng `ctx.locale.register(ns, 'vi', dict)`.
 
 Từ điển sinh ra từ bản cài DSH đang chạy: `src/client/vi-dictionaries.ts` là sản phẩm sinh tự động
 của [`tools/vi-locale/`](../tools/vi-locale/README.md). Khi nâng cấp DSH, chạy lại công cụ đó để lấy
-các khoá mới rồi dịch; xem hướng dẫn trong `tools/vi-locale/README.md`.
+các khóa mới rồi dịch; xem hướng dẫn trong `tools/vi-locale/README.md`.
 
 ## 12. Kiểm thử
 
@@ -909,13 +909,13 @@ bị bỏ, danh sách lồng nhau).
 Test Web Remote dùng fixture trong `protocol/fixtures/`: codec frame, chữ ký Ed25519, pairing qua
 `fetch` giả, transport trên WebSocket giả (hello, heartbeat, backoff, stream), và bridge với
 `sessionController` giả. Thẻ Web Remote có test riêng: mount Host trên Connection giả rồi gọi các
-route `/api/personal-hub-web-remote/*` (trạng thái, lưu thiết lập, ghép cặp, huỷ, ngắt) và render
+route `/api/personal-hub-web-remote/*` (trạng thái, lưu thiết lập, ghép cặp, hủy, ngắt) và render
 thẻ bằng React giả. Không có test nào cần relay hay mạng thật.
 
 Tự động lưu trữ có test riêng ở bốn lớp: `test/auto-archive.test.ts` cho quyết định thuần (tuổi, ghim,
-đang mở, đang chạy, chat trắng, giới hạn mỗi lượt, chạy thử, lỗi từng chat, xoá nhánh) và việc chuẩn
-hoá cấu hình; `test/auto-archive-routes.test.ts` cho ba route (đọc, lưu, chạy ngay, từ chối dữ liệu
-sai); `test/session-checkout.test.ts` trên kho Git thật (xoá nhánh, worktree bẩn bị giữ, nhánh còn
+đang mở, đang chạy, chat trắng, giới hạn mỗi lượt, chạy thử, lỗi từng chat, xóa nhánh) và việc chuẩn
+hóa cấu hình; `test/auto-archive-routes.test.ts` cho ba route (đọc, lưu, chạy ngay, từ chối dữ liệu
+sai); `test/session-checkout.test.ts` trên kho Git thật (xóa nhánh, worktree bẩn bị giữ, nhánh còn
 commit chưa gộp bị giữ, dọn bản ghi context); `test/auto-archive-feature.test.ts` mount cả feature
 trên `sessionController`/`workspaceRegistry` giả, chạy một lượt thật và đọc lại báo cáo trong
 `state.json`.
@@ -1003,8 +1003,8 @@ DSH:
         enabled: false
         afterHours: 24        # dọn sau khi task xong N giờ; 0 = dọn ngay
         archiveSession: true  # lưu trữ chat (khôi phục được)
-        removeWorktree: true  # xoá worktree của chat
-        deleteBranch: true    # xoá nhánh local khi không còn commit chưa gộp
+        removeWorktree: true  # xóa worktree của chat
+        deleteBranch: true    # xóa nhánh local khi không còn commit chưa gộp
         stopActivity: false   # false = bỏ qua chat còn việc chạy
 ```
 
@@ -1058,8 +1058,8 @@ Khi chạy, feature ghi bốn tệp trong `%USERPROFILE%\.dsh\personal-hub\mcp\`
 | `dsh_get_result` | Câu trả lời cuối, kèm transcript phân trang `cursor` |
 | `dsh_wait_tasks` | Chờ có trần, trả `timed_out` thay vì treo |
 | `dsh_list_tasks` | Danh sách task, lọc theo status/cwd |
-| `dsh_cancel_task` | Huỷ task (idempotent) |
-| `dsh_cleanup` | Dọn chat/worktree/nhánh do MCP tạo: lưu trữ chat, xoá worktree, xoá nhánh khi an toàn; nhận `task_ids`, `session_ids`, hoặc `all: true` |
+| `dsh_cancel_task` | Hủy task (idempotent) |
+| `dsh_cleanup` | Dọn chat/worktree/nhánh do MCP tạo: lưu trữ chat, xóa worktree, xóa nhánh khi an toàn; nhận `task_ids`, `session_ids`, hoặc `all: true` |
 
 Giao thức: JSON-RPC 2.0, phục vụ cả legacy `2025-11-25` (initialize) lẫn modern `2026-07-28`
 (stateless + `server/discover`); response `application/json`, chưa có SSE.
@@ -1078,16 +1078,16 @@ hoặc với những chat cũ tạo trước bản này, 20 checkout cùng 20 nh
 
 Quy tắc an toàn:
 
-- DSH **chưa có API xoá Session**, nên "dọn chat" = **lưu trữ**: chat biến khỏi danh sách phiên
+- DSH **chưa có API xóa Session**, nên "dọn chat" = **lưu trữ**: chat biến khỏi danh sách phiên
   nhưng vẫn khôi phục được từ Archive.
-- Worktree bị xoá, nhưng checkout còn thay đổi chưa commit thì **giữ nguyên** (trừ khi
+- Worktree bị xóa, nhưng checkout còn thay đổi chưa commit thì **giữ nguyên** (trừ khi
   `force: true`).
-- Nhánh local chỉ bị xoá khi không còn commit mà nhánh nền chưa nhận; nhánh còn commit chưa gộp
+- Nhánh local chỉ bị xóa khi không còn commit mà nhánh nền chưa nhận; nhánh còn commit chưa gộp
   được **giữ lại** và báo lý do trong kết quả.
 - Task chưa kết thúc bị bỏ qua; `force: true` cho phép dừng việc đang chạy rồi lưu trữ.
 - Chỉ Session do chính server tạo mới được ghi vào `sessions.json`; `session_id` do caller truyền
   vào (chat có sẵn của người dùng) **không** bị dọn.
-- Bản ghi "giữ thư mục" của chat MCP bị xoá khi chat được dọn, nên `git.json` không phình theo số
+- Bản ghi "giữ thư mục" của chat MCP bị xóa khi chat được dọn, nên `git.json` không phình theo số
   task đã giao.
 
 ### Nối client
@@ -1157,22 +1157,22 @@ Hướng dẫn đầy đủ — cấu hình, nạp quy tắc, kiểm tra và l�
 - Chỉ nhận tin nhắn văn bản; ảnh/tệp chưa được chuyển vào DSH.
 - Chỉ chat riêng (private); nhóm bị từ chối.
 - Phê duyệt và câu hỏi của DSH chỉ được báo về chat, chưa trả lời được từ Telegram.
-- Chưa có API xoá phiên: chỉ lưu trữ/khôi phục, không xoá tệp phiên.
+- Chưa có API xóa phiên: chỉ lưu trữ/khôi phục, không xóa tệp phiên.
 - Phiên đang chạy phải dừng (`/cancel`) trước khi lưu trữ.
 - Bảng Git giờ **đọc và ghi**: commit (chọn tệp), push, pull, đổi/tạo nhánh, tạo PR, publish. Chưa
-  có amend, rebase tương tác, hay stage từng hunk; discard chỉ hoàn tác tệp đã theo dõi (và xoá tệp
+  có amend, rebase tương tác, hay stage từng hunk; discard chỉ hoàn tác tệp đã theo dõi (và xóa tệp
   chưa theo dõi khi bật `includeUntracked`).
 - Worktree được tạo **ngay khi bấm Tạo**, trước tin nhắn đầu tiên, nên phiên chưa mở hoặc kho mã là
-  worktree liên kết sẽ bị từ chối thay vì chờ. Worktree đã tạo không tự xoá khi bạn đổi ý: dùng nút ✕.
+  worktree liên kết sẽ bị từ chối thay vì chờ. Worktree đã tạo không tự xóa khi bạn đổi ý: dùng nút ✕.
 - Tạo pull request cần đẩy được nhánh lên remote và `gh`/`glab` đã đăng nhập (GitHub/GitLab không có
   CLI vẫn tạo được bằng REST nếu có token, nhưng không đọc được chi tiết kiểm tra của GitHub).
 - Dọn dẹp sau khi gộp chỉ chạy khi PR đó đã được plugin nhìn thấy (do chính nó tạo, hoặc đọc được ở
   chip PR của nhánh lúc bảng làm mới) và khi `git.merged.enabled` bật.
 - Tự động lưu trữ chỉ chạy **khi DSH đang mở**: lịch kiểm tra nằm trong tiến trình Host, và một lượt
-  đầu chạy bù sau `startupDelayMs` khi mở lại. Nó lưu trữ hội thoại (không xoá phiên) nên luôn khôi
-  phục được; bật `deleteBranch` thì worktree của chat bị xoá kèm, kể cả khi còn thay đổi chưa commit
+  đầu chạy bù sau `startupDelayMs` khi mở lại. Nó lưu trữ hội thoại (không xóa phiên) nên luôn khôi
+  phục được; bật `deleteBranch` thì worktree của chat bị xóa kèm, kể cả khi còn thay đổi chưa commit
   (nhánh còn commit chưa gộp thì giữ lại), nên chat khôi phục sẽ mở ở thư mục gốc của repo. Lưu trữ
-  **thủ công** (sidebar hoặc `/archive` bên Telegram) cũng xoá worktree và nhánh local như vậy,
+  **thủ công** (sidebar hoặc `/archive` bên Telegram) cũng xóa worktree và nhánh local như vậy,
   không cần bật tự động lưu trữ. Chat được ghim thì không bao giờ bị lưu trữ.
   Bật `archiveRunning: true` sẽ **dừng** lượt, job, subagent và nhắc đã lên lịch của chat đó, đúng như
   thao tác **Dừng và lưu trữ** trong giao diện.

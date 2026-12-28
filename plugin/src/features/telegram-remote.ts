@@ -797,7 +797,7 @@ export function mountTelegramRemote(ctx: DshContext, config: TelegramConfig, dep
         throw new Error('Phiên đang chạy. Gửi /cancel rồi thử lại, hoặc đợi lượt hiện tại xong.')
       }
       if (error?.name === 'WorkspaceUnknownSessionError') {
-        throw new Error('Không tìm thấy phiên này trong DSH (có thể phiên đã bị xoá).')
+        throw new Error('Không tìm thấy phiên này trong DSH (có thể phiên đã bị xóa).')
       }
       throw error
     }
@@ -1584,8 +1584,8 @@ export function mountTelegramRemote(ctx: DshContext, config: TelegramConfig, dep
     }
 
     if (data === 'c') {
-      await answer('Đã huỷ')
-      await editQuietly(api, chatId, message.message_id, '↩️ Đã huỷ lưu trữ.', {
+      await answer('Đã hủy')
+      await editQuietly(api, chatId, message.message_id, '↩️ Đã hủy lưu trữ.', {
         keyboard: { inline_keyboard: [] },
       })
       return
@@ -1671,7 +1671,7 @@ export function mountTelegramRemote(ctx: DshContext, config: TelegramConfig, dep
         keyboard: {
           inline_keyboard: [[
             { text: '📦 Lưu trữ', callback_data: `A:${index}` },
-            { text: '↩️ Huỷ', callback_data: 'c' },
+            { text: '↩️ Hủy', callback_data: 'c' },
           ]],
         },
       })

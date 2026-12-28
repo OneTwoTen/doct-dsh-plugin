@@ -314,7 +314,7 @@
         "rendering": "Đang kết xuất trang…",
         "failed": "Không thể hiển thị PDF: {message}",
         "password": "PDF này cần mật khẩu; không hỗ trợ xem trước có mật khẩu bảo vệ.",
-        "workerFailed": "Tiến trình kết xuất PDF không thể tiếp tục. Vui lòng thử lại.",
+        "workerFailed": "Tiến trình hiển thị PDF không thể tiếp tục. Vui lòng thử lại.",
         "unsupported": "Xem trước PDF cần nội dung tệp đầy đủ.",
         "retry": "Thử lại"
       }

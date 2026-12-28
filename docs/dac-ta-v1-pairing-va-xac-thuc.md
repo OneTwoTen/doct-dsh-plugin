@@ -9,7 +9,7 @@
 ## 1. Mục tiêu
 
 - Người dùng chỉ cần **Host** và **một mã ngắn hạn**; `userId` do relay suy ra từ mã, **plugin không gửi và không cần biết** `userId`.
-- Mỗi máy DSH là một `deviceId` có **khoá riêng**; credential bị đánh cắp không dùng lại được nếu không có private key.
+- Mỗi máy DSH là một `deviceId` có **khóa riêng**; credential bị đánh cắp không dùng lại được nếu không có private key.
 - Ghép cặp có **xác nhận của chủ tài khoản** trên WebChat trước khi thiết bị được phép điều khiển DSH.
 - Thu hồi tức thời từ Android; không cần thao tác trên máy DSH.
 - Không lưu nội dung chat ở VPS; không lưu pairing code dạng plaintext ở bất kỳ đâu.
@@ -17,13 +17,13 @@
 
 ## 2. Nguyên tắc bắt buộc
 
-1. **`userId` không phải credential.** Nó chỉ là định danh công khai. Không dùng để xác thực, không dùng làm khoá tra cứu duy nhất, không gửi kèm mỗi message.
+1. **`userId` không phải credential.** Nó chỉ là định danh công khai. Không dùng để xác thực, không dùng làm khóa tra cứu duy nhất, không gửi kèm mỗi message.
 2. **Mỗi thiết bị có keypair Ed25519**, sinh tại máy DSH. Private key nằm trong credential store của HĐH (DPAPI/Keychain/libsecret) hoặc file `0600` nếu không có store.
 3. **Credential luôn gắn với public key.** Relay cấp token cho `(account, deviceId, pubkey, scopes, exp)`; mỗi kết nối WS phải chứng minh sở hữu private key (challenge–response), không chỉ Bearer token.
-4. **Mã ghép cặp: một lần, ngắn hạn, lưu hash.** TTL 5–10 phút; tối đa 3 lần thử; huỷ ngay sau khi dùng.
+4. **Mã ghép cặp: một lần, ngắn hạn, lưu hash.** TTL 5–10 phút; tối đa 3 lần thử; hủy ngay sau khi dùng.
 5. **Xác nhận hai phía.** Thiết bị không được `active` chỉ vì biết mã; chủ tài khoản phải bấm Approve trên WebChat.
 6. **Relay không log payload**, không log mã, không log token; Caddy redact query string.
-7. **Clerk chỉ xác thực người dùng web**, không thay thế credential thiết bị. Token Clerk hết hạn hay bị thu hồi không được phép mở khoá thiết bị.
+7. **Clerk chỉ xác thực người dùng web**, không thay thế credential thiết bị. Token Clerk hết hạn hay bị thu hồi không được phép mở khóa thiết bị.
 
 ## 3. Hai luồng ghép cặp
 
@@ -158,7 +158,7 @@ relay  → plugin: hello.ok { serverTime, limits: { maxFrameBytes, maxStreams } 
 - Clerk **không có SDK SvelteKit chính thức**; `svelte-clerk` là package cộng đồng (Svelte 5, Kit 2/3). Muốn ít phụ thuộc nhất thì dùng thẳng `@clerk/clerk-js`.
 - Khởi tạo theo quickstart JS: `new Clerk(pubKey)` → load UI bundle từ Frontend API (`.../npm/@clerk/ui@1/dist/ui.browser.js`) → `clerk.load({ ui: { ClerkUI } })` → `clerk.mountSignIn(el)`.
 - Lazy-load Clerk **chỉ ở `/login`** để không tăng bundle chat; sau exchange thì không cần Clerk nữa (trừ khi logout).
-- Muốn còn đơn giản hơn nữa: dùng **Account Portal** (`clerk.redirectToSignIn()`) thay vì mount component — không phải load UI bundle, đổi lại UX ít liền mạch và khó tuỳ biến theo theme.
+- Muốn còn đơn giản hơn nữa: dùng **Account Portal** (`clerk.redirectToSignIn()`) thay vì mount component — không phải load UI bundle, đổi lại UX ít liền mạch và khó tùy biến theo theme.
 - CSP phải cho phép `script-src`/`connect-src`/`frame-src` tới Frontend API domain; Clerk dùng worker/blob trong một số luồng.
 - Custom domain: production nên gắn `chat.example.com` vào Clerk (Hobby đã có custom domain) để `iss`/`azp` ổn định và tránh phụ thuộc `*.clerk.accounts.dev`.
 
@@ -190,7 +190,7 @@ Relay:
 
 **Chốt:** MVP dùng cách 1; nếu sau này không muốn giữ `sk` trên VPS thì nâng cấp cách 2. Cả hai đều phải kiểm `azp` và `exp`.
 
-**Thu hồi:** cookie relay sống độc lập với Clerk session. Nếu xoá user/ban bên Clerk, cookie vẫn dùng được tới khi hết TTL. Với Hobby (7 ngày) rủi ro thấp; nếu cần thu hồi tức thì, thêm webhook `user.deleted` / `session.ended` (chữ ký Svix = HMAC-SHA256, Zig std có HMAC) để xoá `web_sessions`.
+**Thu hồi:** cookie relay sống độc lập với Clerk session. Nếu xóa user/ban bên Clerk, cookie vẫn dùng được tới khi hết TTL. Với Hobby (7 ngày) rủi ro thấp; nếu cần thu hồi tức thì, thêm webhook `user.deleted` / `session.ended` (chữ ký Svix = HMAC-SHA256, Zig std có HMAC) để xóa `web_sessions`.
 
 ## 6. API
 
@@ -199,7 +199,7 @@ Tất cả dưới `/v1`, JSON, lỗi dạng `{ error: { code, message } }`.
 | Method | Path | Auth | Mô tả |
 |---|---|---|---|
 | POST | `/auth/clerk` | Clerk JWT | Đổi session token Clerk lấy cookie phiên relay |
-| POST | `/auth/logout` | web | Huỷ phiên web |
+| POST | `/auth/logout` | web | Hủy phiên web |
 | POST | `/device/authorize` | none | Bắt đầu luồng B; trả `device_code`, `user_code` |
 | POST | `/device/token` | none (device_code) | Poll/đổi lấy token |
 | POST | `/pair/invitations` | web | Tạo mã mời (luồng A) |
@@ -357,7 +357,7 @@ CREATE TABLE audit (
 
 Ghi chú:
 
-- `user_code` chuẩn hoá: uppercase, bỏ `-`/khoảng trắng trước khi hash.
+- `user_code` chuẩn hóa: uppercase, bỏ `-`/khoảng trắng trước khi hash.
 - Không bao giờ `SELECT` code plaintext — chỉ so hash.
 - Dọn dẹp định kỳ: `pairing_requests` hết hạn > 24h, `tokens` hết hạn > 30 ngày.
 
@@ -367,7 +367,7 @@ Ghi chú:
 |---|---|
 | `user_code` | 8 ký tự Crockford base32 (bỏ I,L,O,U), ~40 bit |
 | TTL mã | 10 phút (B), 10 phút (A) |
-| Số lần thử / mã | 3, sau đó huỷ mã |
+| Số lần thử / mã | 3, sau đó hủy mã |
 | Tạo mã / account | 10 / giờ |
 | Tạo mã / IP | 20 / giờ |
 | Poll `/device/token` | 1 / 5 giây / device_code |
@@ -379,12 +379,12 @@ Ghi chú:
 
 Vượt → `429` + `Retry-After`.
 
-## 9. Thu hồi và xoay khoá
+## 9. Thu hồi và xoay khóa
 
-- **Revoke từ Android:** `POST /devices/{id}/revoke` → set `revoked_at`, xoá token family, gửi frame `device.revoked` tới WS đang mở (nếu có), đóng với code `4003`.
-- Plugin nhận `4003` → dừng reconnect, xoá credential, hiển thị "Thiết bị đã bị thu hồi".
+- **Revoke từ Android:** `POST /devices/{id}/revoke` → set `revoked_at`, xóa token family, gửi frame `device.revoked` tới WS đang mở (nếu có), đóng với code `4003`.
+- Plugin nhận `4003` → dừng reconnect, xóa credential, hiển thị "Thiết bị đã bị thu hồi".
 - **Rotate key:** tạo keypair mới, `POST /devices/{id}/rotate {newPubkey, sig(oldKey)}`; token cũ thu hồi, token mới phát hành. Dùng khi nghi ngờ lộ file key.
-- **Xoá tài khoản:** cascade devices + tokens + web_sessions; audit giữ lại 30 ngày.
+- **Xóa tài khoản:** cascade devices + tokens + web_sessions; audit giữ lại 30 ngày.
 
 ## 10. UX WebChat (Android-first)
 
@@ -420,8 +420,8 @@ Chỉ giữ lệnh **không nhận bí mật**:
 /web pair        -> mở DSH UI ở trang Web Remote (không in mã)
 ```
 
-- **Không nhận pairing code qua chat** mặc định. Lý do: Telegram lưu lịch sử, bot token bị lộ là lộ toàn bộ tin nhắn; xoá tin nhắn không đảm bảo (backup, client khác).
-- Nếu buộc phải hỗ trợ: chỉ chat private đã ghép cặp, TTL 3 phút, xoá tin nhắn ngay sau khi xử lý, không echo mã, và cảnh báo trong UI.
+- **Không nhận pairing code qua chat** mặc định. Lý do: Telegram lưu lịch sử, bot token bị lộ là lộ toàn bộ tin nhắn; xóa tin nhắn không đảm bảo (backup, client khác).
+- Nếu buộc phải hỗ trợ: chỉ chat private đã ghép cặp, TTL 3 phút, xóa tin nhắn ngay sau khi xử lý, không echo mã, và cảnh báo trong UI.
 - Token dài hạn **không** ghi vào `state.json`; dùng credential store của DSH.
 - `/web disconnect` chỉ đóng kết nối, **không** thu hồi thiết bị (thu hồi phải từ Android).
 
@@ -478,7 +478,7 @@ Chỉ giữ lệnh **không nhận bí mật**:
 1. Dùng Clerk instance nào: development (`*.clerk.accounts.dev`) hay production gắn custom domain `chat.example.com`?
 2. Có cần nhiều người dùng trên một relay (multi-tenant) ngay từ v1 không?
 3. Chấp nhận gói Hobby (session 7 ngày, có branding Clerk) hay trả Pro $20/tháng để có custom session lifetime + MFA?
-4. Có cần thu hồi tức thì khi user bị xoá/ban bên Clerk (webhook `user.deleted`) không, hay chấp nhận cookie hết hạn tự nhiên?
+4. Có cần thu hồi tức thì khi user bị xóa/ban bên Clerk (webhook `user.deleted`) không, hay chấp nhận cookie hết hạn tự nhiên?
 5. Refresh token thiết bị 90 ngày có phù hợp, hay ngắn hơn (30 ngày) cho an toàn?
 
 ---

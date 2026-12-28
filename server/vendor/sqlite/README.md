@@ -15,7 +15,7 @@ mọi máy build ra cùng một kết quả.
 - `SQLITE_THREADSAFE=1` — relay dùng một kết nối chung cho nhiều thread;
 - `SQLITE_OMIT_LOAD_EXTENSION` — không nạp extension;
 - `SQLITE_DQS=0` — không chấp nhận chuỗi trong dấu nháy kép;
-- `SQLITE_DEFAULT_FOREIGN_KEYS=1` — bật khoá ngoại mặc định.
+- `SQLITE_DEFAULT_FOREIGN_KEYS=1` — bật khóa ngoại mặc định.
 
 Nâng cấp: tải amalgamation mới, thay hai tệp, cập nhật bảng trên, chạy lại
 `zig build test`.

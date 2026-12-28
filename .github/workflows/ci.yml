@@ -15,7 +15,7 @@ on:
 permissions:
   contents: read
 
-# Một nhánh mới đẩy lên huỷ lượt chạy cũ của chính nó, để kết quả trên PR luôn
+# Một nhánh mới đẩy lên hủy lượt chạy cũ của chính nó, để kết quả trên PR luôn
 # phản ánh commit mới nhất thay vì xếp hàng sau các lượt đã lỗi thời.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}

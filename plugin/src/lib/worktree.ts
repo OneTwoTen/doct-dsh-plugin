@@ -664,9 +664,9 @@ export async function removeWorktree(
     if (result.code !== 0) {
       const detail = String(result.stderr ?? '')
       if (/modified or untracked|contains modified/i.test(detail)) {
-        throw new CommandError('worktree/dirty', 'Worktree còn thay đổi chưa commit nên chưa xoá', { path: target })
+        throw new CommandError('worktree/dirty', 'Worktree còn thay đổi chưa commit nên chưa xóa', { path: target })
       }
-      throw new CommandError('worktree/failed', `Không xoá được worktree: ${firstLine(detail) || `mã ${result.code}`}`, {
+      throw new CommandError('worktree/failed', `Không xóa được worktree: ${firstLine(detail) || `mã ${result.code}`}`, {
         path: target,
         detail: detail.slice(0, 2000),
       })

@@ -104,9 +104,9 @@
             # Số giờ sau khi task xong thì dọn; 0 = dọn ngay.
             afterHours: 24
             checkMs: 600000
-            # Lưu trữ chat (khôi phục được) thay vì xoá — DSH chưa có API xoá session.
+            # Lưu trữ chat (khôi phục được) thay vì xóa — DSH chưa có API xóa session.
             archiveSession: true
-            # Xoá worktree của chat và nhánh local khi nhánh không còn commit chưa gộp.
+            # Xóa worktree của chat và nhánh local khi nhánh không còn commit chưa gộp.
             removeWorktree: true
             deleteBranch: true
             # false = bỏ qua chat còn việc chạy thay vì dừng nó.

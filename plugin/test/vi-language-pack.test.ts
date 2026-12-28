@@ -49,8 +49,8 @@ function fakeLocale() {
 test('the pack adds Vietnamese with an English fallback', () => {
   const locale = fakeLocale()
   const result = registerVietnamese({ locale })
-  assert.equal(result.namespaces.length, 76)
-  assert.equal(result.keys, 4253)
+  assert.equal(result.namespaces.length, 88)
+  assert.equal(result.keys, 5492)
   assert.deepEqual(locale.calls[0], {
     method: 'addLanguage',
     args: [{ id: 'vi', label: 'Tiếng Việt', fallback: 'en' }],
@@ -79,6 +79,9 @@ test('the core Harness namespaces carry Vietnamese copy', () => {
   assert.equal(VI_DICTIONARIES['settings.locale']['language.title'], 'Ngôn ngữ')
   assert.equal(VI_DICTIONARIES.settings['general.nav'], 'Chung')
   assert.equal(VI_DICTIONARIES.conversation['input.send'], 'Gửi tin nhắn')
+  assert.equal(VI_DICTIONARIES['settings.locale']['language.title'], 'Ngôn ngữ')
+  assert.equal(VI_DICTIONARIES.connectors.title, 'Trình kết nối')
+  assert.equal(VI_DICTIONARIES.worktreeUi['worktree.label'], 'Worktree mới')
 })
 
 test('translations keep their named placeholders', () => {
@@ -160,5 +163,5 @@ test('no translated value is empty or carries zero-width characters', () => {
       if (value.trim() !== '') assert.equal(value.trim().length > 0, true)
     }
   }
-  assert.equal(count, 4253)
+  assert.equal(count, 5492)
 })
