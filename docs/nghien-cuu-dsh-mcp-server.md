@@ -11,7 +11,7 @@
 Mục tiêu: DSH trở thành **MCP server** để Claude Code, Codex, Cursor, Gemini CLI, Cline, VS Code…
 gọi vào. Thiết kế gốc gồm 9 tool `dsh_list_models`, `dsh_get_model_info`, `dsh_execute`,
 `dsh_submit_task`, `dsh_get_status`, `dsh_get_result`, `dsh_wait_tasks`, `dsh_list_tasks`,
-`dsh_cancel_task`; bản triển khai bổ sung `dsh_cleanup` (lưu trữ chat, xoá worktree/nhánh do task
+`dsh_cancel_task`; bản triển khai bổ sung `dsh_cleanup` (lưu trữ chat, xóa worktree/nhánh do task
 MCP tạo) — xem mục 5.5.
 
 Kết luận khả thi: **làm được, và phần lớn nguyên liệu đã có trong DSH**. Cụ thể:
@@ -21,7 +21,7 @@ Kết luận khả thi: **làm được, và phần lớn nguyên liệu đã c�
    **ACP** (`dsh-acp`, `dsh --profile acp`) — đây là tiền lệ kiến trúc đúng nghĩa "DSH bị điều
    khiển từ ngoài".
 2. Toàn bộ năng lực cần cho 9 tool nằm trong Host service `sessionController`: tạo phiên, gửi
-   prompt, chờ lượt xong, đọc trạng thái, huỷ, đọc lịch sử, catalog model, chọn model
+   prompt, chờ lượt xong, đọc trạng thái, hủy, đọc lịch sử, catalog model, chọn model
    (`dsh-api-session-controller`). Plugin này **đã dùng chính các API đó** cho Telegram và Web
    Remote, nên không phải phát minh lại đường đi.
 3. Thiếu đúng ba thứ: **transport MCP**, **sổ nhiệm vụ bất đồng bộ** (task registry), và **cổng
@@ -30,7 +30,7 @@ Kết luận khả thi: **làm được, và phần lớn nguyên liệu đã c�
 Đề xuất (chi tiết ở §5): thêm feature `mcpServer` vào bundle `@onetwoten/doct-dsh-plugin`, chạy một
 **MCP server dual-era** (legacy `initialize` + modern stateless) trên loopback, gọi thẳng service
 Host trong tiến trình (không qua RPC/peer), kèm **stdio shim** nhỏ để mọi client đều cắm được.
-Mỗi task = một Session DSH, nên task hiện trong GUI, xem/sửa/huỷ được bằng tay.
+Mỗi task = một Session DSH, nên task hiện trong GUI, xem/sửa/hủy được bằng tay.
 
 Không chọn: MCP server đứng riêng gọi HTTP API của DSH (phụ thuộc token/cookie nội bộ, dễ vỡ khi
 nâng cấp) — trừ khi cần chạy khi DSH không mở; và không dựa vào MCP *tasks extension* (thực tế
@@ -65,8 +65,8 @@ của chính nó, trả kết quả. Agent gọi vào vẫn giữ vai trò đi�
 | `dsh_get_result` | Lấy kết quả (kể cả transcript phân trang) | sync |
 | `dsh_wait_tasks` | Chờ một/nhiều task, long-poll có trần | sync |
 | `dsh_list_tasks` | Liệt kê task đã giao | sync |
-| `dsh_cancel_task` | Huỷ task | sync |
-| `dsh_cleanup` | Lưu trữ chat + xoá worktree/nhánh do task MCP tạo (bổ sung khi triển khai) | sync |
+| `dsh_cancel_task` | Hủy task | sync |
+| `dsh_cleanup` | Lưu trữ chat + xóa worktree/nhánh do task MCP tạo (bổ sung khi triển khai) | sync |
 
 Tên thoả giới hạn MCP: ≤ 128 ký tự, chỉ `[A-Za-z0-9_-]`; thực tế nên giữ ≤ 64 để an toàn với
 Claude Code (`mcp__<server>__<tool>`) và Gemini CLI (cắt tên ở 63 ký tự).
@@ -158,7 +158,7 @@ interface SessionWaitValue {
   readonly output: { readonly records: readonly SessionHistoryRecord[]; readonly truncated: boolean }
 }
 
-// huỷ lượt đang chạy (types.ts:365-373) — chỉ nhận, Agent tự dừng
+// hủy lượt đang chạy (types.ts:365-373) — chỉ nhận, Agent tự dừng
 interface SessionCancelValue { readonly accepted: true }
 
 // lịch sử (types.ts:472-489, 552-667)
@@ -235,12 +235,12 @@ tool info, cùng lắm trả `contextWindow`, `defaultMaxTokens`, `inputModaliti
 ### 2.6 Primitive nền: `jobs` và `subagents` — dùng được không?
 
 - `ctx.jobs` (`dsh-jobs` + `dsh-jobs-local`) là registry job **trong tiến trình**: `start(spec)`
-  nhận một hàm `run(job) → JobHooks` chạy ngay trong Host, `owner?: SessionId` tuỳ chọn, nhưng job
+  nhận một hàm `run(job) → JobHooks` chạy ngay trong Host, `owner?: SessionId` tùy chọn, nhưng job
   có owner thì **bắt buộc Agent còn sống**, và `start` cần một *job controller* được mount. Remote
   `job.*` lại session-addressed. Job còn ghi `job/registered`/`job/settled` vào log của owner.
-- `ctx.subagents` khoá theo Agent/Session, dùng cho delegation nội bộ giữa các agent của DSH.
+- `ctx.subagents` khóa theo Agent/Session, dùng cho delegation nội bộ giữa các agent của DSH.
 
-Kết luận: **không mô hình hoá task MCP lên `jobs`**. Nó là job *process*, không phải "nhiệm vụ agent
+Kết luận: **không mô hình hóa task MCP lên `jobs`**. Nó là job *process*, không phải "nhiệm vụ agent
 có thể poll từ ngoài"; dùng lại chỉ tạo ràng buộc owner/controller và làm bẩn log Session. Ta tự
 viết task registry nhỏ (mục 5.5), học cách đặt tên/trạng thái từ `JobView` cho quen mắt.
 
@@ -293,12 +293,12 @@ Chi tiết từng mục (theo spec `2026-07-28` và `2025-11-25`):
   server cấp trong response `initialize`, client phải echo; `MCP-Protocol-Version` bắt buộc trên
   request sau (thiếu thì server *SHOULD* coi là `2025-03-26`). `GET` mở SSE stream server→client
   (hoặc `405`); `DELETE` kết thúc session (hoặc `405`).
-- `notifications/cancelled` để huỷ request đang chạy (kèm `requestId`).
+- `notifications/cancelled` để hủy request đang chạy (kèm `requestId`).
 - Bảo mật: **phải** kiểm `Origin` (sai → 403), **nên** bind `127.0.0.1`, **nên** xác thực.
 
 **Modern (`2026-07-28`)**
 - Không còn `initialize`; mỗi request mang `_meta`: `protocolVersion` (bắt buộc),
-  `clientCapabilities` (bắt buộc), `clientInfo` (nên có), `logLevel` (tuỳ chọn). Thiếu field bắt
+  `clientCapabilities` (bắt buộc), `clientInfo` (nên có), `logLevel` (tùy chọn). Thiếu field bắt
   buộc → `-32602` + HTTP 400.
 - Header bắt buộc trên mỗi POST: `MCP-Protocol-Version` (khớp `_meta`; lệch → 400 + `-32020`
   HeaderMismatch), `Mcp-Method`, `Mcp-Name`; sai method → 404 + `-32601`.
@@ -344,7 +344,7 @@ Hệ quả thiết kế:
   log ra stderr; HTTP: POST body là một request/notification.
 - `inputSchema` là JSON Schema (mặc định 2020-12), root nên `{"type":"object","additionalProperties":false}`.
 - Lỗi: lỗi giao thức → `error` (`-32602` unknown tool…); lỗi nghiệp vụ → result bình thường với
-  `isError: true` + text hướng dẫn model. `structuredContent` là JSON tuỳ ý (v1 nên là object).
+  `isError: true` + text hướng dẫn model. `structuredContent` là JSON tùy ý (v1 nên là object).
 - `content` các loại: `text`, `image`, `audio`, `resource_link`, `resource`. Ta chỉ cần `text`
   (và có thể `resource_link` cho file đã sửa).
 
@@ -358,7 +358,7 @@ Feature mới của bundle, chạy trong tiến trình DSH đang mở, gọi th�
 `ctx.llm`, `ctx.approval`, `ctx.permissionPresets`. Transport HTTP do plugin sở hữu.
 
 - ✅ Không thêm tiến trình; độ trễ thấp; dùng đúng credential/model/workspace của người dùng.
-- ✅ Task = Session DSH → hiện trong GUI, mở xem, phê duyệt, huỷ bằng tay; "quan sát được" là
+- ✅ Task = Session DSH → hiện trong GUI, mở xem, phê duyệt, hủy bằng tay; "quan sát được" là
   tính năng lớn so với một server đen.
 - ✅ Tái dùng gần như toàn bộ hạ tầng plugin: config slice, route Host, credential store, state
   store, logger, test harness, UI card.
@@ -387,7 +387,7 @@ trên stdio, dùng `agents`/`sessionController` của composition đó.
   token; chạy được headless/CI; mỗi client một tiến trình riêng (cô lập tốt).
 - ✅ Là bản sao tinh thần của ACP — đường đi đã được DSH chứng minh.
 - ❌ Phải viết thêm một app bundle + profile (repo hiện chỉ phát hành UI bundle), cộng bộ tool
-  layer thứ hai nếu không trừu tượng hoá driver.
+  layer thứ hai nếu không trừu tượng hóa driver.
 - ❌ Không thấy/không can thiệp được các session đang mở trong GUI (writer lock, `session/writer-held`);
   người dùng mất khả năng "nhìn thấy task đang chạy" — đúng thứ A làm tốt.
 - ❌ Chưa có profile `mcp` shipped; người dùng phải tạo profile + `dsh plugin add`.
@@ -479,7 +479,7 @@ miễn là client không bắt buộc header.
 | Hạng mục | Quyết định |
 |---|---|
 | Bind | `127.0.0.1` cố định; từ chối `host` không phải loopback ở load (config sai → plugin không mount) |
-| Token | Một token chung 32 byte, sinh ở lần mount đầu; lưu credential `DSH_MCP_TOKEN` (nếu ghi được) và luôn có bản file `<dataDir>/token` (0600) cho shim; xoay tay bằng cách xoá file rồi reload |
+| Token | Một token chung 32 byte, sinh ở lần mount đầu; lưu credential `DSH_MCP_TOKEN` (nếu ghi được) và luôn có bản file `<dataDir>/token` (0600) cho shim; xoay tay bằng cách xóa file rồi reload |
 | Header | `Authorization: Bearer <token>`, so sánh constant-time; thiếu/sai → `401` + `WWW-Authenticate` |
 | Origin | Có `Origin` mà không nằm trong allowlist → `403` (chống DNS rebinding); không có `Origin` (CLI) thì chấp nhận |
 | Endpoint | `endpoint.json` chứa URL **đầy đủ tới route** + `tokenFile` + `pid`; không chứa token thô |
@@ -619,7 +619,7 @@ task gán qua `sessionController.rename({sessionId, title})` sau khi tạo để
 ### 5.5 Task registry & vòng đời
 
 **Đơn vị:** 1 task = 1 Session DSH (mặc định) + 0..n lượt prompt (khi client truyền `session_id` để
-nối tiếp, các lượt đó thuộc cùng task hoặc tạo task mới tuỳ chọn `continue_task`).
+nối tiếp, các lượt đó thuộc cùng task hoặc tạo task mới tùy chọn `continue_task`).
 
 **State machine:**
 
@@ -628,7 +628,7 @@ queued ──► running ──► completed
               │  ▲
               │  └──── needs_input ──(người dùng trả lời trong GUI)──┐
               │                 │                                    │
-              ├──► failed      └──(quá hạn chờ / bị huỷ)──► cancelled ◄┘
+              ├──► failed      └──(quá hạn chờ / bị hủy)──► cancelled ◄┘
               └──► cancelled
 ```
 
@@ -657,14 +657,14 @@ try {
 
 - Nguồn tiến độ: `ctx.on('session/event', …)` (như `turn-report.ts`) là chính; `wait.output.records`
   là lưới an toàn.
-- Huỷ: `AbortController` của task + `sessionController.cancel`.
+- Hủy: `AbortController` của task + `sessionController.cancel`.
 - **Giới hạn đồng thời**: `maxConcurrent` (mặc định 3); vượt → `queued` FIFO, `queue_position`.
 - **Session đang bận**: nếu `state.running` hoặc đã có task khác giữ session → `queue:true` thì xếp
   hàng, ngược lại `isError` với `session-busy` + gợi ý `session_id` khác.
 - **Dọn dẹp**: task terminal giữ registry (mặc định 24h hoặc 200 task gần nhất); session DSH vẫn còn
-  trong lịch sử GUI (không xoá — DSH chưa có API xoá session). Bản triển khai lưu **record bền vững**
+  trong lịch sử GUI (không xóa — DSH chưa có API xóa session). Bản triển khai lưu **record bền vững**
   (`sessions.json`) cho các chat server tự tạo, rồi `dsh_cleanup` / nút trong thẻ / lịch `mcp.cleanup`
-  lưu trữ chat, xoá worktree và xoá nhánh local khi nhánh không còn commit chưa gộp. Không cần
+  lưu trữ chat, xóa worktree và xóa nhánh local khi nhánh không còn commit chưa gộp. Không cần
   dispose Agent: để DSH tự quản theo vòng đời session; nếu API `AgentHandle.dispose` khả dụng qua
   `agents`/`agentLoop` thì thêm TTL "đóng agent sau N phút idle" ở P2.
 - **Bền**: `tasks.json` qua `JsonStateStore` (đã có sẵn, ghi atomic chịu Windows EBUSY). Khi plugin
@@ -845,9 +845,9 @@ DSH. MCP framing chỉ là JSON-RPC trên newline — tự viết ~200 dòng là
 | Pha | Nội dung | Nghiệm thu | Trạng thái |
 |---|---|---|---|
 | **P0** | Protocol core + auth + HTTP route + `tools/list` + `dsh_list_models` + `dsh_get_model_info` + `dsh_execute` | Một client MCP thật gọi `dsh_execute` sửa 1 tệp; `dsh_list_models` khớp GUI | ✅ đã có (kèm test) |
-| **P1** | Task registry + `submit/status/result/wait/list/cancel` + hàng đợi | 3 task song song, 1 task huỷ giữa chừng | ✅ đã có (in-memory); persist/restart recovery còn lại |
+| **P1** | Task registry + `submit/status/result/wait/list/cancel` + hàng đợi | 3 task song song, 1 task hủy giữa chừng | ✅ đã có (in-memory); persist/restart recovery còn lại |
 | **P2** | stdio shim + card UI + SSE progress | Claude Code (stdio) và Claude Code (http) đều chạy | ⬜ chưa |
-| **P3** | (Tuỳ chọn) app profile `dsh --profile mcp`; answerer approval từ MCP; đa token | `dsh --profile dsh-mcp` phục vụ cùng 9 tool, không cần GUI | ⬜ chưa |
+| **P3** | (Tùy chọn) app profile `dsh --profile mcp`; answerer approval từ MCP; đa token | `dsh --profile dsh-mcp` phục vụ cùng 9 tool, không cần GUI | ⬜ chưa |
 
 Ước lượng còn lại: persistence/restart recovery ~1 ngày; shim + card ~2 ngày; P3 ~3–5 ngày.
 

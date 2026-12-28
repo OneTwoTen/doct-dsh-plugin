@@ -8,12 +8,12 @@ Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
   phiên, câu trả lời được gửi ngược về chat.
 - **Git** — bảng Git ở thanh bên phải theo mô hình T3 Code: một nút thao tác thông minh (commit,
   push, pull, tạo PR, publish), hộp commit chọn tệp với thông điệp do model viết, diff xếp chồng có
-  stage/unstage/huỷ thay đổi từng tệp, đổi nhánh, lịch sử commit, pull request kèm trạng thái kiểm tra/
+  stage/unstage/hủy thay đổi từng tệp, đổi nhánh, lịch sử commit, pull request kèm trạng thái kiểm tra/
   đánh giá và **gộp PR (merge/squash/rebase)** ngay trong panel, và issue. Dải tab hiện số thật.
 - **Quản lý worktree** — tab Worktree trong bảng Git: liệt kê mọi checkout, tạo worktree mới, chuyển
-  chat sang checkout, mở chat trong checkout, xoá và dọn đăng ký mồ côi.
+  chat sang checkout, mở chat trong checkout, xóa và dọn đăng ký mồ côi.
 - **Workspace nhiều kho** — mở workspace ở thư mục cha chứa nhiều repo: panel phát hiện từng repo
-  (vai trò tuỳ chọn), chat có context dir rỗng và **chỉ tạo worktree cho repo bị sửa**; commit/push/PR
+  (vai trò tùy chọn), chat có context dir rỗng và **chỉ tạo worktree cho repo bị sửa**; commit/push/PR
   vẫn độc lập từng repo.
 - **Pull request bằng AI** — một bước trong chuỗi thao tác: model hiện tại của phiên (effort thấp nhất)
   viết tiêu đề/mô tả, bạn **xem và sửa trong hộp thoại** (hoặc bấm Viết lại) rồi mới đẩy nhánh và mở PR.
@@ -22,19 +22,19 @@ Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
   nhất rồi tạo checkout riêng cho chat; lượt chỉ chạy sau khi thư mục đã đổi. Ô **Worktree** trên màn
   hình New Session chỉ để tắt cho một chat cụ thể. Chat mở sẵn trong checkout liên kết của công cụ
   khác (T3 Code, Codex, Antigravity…) thì dùng luôn checkout đó, không tạo thêm lớp cách ly thứ hai.
-- **Dọn dẹp sau khi gộp** — tùy chọn trong cấu hình: PR của phiên được gộp thì xoá worktree, ẩn phiên.
+- **Dọn dẹp sau khi gộp** — tùy chọn trong cấu hình: PR của phiên được gộp thì xóa worktree, ẩn phiên.
 - **Tự động lưu trữ chat** — bật sẵn: chat không có tin nhắn mới trong 2 ngày tự ẩn khỏi danh sách
   phiên; chat ghim, chat đang mở và chat còn việc chạy được giữ lại, và mọi chat đã lưu trữ đều khôi
-  phục được. Tuỳ chọn **xoá worktree + nhánh local** khi lưu trữ (tắt mặc định; worktree vẫn bị xoá
+  phục được. Tùy chọn **xóa worktree + nhánh local** khi lưu trữ (tắt mặc định; worktree vẫn bị xóa
   dù còn thay đổi chưa commit, chỉ nhánh còn commit chưa gộp được giữ lại). Lưu trữ thủ công một
-  chat (sidebar hoặc `/archive` bên Telegram) cũng xoá worktree và nhánh local của chat đó. Đổi số
+  chat (sidebar hoặc `/archive` bên Telegram) cũng xóa worktree và nhánh local của chat đó. Đổi số
   ngày, tắt, hoặc chạy thử ngay trong thẻ cấu hình.
 - **Web Remote** — điều khiển DSH từ điện thoại qua WebChat: plugin nối ra ngoài tới relay, không
   mở port trên máy. Phase 1 (bridge Host + giao thức v1 + thẻ cấu hình/ghép cặp trong DSH), dev
   relay và **relay production bằng Zig (`server/`)** đã có; web client SvelteKit là Phase 3.
 - **MCP server** — agent coding khác (Claude Code, Codex, Cursor, Gemini CLI, Google Antigravity…)
   giao việc cho DSH qua 10 tool `dsh_*`: xem model và năng lực, chạy đồng bộ hoặc nộp task bất đồng
-  bộ, theo dõi, lấy kết quả, huỷ, và **dọn dẹp** chat/worktree/nhánh do MCP tạo. Mỗi task là một
+  bộ, theo dõi, lấy kết quả, hủy, và **dọn dẹp** chat/worktree/nhánh do MCP tạo. Mỗi task là một
   phiên DSH nên hiện và tiếp quản được trong GUI; server chỉ loopback, mặc định tắt, có token riêng.
   Thẻ cấu hình MCP có nút **Bật/Tắt MCP server** và ô hiển thị token cục bộ kèm nút sao chép.
   **Model mặc định cho task MCP** chọn được trong thẻ cấu hình của plugin (hoặc
@@ -43,8 +43,8 @@ Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
   [`docs/nghien-cuu-dsh-mcp-server.md`](docs/nghien-cuu-dsh-mcp-server.md); hướng dẫn Antigravity:
   [`docs/huong-dan-antigravity-mcp.md`](docs/huong-dan-antigravity-mcp.md).
 - **Tiếng Việt cho giao diện DSH** — thêm ngôn ngữ `vi` vào Settings → General → Language và đăng
-  ký bản dịch cho 76 namespace giao diện (hơn 4.200 chuỗi). Chọn **Tiếng Việt** là toàn bộ DSH đổi
-  ngôn ngữ ngay; khoá chưa dịch tự rơi về tiếng Anh.
+  ký bản dịch cho 88 namespace giao diện (5.492 chuỗi của DSH `0.4.0-rc.1`). Chọn **Tiếng Việt** là toàn bộ DSH đổi
+  ngôn ngữ ngay; khóa chưa dịch tự rơi về tiếng Anh.
 
 ## Cấu trúc
 
@@ -165,10 +165,10 @@ Một lượt trả lời được đẩy về chat thành nhiều tin:
 | Tin | Nội dung |
 |---|---|
 | 💬 | từng phản hồi trung gian của trợ lý (phần nó nói trước khi gọi công cụ) |
-| 🔧 Thay đổi chính | các tệp đã đổi trong lượt, kèm số dòng thêm/xoá — đọc từ `workspaceChanges` của DSH; nếu profile không có dịch vụ này thì tóm tắt từ công cụ sửa tệp và lệnh đã chạy |
+| 🔧 Thay đổi chính | các tệp đã đổi trong lượt, kèm số dòng thêm/xóa — đọc từ `workspaceChanges` của DSH; nếu profile không có dịch vụ này thì tóm tắt từ công cụ sửa tệp và lệnh đã chạy |
 | ✅ | phản hồi cuối cùng |
 
-Tin `⏳ Đang xử lý…` hiển thị tiến độ và được xoá khi lượt xong. Câu trả lời dài được chia thành nhiều tin ≤ 4096 ký tự.
+Tin `⏳ Đang xử lý…` hiển thị tiến độ và được xóa khi lượt xong. Câu trả lời dài được chia thành nhiều tin ≤ 4096 ký tự.
 Tắt bớt bằng `telegram.pushResponses: false` hoặc `telegram.pushChanges: false` trong cấu hình.
 
 Trạng thái runtime: `%USERPROFILE%\.dsh\personal-hub\telegram-remote\status.json`
@@ -188,9 +188,9 @@ diff xếp chồng, và đổi nhánh ngay trong bảng.
 | Thao tác | nút chính nêu việc kế tiếp — Commit / Commit & push / Commit, push & PR / Push / Push & PR / Pull / Publish — kèm menu Commit, Push, Tạo PR, Publish; chạy có tiến trình, đồng hồ, output, dòng thành công 10 giây và toast lỗi |
 | Commit | checkbox từng tệp quyết định phạm vi commit; thông điệp để trống thì model của phiên tự viết; **Commit** hoặc **Commit trên nhánh mới** |
 | Diff | mọi tệp trong một khối cuộn, header dính, mở/thu từng tệp, một cột/hai cột, xuống dòng, ẩn thay đổi khoảng trắng, phạm vi Chưa commit hoặc Nhánh, sao chép đường dẫn |
-| Worktree | tab quản lý mọi checkout: danh sách kèm trạng thái, tạo worktree mới (tên + nhánh nền local/remote), chuyển chat sang checkout, mở chat trong checkout, xoá (kèm nhánh hoặc buộc xoá), dọn đăng ký mồ côi |
+| Worktree | tab quản lý mọi checkout: danh sách kèm trạng thái, tạo worktree mới (tên + nhánh nền local/remote), chuyển chat sang checkout, mở chat trong checkout, xóa (kèm nhánh hoặc buộc xóa), dọn đăng ký mồ côi |
 | Nhánh | danh sách tìm kiếm local + remote, đánh dấu nhánh hiện tại/mặc định, tạo nhánh mới bằng cách gõ tên |
-| Pull request | lọc Đang mở / Đã gộp / Đã đóng / Tất cả; trạng thái kiểm tra, đánh giá; chi tiết có checks, reviews, tệp, bình luận; **gộp PR** kiểu Merge / Squash / Rebase kèm tuỳ chọn xoá nhánh nguồn |
+| Pull request | lọc Đang mở / Đã gộp / Đã đóng / Tất cả; trạng thái kiểm tra, đánh giá; chi tiết có checks, reviews, tệp, bình luận; **gộp PR** kiểu Merge / Squash / Rebase kèm tùy chọn xóa nhánh nguồn |
 | Issue | lọc Đang mở / Đã đóng / Tất cả; chi tiết có nhãn, mô tả, bình luận |
 | Commit | lịch sử gần nhất; bấm để xem mô tả, tệp và patch |
 
@@ -221,7 +221,7 @@ hay mạng thật. Khi đổi frame, sửa đồng thời `protocol/schema`, `pr
 `plugin/src/lib/remote-protocol.ts` (xem [`protocol/README.md`](protocol/README.md)).
 
 Thêm tính năng mới: tạo `plugin/src/features/<tên>.ts` export `mount(ctx, config, deps)` trả về hàm
-dọn dẹp, thêm một mục vào `FEATURES` trong `plugin/src/index.ts` và khoá cấu hình tương ứng trong
+dọn dẹp, thêm một mục vào `FEATURES` trong `plugin/src/index.ts` và khóa cấu hình tương ứng trong
 `plugin/src/lib/config.ts`. Nhớ chạy `npm run build` trước khi cài lại bundle.
 
 ### Phát hành bản mới
@@ -267,7 +267,7 @@ node tools/schema.mjs C:\tmp\dsh-asar\dsh\node_modules\@deepseek-ai\dsh-api-sess
 - Chỉ nhận tin nhắn văn bản; ảnh/tệp chưa chuyển vào DSH.
 - Chỉ chat riêng (private).
 - Phê duyệt và câu hỏi của DSH được báo về chat nhưng chưa trả lời được từ Telegram.
-- DSH chưa có API xoá phiên; plugin chỉ **lưu trữ** (ẩn khỏi danh sách, dữ liệu vẫn còn) và **khôi phục**.
+- DSH chưa có API xóa phiên; plugin chỉ **lưu trữ** (ẩn khỏi danh sách, dữ liệu vẫn còn) và **khôi phục**.
   Chat đang chạy chỉ được lưu trữ từ thẻ tự động lưu trữ khi bật `archiveRunning: true` (dừng việc đó);
   còn lệnh `/archive` trong Telegram cần `/cancel` hoặc đợi lượt xong.
 - Tự động lưu trữ chỉ chạy khi DSH đang mở, và một lượt chạy bù khi mở lại. Chat được ghim không bao giờ
@@ -275,9 +275,9 @@ node tools/schema.mjs C:\tmp\dsh-asar\dsh\node_modules\@deepseek-ai\dsh-api-sess
   Bật `autoArchive.deleteBranch` thì chat bị lưu trữ mất luôn worktree và nhánh local, kể cả khi
   worktree còn thay đổi chưa commit; chỉ nhánh còn commit mà nhánh nền chưa có được giữ lại và ghi
   trong báo cáo.
-- Lưu trữ **thủ công** một chat (sidebar hoặc `/archive` bên Telegram) cũng xoá worktree và nhánh
+- Lưu trữ **thủ công** một chat (sidebar hoặc `/archive` bên Telegram) cũng xóa worktree và nhánh
   local của chat đó, không phụ thuộc cấu hình tự động lưu trữ.
-- Bảng Git giờ **đọc và ghi**: commit (chọn tệp), stage/unstage/huỷ thay đổi từng tệp, push, pull,
+- Bảng Git giờ **đọc và ghi**: commit (chọn tệp), stage/unstage/hủy thay đổi từng tệp, push, pull,
   đổi/tạo nhánh, tạo PR, gộp PR (merge/squash/rebase), publish; diff dừng sau 4000 dòng mỗi tệp.
   Chưa có amend, rebase tương tác hay stage từng hunk.
   PR/issue cần remote GitHub/GitLab; thiếu CLI thì GitHub vẫn xem được (không có chi tiết checks), còn

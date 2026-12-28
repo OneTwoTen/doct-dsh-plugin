@@ -61,7 +61,7 @@ nhận token, mở WebSocket, và WebChat hiện danh sách phiên.
 
 WebChat không dùng `crypto.randomUUID` khi mở qua HTTP LAN (không phải secure context); trang tự
 sinh id bằng `getRandomValues`. Token nằm trong query lần đầu rồi được chuyển vào `sessionStorage`
-và xoá khỏi thanh địa chỉ.
+và xóa khỏi thanh địa chỉ.
 
 ## API
 

@@ -1,0 +1,271 @@
+{
+  "namespaces": {
+    "job": {
+      "vi": {
+        "hover.title.bash": "Tác vụ nền Bash",
+        "hover.title.pwsh": "Tác vụ nền PowerShell",
+        "hover.title.other": "Tác vụ nền {kind}"
+      }
+    },
+    "liveshare": {
+      "vi": {
+        "dialog.identity.loginLink": "Liên kết đăng nhập",
+        "dialog.identity.loginManual": "Mở liên kết trên trong bất kỳ trình duyệt nào; kết quả sẽ tự động quay về DeepSeek Harness.",
+        "dialog.ownerStateHeld": "Một tiến trình DSH khác đang giữ trạng thái chia sẻ; hãy quản lý chia sẻ tại đó hoặc thoát tiến trình đó trước.",
+        "manage.reconnect": "Kết nối lại ngay",
+        "manage.reconnecting": "Đang kết nối lại…",
+        "manage.reconnectStopped": "Đã dừng tự động kết nối lại",
+        "manage.reconnectFailed": "Không thể kết nối lại. Hãy thử lại.",
+        "viewer.driveUnavailableNote": "Phiên được chia sẻ này hiện không nhận tin nhắn; hãy làm mới trang và thử lại, đồng thời liên hệ chủ sở hữu nếu lỗi vẫn tiếp diễn"
+      }
+    },
+    "model": {
+      "vi": {
+        "trigger.team": "Nhóm"
+      }
+    },
+    "pluginManager": {
+      "vi": {
+        "packageErrorVersion": "Plugin này không tương thích với phiên bản DSH hiện tại",
+        "packageErrorBundle": "Plugin này không khai báo bundle nào có thể quản lý và không thể sử dụng",
+        "packageErrorRead": "Không thể đọc hoặc phân tích plugin này",
+        "packageErrorShow": "Xem chi tiết",
+        "packageErrorHide": "Ẩn chi tiết",
+        "clientSyncSummary": "Một số plugin chưa đồng bộ",
+        "clientSyncFailed": "Một số plugin không thể đồng bộ trên trang này. Trạng thái bật ở Host không thay đổi.",
+        "clientSyncRetry": "Thử lại trang này",
+        "sourcePackageName": "Tên gói",
+        "installActionLabel": "Cài đặt {name}",
+        "refreshChecking": "Đang kiểm tra cập nhật {current}/{total}",
+        "refreshCount": "{current}/{total}",
+        "failureDetailsPrefix": ". ",
+        "failedWithReason": "{action}: {reason}",
+        "reasonUnsupportedPlatformList": "Plugin này không hỗ trợ hệ điều hành này; chỉ hỗ trợ {platforms}.",
+        "toastSupportedPlatforms": "Plugin này chỉ hỗ trợ {platforms}.",
+        "platformListSeparator": ", ",
+        "platformListLastSeparator": " và ",
+        "platformDarwin": "macOS",
+        "platformWin32": "Windows",
+        "platformLinux": "Linux",
+        "platformWsl": "WSL",
+        "pluginReferenceSection": "Plugin",
+        "mineNavigation": "Điều hướng plugin",
+        "mineResizeSidebar": "Thay đổi kích thước thanh bên plugin",
+        "mineSearchNames": "Tìm tên plugin",
+        "mineSearchEmpty": "Không tìm thấy plugin nào khớp",
+        "mineSearchClear": "Xóa tìm kiếm plugin",
+        "mineExpandMore": "Hiện thêm {count}",
+        "mineCollapse": "Xem ít hơn",
+        "mineBackToList": "Quay lại danh sách plugin",
+        "mineEmptyTitle": "Chưa có plugin nào được cài đặt",
+        "mineEmptyHint": "Cài đặt plugin từ Thêm plugin, hoặc xem cài đặt tích hợp và plugin thử nghiệm ở bên trái.",
+        "mineSelectTitle": "Quản lý và cấu hình plugin của bạn",
+        "mineSelectHint": "Cấu hình plugin chính thức; cài đặt và quản lý plugin khác tại đây.",
+        "unifiedSettings": "Cài đặt",
+        "unifiedOverview": "Tổng quan",
+        "unifiedNoSettings": "Plugin này chưa đăng ký cài đặt nào.",
+        "unifiedInstallPlugin": "Cài đặt",
+        "unifiedEnablePlugin": "Bật",
+        "unifiedDisablePlugin": "Tắt",
+        "unifiedPreviewFor": "Xem trước {name}",
+        "unifiedPreviewMissing": "Không có bản xem trước"
+      }
+    },
+    "pluginMarket": {
+      "vi": {
+        "sourcePath": "Đường dẫn tệp chỉ mục",
+        "sourceRef": "Git ref",
+        "sourceDefaultRef": "Nhánh mặc định",
+        "sourceInvalidGit": "Dùng địa chỉ kho HTTPS hoặc SSH cùng đường dẫn chỉ mục và Git ref hợp lệ.",
+        "sourceRepositoryPlaceholder": "https://github.com/owner/repository",
+        "sourcePathPlaceholder": "index.json"
+      }
+    },
+    "pluginRecommendations": {
+      "vi": {
+        "enableFailedToast": "Không thể bật",
+        "installFailedToast": "Không thể cài đặt",
+        "dismissFailedToast": "Thao tác thất bại. Hãy thử lại sau.",
+        "install": "Cài đặt và bật",
+        "installing": "Đang cài đặt…",
+        "connect": "Kết nối tài khoản",
+        "builds-blocked": "Các gói này có script cài đặt mà pnpm chưa chạy. Sau khi cho phép, script sẽ chạy ở đây với quyền của bạn, và quyền này được lưu trong profile này. Chỉ cho phép các gói bạn tin tưởng.",
+        "approveBuilds": "Cho phép các script này và thử lại",
+        "install-failed": "Không thể cài đặt. Hãy thử lại hoặc cài từ mục Connectors trong Plugin."
+      }
+    },
+    "question": {
+      "vi": {
+        "wait.rejectCountdown": "Từ chối sau {seconds}s"
+      }
+    },
+    "read-aloud": {
+      "vi": {
+        "read": "Đọc to",
+        "stop": "Dừng đọc",
+        "notice.no-text": "Phản hồi này không có nội dung để đọc to",
+        "notice.failed": "Đọc bị gián đoạn. Chọn Đọc to lại để tiếp tục",
+        "notice.rate-limited": "Quá nhiều yêu cầu tổng hợp giọng nói. Chọn Đọc to lại sau một lát để tiếp tục",
+        "notice.service-unavailable": "Tổng hợp giọng nói hiện không khả dụng. Chọn Đọc to lại sau một lát để tiếp tục",
+        "notice.timeout": "Tổng hợp giọng nói đã hết thời gian chờ. Chọn Đọc to lại để tiếp tục",
+        "notice.service-error": "Tổng hợp giọng nói thất bại. Chọn Đọc to lại để tiếp tục",
+        "notice.sign-in-required": "Đọc to cần đăng nhập tài khoản DeepSeek hoặc khóa API",
+        "notice.api-key-invalid": "Khóa API DeepSeek không hợp lệ. Hãy thay trong cài đặt model",
+        "notice.quota-exceeded": "Số dư DeepSeek của bạn không đủ để tiếp tục đọc",
+        "notice.text-rejected": "Không thể đọc to nội dung này",
+        "settings.signInRequired": "Đăng nhập DeepSeek hoặc cấu hình khóa API để hiển thị nút Đọc to dưới phản hồi",
+        "settings.signIn": "Đăng nhập DeepSeek",
+        "settings.unavailable": "Tổng hợp giọng nói chưa sẵn sàng, nên chưa thể đọc to phản hồi",
+        "settings.billing": "Đọc to dùng dịch vụ tổng hợp giọng nói đám mây của DeepSeek, tính phí theo số ký tự gửi vào tài khoản hoặc khóa API DeepSeek của bạn. Mỗi phản hồi được gửi từng đoạn một, và dừng đọc sẽ không gửi thêm đoạn nào.",
+        "settings.languages": "Đọc hỗ trợ tiếng Trung phổ thông, tiếng Quảng Đông, tiếng Anh, tiếng Nhật, tiếng Hàn, tiếng Mã Lai, tiếng Ả Rập, tiếng Indonesia, tiếng Thái và tiếng Việt. Ngôn ngữ được nhận diện từ nội dung phản hồi.",
+        "settings.guide": "Hướng dẫn tổng hợp giọng nói",
+        "settings.guideUrl": "https://api-docs.deepseek.com/guides/tts",
+        "settings.voice": "Giọng đọc",
+        "settings.sample": "Nghe thử",
+        "settings.sampleStop": "Dừng",
+        "settings.sampleLanguage": "en",
+        "settings.voiceFailed": "Không lưu được giọng đọc. Hãy thử lại sau một lát",
+        "voice.stella": "Stella (nữ)",
+        "voice.tide": "Tide (nam)",
+        "sample.unavailable": "Không phát được bản nghe thử. Tổng hợp giọng nói hiện không khả dụng",
+        "sample.credential": "Không phát được bản nghe thử. Hãy kiểm tra đăng nhập DeepSeek, khóa API hoặc số dư của bạn"
+      }
+    },
+    "reference": {
+      "vi": {
+        "menu.addToChat": "Thêm vào hội thoại",
+        "menu.addToChatFailed": "Không thể thêm tệp. Hãy quay lại hội thoại và thử lại.",
+        "drop.reference": "Tham chiếu phiên này",
+        "drop.referenceFailed": "Không thể tham chiếu phiên này. Hãy thử lại."
+      }
+    },
+    "remoteConnection": {
+      "vi": {
+        "pairing.title": "Yêu cầu ghép nối",
+        "pairing.description": "Mở ứng dụng này trên thiết bị khác và gửi yêu cầu ghép nối. Hãy đối chiếu mã trước khi phê duyệt.",
+        "pairing.permission": "Phê duyệt sẽ cấp cho trình duyệt đó toàn quyền truy cập ứng dụng này, kể cả quyền phê duyệt thiết bị khác.",
+        "pairing.code": "Mã ghép nối",
+        "pairing.sourceIp": "IP nguồn",
+        "pairing.sourceIpUnknown": "Không rõ",
+        "pairing.approve": "Phê duyệt",
+        "pairing.deny": "Từ chối",
+        "pairing.retry": "Thử lại",
+        "pairing.loading": "Đang tải yêu cầu ghép nối",
+        "pairing.readFailed": "Không thể tải yêu cầu. Hãy thử lại để làm mới danh sách.",
+        "pairing.approved": "Đã phê duyệt yêu cầu",
+        "pairing.denied": "Đã từ chối yêu cầu",
+        "pairing.unavailable": "Yêu cầu này không còn chờ phê duyệt",
+        "pairing.failed": "Không thể xác nhận quyết định. Hãy làm mới danh sách trước khi thử lại.",
+        "title": "Kết nối từ xa",
+        "qrTitle": "Đăng nhập bằng mã QR",
+        "addressTitle": "Địa chỉ truy cập",
+        "addressDescription": "Dùng các cách dưới đây để đăng nhập DeepSeek Harness trên thiết bị khác.",
+        "copyLink": "Sao chép liên kết",
+        "linkWarningTitle": "Giữ kín liên kết đăng nhập này",
+        "linkWarning": "Liên kết này chứa thông tin đăng nhập; bất kỳ ai truy cập được địa chỉ này đều có thể dùng để đăng nhập. Chỉ gửi cho thiết bị của chính bạn; không chia sẻ công khai. Khởi động lại máy chủ sẽ làm liên kết hết hiệu lực.",
+        "linkCopied": "Đã sao chép liên kết",
+        "copyFailed": "Không thể sao chép liên kết đăng nhập. Hãy kiểm tra quyền clipboard và thử lại.",
+        "generate": "Tạo mã QR",
+        "regenerate": "Tạo lại",
+        "cancel": "Hủy",
+        "retry": "Thử lại",
+        "qr": "Mã QR đăng nhập một lần",
+        "warningTitle": "Giữ kín mã này",
+        "warning": "Bất kỳ ai có mã này đều có thể đăng nhập cho đến khi mã được dùng hoặc hết hạn. Hãy giữ kín.",
+        "httpWarning": "HTTP gửi thông tin đăng nhập không mã hóa. Chỉ dùng trên mạng đáng tin cậy.",
+        "expires": "Hết hạn sau {seconds}s",
+        "used": "Đã dùng mã. Hãy kiểm tra điện thoại để xác nhận đăng nhập.",
+        "expired": "Mã này đã hết hạn. Hãy tạo mã mới để đăng nhập.",
+        "replaced": "Mã khác đã thay thế mã này. Hãy tạo mã mới để tiếp tục.",
+        "loading": "Đang tải cài đặt kết nối từ xa",
+        "creating": "Đang tạo mã đăng nhập",
+        "cancelling": "Đang hủy mã đăng nhập",
+        "unreachable-host": "Không thể dùng địa chỉ này để đăng nhập từ thiết bị khác; hãy cấu hình địa chỉ có thể truy cập, chẳng hạn địa chỉ LAN hoặc địa chỉ công khai/VPN đã cấu hình.",
+        "untrusted-host": "Hãy cho phép địa chỉ này trong danh sách host đáng tin cậy của Host trước khi dùng một trong hai cách đăng nhập.",
+        "loadFailed": "Không thể tải cài đặt kết nối từ xa. Hãy thử lại.",
+        "createFailed": "Không thể xác nhận đã tạo mã. Mã cũ có thể vẫn còn hiệu lực; tạo mã mới sẽ thay thế nó.",
+        "cancelFailed": "Không thể xác nhận đã hủy. Mã này có thể vẫn dùng được; hãy thử hủy lại.",
+        "statusFailed": "Không thể xác nhận trạng thái của mã này. Mã có thể vẫn dùng được; hãy thử lại hoặc hủy mã."
+      }
+    },
+    "remoteDevices": {
+      "vi": {
+        "title": "Quản lý thiết bị",
+        "list": "Thiết bị",
+        "order": "Thiết bị hiện tại lên đầu, sau đó theo lần đăng nhập gần nhất. Thiết bị không có lần đăng nhập được ghi nhận sẽ xếp cuối.",
+        "loading": "Đang tải danh sách thiết bị",
+        "loadFailed": "Không thể tải danh sách thiết bị",
+        "reload": "Tải lại",
+        "current": "Thiết bị này",
+        "phone": "Thiết bị di động",
+        "desktop": "Ứng dụng desktop",
+        "browser": "Trình duyệt",
+        "unknownDevice": "Thiết bị không rõ",
+        "browserOnPlatform": "{browser} trên {platform}",
+        "kindOnPlatform": "{kind} trên {platform}",
+        "recent": "Lần đăng nhập gần nhất",
+        "live": "Trực tuyến",
+        "pairing": "Đang ghép nối",
+        "waitingForConnection": "Đang chờ kết nối",
+        "disconnected": "Ngoại tuyến",
+        "unknownPresence": "Trạng thái kết nối không rõ",
+        "logout": "Đăng xuất",
+        "confirm.logout": "Đăng xuất trên {name}?",
+        "impact.logout": "Thiết bị này sẽ cần đăng nhập lại để kết nối.",
+        "actionFor": "{action} trên {name}",
+        "logout.completed": "Đã đăng xuất các phiên liên kết trên {name}",
+        "logout.partial": "Chỉ một số phiên trên {name} được đăng xuất",
+        "logout.failed": "Không thể đăng xuất mọi phiên trên {name}",
+        "logout.unknown": "Không thể xác nhận đã đăng xuất trên {name}",
+        "logout.not-found": "{name} không còn trong danh sách thiết bị",
+        "logout.in-progress": "Đang có quá trình đăng xuất trên {name}",
+        "logout.no-known-issuer": "Không tìm thấy lần đăng nhập liên kết nào cho {name}",
+        "logout.unsupported": "{name} không hỗ trợ đăng xuất từ xa",
+        "logout.current-device": "Hãy dùng thiết bị khác để đăng xuất {name}",
+        "logout.device-required": "Trình duyệt này cần được nhận diện trước khi có thể đăng xuất {name}"
+      }
+    },
+    "schedule.manager": {
+      "vi": {
+        "host.createTitle": "Tác vụ tự động hóa mới",
+        "host.cancelCreate": "Hủy",
+        "host.location": "Vị trí chạy",
+        "host.projectMissing": "Workspace đã bị xóa",
+        "recommend.heading": "Đề xuất",
+        "recommend.dailyBrief.title": "Bản tin hằng ngày",
+        "recommend.dailyBrief.description": "Các thay đổi gần đây trong workspace, việc cần theo dõi và việc nên làm trước trong ngày hôm nay.",
+        "recommend.dailyBrief.schedule": "Các ngày trong tuần lúc 9:00",
+        "recommend.dailyBrief.prompt": "Tạo tác vụ tự động hóa tên \"Bản tin hằng ngày\": mỗi ngày trong tuần lúc 9:00, xem lại các thay đổi trong 24 giờ qua của workspace hiện tại và liệt kê những việc tôi cần theo dõi cùng việc nên làm trước hôm nay; nếu workspace là kho mã, hãy tính cả commit mới, pull request chờ tôi review và CI thất bại.",
+        "recommend.weeklyReview.title": "Tổng kết tuần",
+        "recommend.weeklyReview.description": "Công việc của bạn trong workspace tuần này, những việc còn dang dở và việc nên làm trước tuần sau.",
+        "recommend.weeklyReview.schedule": "Thứ Sáu lúc 16:00",
+        "recommend.weeklyReview.prompt": "Tạo tác vụ tự động hóa tên \"Tổng kết tuần\": mỗi thứ Sáu lúc 16:00, xem lại những gì tôi đã làm trong workspace hiện tại tuần này và liệt kê những việc chưa hoàn thành cùng việc nên làm trước tuần sau; nếu workspace là kho mã, chỉ xét commit của tôi trong tuần này và các pull request tôi mở đã được merge trong tuần này hoặc vẫn còn mở. Chỉ tóm tắt tại đây; không thay đổi tệp trong workspace.",
+        "recommend.issueScan.title": "Quét issue",
+        "recommend.issueScan.description": "Phân loại issue mới thành lỗi, yêu cầu và câu hỏi, đồng thời đánh dấu trùng lặp và những issue cần phản hồi.",
+        "recommend.issueScan.schedule": "Các ngày trong tuần lúc 10:00",
+        "recommend.issueScan.prompt": "Tạo tác vụ tự động hóa tên \"Quét issue\": mỗi ngày trong tuần lúc 10:00, quét các issue mới trong kho của workspace hiện tại, phân loại thành lỗi, yêu cầu và câu hỏi, đồng thời đánh dấu trùng lặp và những issue cần tôi phản hồi. Chỉ tóm tắt tại đây; không phản hồi trên GitHub.",
+        "recommend.pluginCompat.title": "Kiểm tra tương thích plugin",
+        "recommend.pluginCompat.description": "Khi có phiên bản DSH mới, kiểm tra xem các plugin đã cài và tự làm có cần cập nhật không.",
+        "recommend.pluginCompat.schedule": "Hàng ngày lúc 10:00",
+        "recommend.pluginCompat.prompt": "Tạo tác vụ tự động hóa tên \"Kiểm tra tương thích plugin\": mỗi ngày lúc 10:00, kiểm tra xem có phiên bản DSH mới không; nếu có, đọc hướng dẫn nâng cấp, kiểm tra từng plugin không chính thức hoặc tự làm mà tôi đã cài xem có bị ảnh hưởng không, và liệt kê cần sửa gì cùng cách sửa.",
+        "recommend.topicTracking.title": "Theo dõi chủ đề và bài báo",
+        "recommend.topicTracking.description": "Tìm tin tức và bài arXiv mới theo chủ đề đã chọn, rồi liệt kê ý chính.",
+        "recommend.topicTracking.schedule": "Hàng ngày lúc 9:00",
+        "recommend.topicTracking.prompt": "Tạo tác vụ tự động hóa tên \"Theo dõi chủ đề và bài báo\": mỗi ngày lúc 9:00, tìm bài viết và bài arXiv mới về các chủ đề tôi theo dõi và liệt kê vài ý chính cho từng bài. Trước khi tạo, hãy hỏi tôi về chủ đề, từ khóa và nguồn.",
+        "recommend.branchCleanup.title": "Dọn nhánh và worktree",
+        "recommend.branchCleanup.description": "Liệt kê nhánh và worktree cục bộ có pull request đã merge hoặc đóng, rồi xóa sau khi xác nhận.",
+        "recommend.branchCleanup.schedule": "Thứ Sáu lúc 17:00",
+        "recommend.branchCleanup.prompt": "Tạo tác vụ tự động hóa tên \"Dọn nhánh và worktree\": mỗi thứ Sáu lúc 17:00, liệt kê nhánh và worktree cục bộ trong workspace hiện tại có pull request đã merge hoặc đóng, và chỉ xóa sau khi tôi xác nhận.",
+        "recommend.weather.title": "Thời tiết và đi lại",
+        "recommend.weather.description": "Thời tiết hôm nay và ba ngày tới, kèm lưu ý khi cần mang ô hoặc mặc ấm hơn.",
+        "recommend.weather.schedule": "Hàng ngày lúc 7:30",
+        "recommend.weather.prompt": "Tạo tác vụ tự động hóa tên \"Thời tiết và đi lại\": mỗi ngày lúc 7:30, cho tôi biết thời tiết tại thành phố của tôi hôm nay và ba ngày tới, và nhắc khi nên mang ô, mặc ấm hơn hoặc dự kiến bị ảnh hưởng khi đi lại. Trước khi tạo, hãy hỏi tôi thành phố của tôi.",
+        "recommend.workout.title": "Kế hoạch tập luyện tuần",
+        "recommend.workout.description": "Lên kế hoạch tập luyện tuần tới theo mục tiêu và ngày tập của bạn.",
+        "recommend.workout.schedule": "Chủ nhật lúc 20:00",
+        "recommend.workout.prompt": "Tạo tác vụ tự động hóa tên \"Kế hoạch tập luyện tuần\": mỗi Chủ nhật lúc 20:00, lên kế hoạch tập luyện tuần tới cho tôi theo mục tiêu và những ngày tôi có thể tập, không hỏi gì khi chạy. Trước khi tạo, hãy hỏi tôi về mục tiêu, số ngày tập mỗi tuần, những ngày rảnh và nơi tôi tập."
+      }
+    }
+  },
+  "keyCount": 218
+}

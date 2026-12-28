@@ -18,8 +18,8 @@ the installed `app.asar`, finds those registration calls, resolves the English
 dictionary literal (including spreads and variables), and writes one JSON
 snapshot of every namespace.
 
-The snapshot for the Harness version this pack was built against covers **76
-namespaces and 4,253 strings**.
+The snapshot for DSH `0.4.0-rc.1` covers **88 namespaces and 5,492 strings**;
+the Vietnamese pack translates all 5,492 of them.
 
 ## Refresh after a Harness upgrade
 
@@ -32,8 +32,10 @@ node tools/vi-locale/extract-dicts.mjs `
   "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\app.asar" `
   .tmp-verify/en-dicts.json
 
-# 2. See which namespaces gained keys: compare with the JSON in
-#    plugin/src/client/vi-dictionaries.ts, or re-run the review script.
+# 2. See which namespaces gained or lost keys: compare the snapshot with the
+#    JSON in plugin/src/client/vi-dictionaries.ts. Keys removed by the new
+#    Harness release must be dropped from the translation chunks before
+#    assembling, otherwise `assemble.mjs` rejects them as unknown keys.
 
 # 3. Split the source into translation chunks (optional; existing chunk files in
 #    translations/ can also be edited in place).
@@ -69,3 +71,10 @@ Then rebuild the bundle (`cd plugin && npm run build`) and reinstall it.
 | `make-chunks.mjs` | splits the snapshot into translation-sized chunks |
 | `assemble.mjs` | validates translations and writes `vi-dictionaries.ts` |
 | `translations/chunk-NN.json` | the Vietnamese strings, one file per chunk |
+
+## Spelling convention
+
+Translations use the "new style" tone placement consistently — `hóa`, `khóa`,
+`hủy`, `xóa`, `tùy`, `ủy` — matching the majority of the existing dictionary.
+Keep this convention when adding or editing keys, and do not mix in the older
+tone placement that puts the mark on the last vowel of these words.

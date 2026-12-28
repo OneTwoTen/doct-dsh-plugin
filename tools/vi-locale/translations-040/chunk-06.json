@@ -1,0 +1,243 @@
+{
+  "namespaces": {
+    "sessionAutoResume": {
+      "vi": {
+        "panel.label": "Phục hồi phiên",
+        "ask.heading.one": "{count} phiên bị gián đoạn do khởi động lại",
+        "ask.heading.other": "{count} phiên bị gián đoạn do khởi động lại",
+        "ask.hint.settled": "Model trong mỗi phiên tiếp tục sẽ được thông báo về lần khởi động lại.",
+        "ask.hint.unsettled": "Ứng dụng đã thoát ngay sau lần khởi động gần nhất, nên các phiên không được tự động tiếp tục. Hãy chọn phiên muốn tiếp tục.",
+        "ask.resume": "Tiếp tục đã chọn ({count})",
+        "ask.selectAll": "Chọn tất cả",
+        "ask.bulkHint": "Với số lượng phiên này, bạn chỉ có thể tiếp tục tất cả hoặc không tiếp tục phiên nào.",
+        "ask.resumeAll": "Tiếp tục tất cả",
+        "ask.dismiss": "Không tiếp tục",
+        "progress.running": "Đang tiếp tục phiên {done}/{total}",
+        "progress.done.one": "Đã tiếp tục {count} phiên",
+        "progress.done.other": "Đã tiếp tục {count} phiên",
+        "progress.partial": "Đã tiếp tục {resumed}/{total} phiên, {failed} thất bại",
+        "progress.close": "Đóng",
+        "earlier.title": "Khởi động lại lúc {time}",
+        "status.queued": "Đang chờ",
+        "status.resuming": "Đang tiếp tục",
+        "status.resumed": "Đã tiếp tục",
+        "status.failed": "Thất bại",
+        "failure.session/agent-busy": "Phiên đang bận. Hãy thử tiếp tục sau.",
+        "failure.session/writer-held": "Một phiên bản khác của ứng dụng đang dùng phiên này.",
+        "failure.SESSION_AUTO_RESUME_UNFLUSHED": "Tin nhắn tiếp tục có thể chưa được lưu.",
+        "failure.other": "Không thể tiếp tục: {message}",
+        "session.untitled": "Phiên chưa đặt tên",
+        "session.open": "Mở phiên: {title}"
+      }
+    },
+    "sessionPanel": {
+      "vi": {
+        "panel.name": "Bảng phiên",
+        "toggle.show": "Hiện bảng phiên",
+        "toggle.hide": "Ẩn bảng phiên",
+        "toggle.unavailable": "Chuyển sang chế độ xem Chat để hiện bảng phiên",
+        "section.environment": "Môi trường",
+        "project.label": "Thư mục chính",
+        "project.actions": "Thao tác với thư mục chính",
+        "project.more": "Thư mục chính {name} và {count} thư mục khác",
+        "project.moreUnavailable": "Thư mục chính {name} và {count} thư mục khác, {unavailable} không khả dụng",
+        "folder.label": "Thư mục",
+        "folder.actions": "Thao tác với {name}",
+        "project.unavailable": "Thư mục chính không khả dụng",
+        "folder.unavailable": "Thư mục không khả dụng",
+        "folder.unavailableTag": "Không khả dụng",
+        "environment.label": "Môi trường workspace",
+        "project.edit": "Sửa workspace",
+        "island.separator": ", ",
+        "island.part": "{title} {count}",
+        "activity.badge.total": "Tổng {count}",
+        "activity.status.running": "Đang chạy",
+        "activity.status.attention": "Cần thao tác",
+        "activity.status.waiting": "Đang chờ",
+        "activity.status.done": "Xong",
+        "activity.status.failed": "Thất bại",
+        "activity.status.canceled": "Đã hủy",
+        "activity.status.inactive": "Không hoạt động",
+        "activity.fold.more": "Mở rộng",
+        "activity.fold.less": "Thu gọn",
+        "activity.fold.name": "{label} ({section})",
+        "activity.stop": "Dừng",
+        "activity.stop.aria": "Dừng {label}",
+        "activity.stop.confirm": "Nhấn lại để dừng",
+        "activity.stop.stopping": "Đang dừng",
+        "activity.stop.failed": "Không thể dừng",
+        "activity.duration.seconds": "{seconds}s",
+        "activity.duration.minutes": "{minutes}m {seconds}s",
+        "activity.duration.hours": "{hours}h {minutes}m",
+        "activity.duration.days": "{days}d {hours}h",
+        "activity.relative.now": "vừa xong",
+        "activity.relative.minutes": "{n} phút trước",
+        "activity.relative.hours": "{n} giờ trước",
+        "activity.relative.days": "{n} ngày trước",
+        "activity.relative.months": "{n} tháng trước",
+        "activity.relative.years": "{n} năm trước",
+        "activity.tokens.thousand": "{value}K",
+        "activity.tokens.million": "{value}M",
+        "activity.tokens.total": "{value} tok"
+      }
+    },
+    "settings": {
+      "vi": {
+        "desktop.channel.develop": "Development",
+        "desktop.channel.unlock.title": "Chuyển sang bản cập nhật nightly?",
+        "desktop.channel.unlock.description": "Bản nightly chứa các thay đổi chưa được kiểm thử đầy đủ. Chúng có thể gặp sự cố, hoạt động bất thường hoặc làm phiên và dữ liệu cục bộ không tương thích với phiên bản khác. Hãy sao lưu dữ liệu quan trọng trước khi chuyển.",
+        "desktop.channel.unlock.confirm": "Chuyển sang nightly",
+        "desktop.channel.unlock.cancel": "Hủy",
+        "general.group.general": "Tùy chọn chung",
+        "general.group.display": "Trải nghiệm chat",
+        "general.group.interaction": "Tương tác và phím tắt",
+        "general.group.notifications": "Thông báo",
+        "general.group.data": "Quản lý dữ liệu",
+        "general.group.updates": "Phiên bản và cập nhật"
+      }
+    },
+    "settings.account": {
+      "vi": {
+        "greetingMorning": "Chào buổi sáng, hãy để sự tò mò dẫn lối",
+        "greetingCreateToday": "Hôm nay bạn muốn tạo gì?",
+        "greetingDeepDive": "Đã đến lúc tìm hiểu sâu",
+        "greetingWelcomeBack": "Chào mừng trở lại, có ý tưởng mới không?",
+        "greetingEvening": "Cùng khám phá những ranh giới của trí tuệ",
+        "greetingLateNight": "Tối nay bạn đang nghĩ gì?"
+      }
+    },
+    "settings.agentPreset": {
+      "vi": {
+        "guideChatIntro": "Chọn chế độ Chat khi bắt đầu một tác vụ đối thoại: đặt câu hỏi, trao đổi ý tưởng hoặc nhờ tìm thông tin trên web.",
+        "guideChatExplanation": "### Bao gồm những gì\n\nMột lời nhắc hệ thống một câu, tìm kiếm web và đọc liên kết. Với mỗi tin nhắn, model được cung cấp ngày, thứ trong tuần và ngôn ngữ. Lịch sử cũ được nén tự động khi áp lực ngữ cảnh tăng; dùng /compact khi agent rảnh để nén thủ công. Preset tích hợp không tải Skills, lập kế hoạch, công cụ tệp hay terminal.\n\n### Khi nào chọn chế độ này\n\nDùng cho đối thoại và câu trả lời cần thông tin mới từ web. Chế độ này không đọc hoặc sửa tệp trong workspace và không chạy lệnh; hãy chọn chế độ Standard cho những công việc đó.",
+        "guideChatUsage": "### Hỏi về tin tức mới nhất\n\n> Những gì đã thay đổi trong bản phát hành ổn định mới nhất của Node.js? Hãy liệt kê thay đổi chính và kèm liên kết nguồn.\n\nKết quả mong đợi: câu trả lời ngắn kèm liên kết tới các trang đã dùng.\n\n### Trao đổi ý tưởng\n\n> Tôi đang chuẩn bị bài nói 10 phút về prompt caching cho một nhóm kỹ sư. Hãy gợi ý dàn ý và một ví dụ đáng trình bày.\n\nKết quả mong đợi: dàn ý ngay trong hội thoại. Không tạo tệp nào.",
+        "composerSeatHint": "Chọn preset agent để tiếp tục tác vụ này",
+        "composerSeatLabel": "Preset agent: {name}",
+        "composerNoticeTitle": "Bạn có thể đổi chế độ trước khi bắt đầu hội thoại",
+        "composerNoticeBody": "Chế độ quy định công cụ của agent và cách nó làm việc. Dùng chế độ Standard để thực hiện tác vụ, hoặc chế độ Chat để đối thoại và tìm kiếm hằng ngày.",
+        "presetChatName": "Chế độ Chat",
+        "presetChatDescription": "Cuộc trò chuyện gần giống DeepSeek Chat trên web. Chế độ này tìm kiếm web và đọc liên kết khi cần, không đọc hoặc sửa tệp và không chạy lệnh."
+      }
+    },
+    "settings.models": {
+      "vi": {
+        "auxiliaryModels": "Model phụ trợ",
+        "auxiliarySettingsFailed": "Không thể tải cài đặt model.",
+        "auxiliaryDefaultModel": "Model phụ trợ mặc định",
+        "auxiliaryAutomatic": "Tự động",
+        "auxiliaryUseDefault": "Dùng model phụ trợ",
+        "auxiliaryPrimary": "Dùng model chính",
+        "auxiliaryDefault": "Mặc định",
+        "auxiliaryUnavailable": "Không khả dụng",
+        "sessionTitleModel": "Tên phiên",
+        "taskModelSummary": "Chọn model và mức nỗ lực suy luận cho tác vụ này.",
+        "taskModelHint": "Đặt model phụ trợ trong Cài đặt → Model. Model chính theo hội thoại hiện tại. Bản xem trước hiển thị các mức của model mặc định. Chọn mức không được hỗ trợ sẽ dừng tác vụ.",
+        "auxiliaryHint": "Model phụ trợ xử lý các việc như đặt tên hội thoại và chạy rà soát tự động. Để chọn model cho một tác vụ, mở cài đặt plugin của tác vụ đó.",
+        "auxiliaryAutomaticHint": "Tự động đi theo thứ tự trong profile và dùng model chính nếu không có model nào khả dụng.",
+        "timelinePrivacy": "Timeline có thể gửi lịch sử hội thoại tới nhà cung cấp khác.",
+        "reviewPermission": "Model này có thể phê duyệt lệnh gọi công cụ với toàn quyền truy cập.",
+        "titlePrivacy": "Yêu cầu đặt tên có thể gửi tới nhà cung cấp khác. Khi bật tải nhật ký phiên lên, DeepSeek cũng có thể nhận sự kiện phiên và chi tiết môi trường.",
+        "auxiliaryConflict": "Cài đặt model đã thay đổi ở nơi khác. Hãy tải lại để xem giá trị mới nhất.",
+        "auxiliaryPartial": "Một số model không khả dụng",
+        "auxiliaryUnconfirmed": "Không thể xác nhận thay đổi. Hãy tải lại cài đặt trước khi thử lại.",
+        "modelsGuide": "Hướng dẫn cấu hình model",
+        "modelsGuideUrl": "https://deepseek-harness.github.io/deepseek-harness/en/guide/providers",
+        "keyReplacementPlaceholder": "Nhập khóa API mới",
+        "keyReplace": "Thay khóa API",
+        "keyClear": "Xóa khóa API",
+        "retryCodeInvalidToolArguments": "Tham số công cụ không hợp lệ"
+      }
+    },
+    "settings.subagent": {
+      "vi": {
+        "subagentDefaultModel": "Model Subagent mặc định",
+        "subagentDefaultModelInherit": "Giống agent cấp cha",
+        "subagentDefaultModelHint": "Dùng khi một agent khởi chạy Subagent mà không chọn model. Công cụ ủy thác có model cấu hình riêng sẽ giữ model đó."
+      }
+    },
+    "settings.webSearch": {
+      "vi": {
+        "providersLoading": "Đang tải tùy chọn…"
+      }
+    },
+    "sidebarPdf": {
+      "vi": {
+        "pageFailed": "Không thể hiển thị trang PDF {page}",
+        "viewFailedPages": "Các trang không thể hiển thị: {count}. Nhấn để xem.",
+        "failedPagesTitle": "Các trang không thể hiển thị",
+        "failedPagesDescription": "Không thể hiển thị các trang này. Các trang khác vẫn xem được.",
+        "failedPagesCount": "Trang: {count}",
+        "closeDetails": "Đóng chi tiết trang"
+      }
+    },
+    "sidebarTerminal": {
+      "vi": {
+        "handBack.action": "Trả lại cho agent",
+        "handBack.hint": "Agent có thể nhập lại vào terminal này; nhập trực tiếp tại đây sẽ giành quyền điều khiển trở lại.",
+        "handBack.confirmTitle": "Trả terminal này lại cho agent?",
+        "handBack.confirmBody": "Có thể đang có chương trình chạy trong terminal này. Sau khi trả lại, đầu vào của agent sẽ đi thẳng tới chương trình đó.",
+        "handBack.cancel": "Hủy",
+        "handBack.close": "Đóng"
+      }
+    },
+    "slotInspector": {
+      "vi": {
+        "tab.title": "Slot",
+        "tree.label": "Cây slot",
+        "tree.empty": "Không có slot",
+        "tree.expand": "Mở rộng",
+        "tree.collapse": "Thu gọn",
+        "tree.factory": "Factory",
+        "tree.resize": "Thay đổi kích thước ngăn cây và thuộc tính",
+        "tree.registeredShort": "reg",
+        "tree.instancesShort": "inst",
+        "tree.registeredTitle": "Mục đã đăng ký: {count}",
+        "tree.instancesTitle": "Instance: {count}",
+        "action.pick": "Chọn một slot trên trang",
+        "action.boxes": "Hiện tất cả vùng slot",
+        "action.reveal": "Cuộn tới và làm nổi bật lần xuất hiện DOM này",
+        "picker.instructions": "Di chuyển trên trang và nhấn vào một slot; Esc để hủy.",
+        "status.notMounted": "Slot này không hiển thị lần xuất hiện DOM nào.",
+        "details.title": "Thuộc tính",
+        "details.empty": "Chọn một slot hoặc factory trong cây hoặc trên trang để kiểm tra.",
+        "details.declaration": "Khai báo",
+        "details.dom": "DOM",
+        "details.kind": "Loại",
+        "details.scope": "Phạm vi",
+        "details.declaredBy": "Khai báo bởi",
+        "details.registrant": "Bên đăng ký",
+        "details.children": "Slot con",
+        "details.occupants": "Bên chiếm giữ",
+        "details.noOccupants": "Không có đăng ký",
+        "details.notRendered": "Không có lần xuất hiện DOM nào được hiển thị",
+        "details.active": "Đang hoạt động",
+        "details.shadowed": "Bị che",
+        "details.order": "order",
+        "details.priority": "priority",
+        "details.slot": "Slot",
+        "details.factory": "Factory",
+        "details.id": "ID",
+        "details.key": "Key",
+        "details.plugin": "Plugin",
+        "details.ownerModule": "Bên hiển thị",
+        "details.module": "Module",
+        "details.renderProps": "Props hiển thị",
+        "details.entry": "Mục",
+        "details.noEntry": "Không có đăng ký nào được hiển thị",
+        "details.runtimeUnavailable": "Không có dữ liệu runtime cho lần xuất hiện DOM này"
+      }
+    },
+    "stats": {
+      "vi": {
+        "options.toggle": "Tùy chọn hiển thị"
+      }
+    },
+    "subagent": {
+      "vi": {
+        "hover.name": "Tên: {name}",
+        "hover.from": "Từ: {path}"
+      }
+    }
+  },
+  "keyCount": 186
+}

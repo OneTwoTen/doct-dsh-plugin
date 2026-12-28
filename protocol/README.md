@@ -19,7 +19,7 @@ Mọi số liệu dưới đây là chuẩn tắc cho v1. Đổi cấu trúc fra
 Một kết nối WebSocket, text frame, JSON UTF-8. Frame tối đa **256 KiB** (`maxFrameBytes`); vượt thì
 đóng stream hoặc trả lỗi `stream/overflow`, không cắt frame.
 
-Mọi frame có trường `t`. Trường lạ được bỏ qua để tiến hoá tương thích.
+Mọi frame có trường `t`. Trường lạ được bỏ qua để tiến hóa tương thích.
 
 | `t` | Chiều | Mục đích |
 |---|---|---|
@@ -30,7 +30,7 @@ Mọi frame có trường `t`. Trường lạ được bỏ qua để tiến ho�
 | `open` | web → relay → device | Mở stream |
 | `item` | device → relay → web | Một frame của DSH |
 | `end` | hai chiều | Kết thúc stream kèm lý do |
-| `cancel` | hai chiều | Huỷ stream |
+| `cancel` | hai chiều | Hủy stream |
 | `error` | hai chiều | Lỗi mức kết nối (không có `id`) |
 
 ### 1.1 Handshake
@@ -75,7 +75,7 @@ Sai xác thực: đóng WS với code `4001` (token) hoặc `4003` (thiết bị
   `snapshot` mới.
 - `surfaceOp: "replace"` phải xử lý như thay thế, không chỉ append.
 - Mỗi thiết bị tối đa 8 stream đồng thời; vượt → `end` với `reason: "overflow"`.
-- Khi web đóng tab, relay gửi `cancel`; plugin huỷ `AbortController` của stream đó.
+- Khi web đóng tab, relay gửi `cancel`; plugin hủy `AbortController` của stream đó.
 
 Lý do `end` ổn định: `complete`, `cancelled`, `overflow`, `error`, `revoked`, `shutdown`.
 

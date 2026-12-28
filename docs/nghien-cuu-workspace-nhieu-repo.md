@@ -40,10 +40,10 @@ Ba ràng buộc áp dụng cho mọi kiểu:
 4. Một **write guard** chặn mọi lần ghi vào cây chính của repo chưa checkout (và cả repo đã
    checkout nhưng ghi sai chỗ), kèm hướng dẫn "gọi `checkout_repo` trước". Đây là lưới an toàn để
    agent không vô tình sửa main tree.
-5. Panel có **chip cho từng repo** (vai trò là tuỳ chọn), trạng thái `chưa checkout / đang tạo /
+5. Panel có **chip cho từng repo** (vai trò là tùy chọn), trạng thái `chưa checkout / đang tạo /
    đã checkout`. Commit/push/PR chạy **trên từng repo**, độc lập; tab "Tất cả" chỉ là tổng quan.
 6. Không có "change set", không cùng nhánh bắt buộc, không PR liên kết, không gộp cả set. Đó là
-   tính năng tuỳ chọn P3, ngoài đường tới hạn.
+   tính năng tùy chọn P3, ngoài đường tới hạn.
 
 Ước lượng: **P0** repo set + panel theo repo (1–2 ngày); **P1** context dir + tool + guard +
 context cho agent (3–5 ngày); **P2** dọn dẹp/Worktrees/archive (2–3 ngày). Tổng **6–10 ngày công**.
@@ -81,7 +81,7 @@ DSH `0.2.2-rc.5` không cấm một workspace chứa nhiều repo. Nó chỉ có
 - File tool và bash ghi được mọi nơi trong `header.cwd`, kể cả cây chính của repo. Vì vậy "chỉ tạo
   worktree cho repo thay đổi" **không thể** dựa vào sandbox; cần một **guard ở tầng file tool**.
 - DSH có sẵn waterfall `fs/write-intent`, `fs/edit-intent`, `fs/delete-intent`, chạy **trước** khi
-  ghi/sửa/xoá (`$AI/dsh-fs/src/index.ts:65-83`; `$AI/dsh-tool-fs/src/write.ts:121`). Listener nhận
+  ghi/sửa/xóa (`$AI/dsh-fs/src/index.ts:65-83`; `$AI/dsh-tool-fs/src/write.ts:121`). Listener nhận
   `(target, actor, next)`; `actor.agent.session` cho biết phiên đang gọi — đúng cách
   `dsh-fs-observation-policy` xác định chủ sở hữu (`$AI/dsh-fs-observation-policy/src/index.ts:36-45`).
   Đây là chỗ để cài guard.
@@ -119,14 +119,14 @@ Worktree cũng chỉ có một đối tượng: `worktreeIntent()` (`:673-687`),
 |---|---|---|---|
 | 1 | Bảng Git | `repository()` ném `git/not-a-repository` (`git.ts:2642`) | Không có repo nào để xem. |
 | 2 | Ô Worktree ở New Session | `worktreeState()` trả `reason: 'not-a-repository'` (`git.ts:2053`); UI ẩn khi `supported` false (`client/worktree.tsx:44-48`) | **Biến mất im lặng** — đúng triệu chứng "không đồng nhất". |
-| 3 | Worktree tự động | `createCheckoutForMessage()` không tìm được repo, xoá request (`git.ts:828-834`) | Tin đầu không có checkout, không thông báo. |
+| 3 | Worktree tự động | `createCheckoutForMessage()` không tìm được repo, xóa request (`git.ts:828-834`) | Tin đầu không có checkout, không thông báo. |
 | 4 | Bản ghi checkout | Một `WorktreeRecord`/phiên | Không biểu diễn được N checkout độc lập. |
 | 5 | Đường dẫn checkout | Pool = `<repo>/.agents/worktrees`; tên chỉ từ sessionId (`lib/worktree.ts:129-162`) | Hai repo dùng chung pool/tên ⇒ va chạm. |
 | 6 | Nhánh | Một nhánh cho một repo | Repo khác không có chỗ làm việc. |
 | 7 | Commit/action | `startAction` chạy một chuỗi trên một cây (`git.ts:1070-1250`) | Không chọn được repo B để commit. |
 | 8 | PR/issue | `forge.*` nhận một `{root, remote}` (`lib/forge.ts:536-596`) | Chỉ thấy PR của repo đầu tiên. |
 | 9 | Merge/archive | `pulls[sessionId]` là một `PullBinding` (`lib/merge-watch.ts:48-77`) | Chỉ theo dõi PR của một repo. |
-| 10 | Dọn dẹp | `inspectWorktree` + `isInside(target, live)` trên một path (`git.ts:545-557`, `lib/worktree-cleanup.ts:157-194`) | Với thư mục cha, checkout bị coi là inactive ⇒ có thể xoá khi phiên đang chạy. |
+| 10 | Dọn dẹp | `inspectWorktree` + `isInside(target, live)` trên một path (`git.ts:545-557`, `lib/worktree-cleanup.ts:157-194`) | Với thư mục cha, checkout bị coi là inactive ⇒ có thể xóa khi phiên đang chạy. |
 | 11 | Turn report Telegram | Một `workspaceChanges.summary()` + một cwd (`features/telegram-remote.ts:219-222`, `lib/turn-report.ts:467-478`) | Báo cáo thiếu repo/đường dẫn tuyệt đối dài. |
 | 12 | Worktrees tab | `readWorktrees(root)` + `mainWorktreeRoot(root)` (`git.ts:2134-2172`) | Chỉ liệt kê worktree của một repo. |
 
@@ -202,7 +202,7 @@ sửa. Repo 2 GB không ảnh hưởng chat chỉ sửa repo 50 MB; nó chỉ �
 | **Must** | **Chỉ repo bị sửa mới có worktree.** Repo chỉ đọc không tốn checkout. |
 | **Must** | Commit/push/PR **độc lập từng repo**; không có repo chính, không cùng nhánh bắt buộc, không PR liên kết. |
 | **Must** | Không để agent ghi nhầm vào cây chính của repo chưa checkout; đường dẫn do browser gửi lên phải được xác thực. |
-| **Should** | Vai trò/mô tả repo là **tuỳ chọn** (`be`, `fe`, `docs` chỉ là ví dụ); không có thì dùng tên thư mục. Agent biết đọc tài liệu trước khi sửa code nếu có. |
+| **Should** | Vai trò/mô tả repo là **tùy chọn** (`be`, `fe`, `docs` chỉ là ví dụ); không có thì dùng tên thư mục. Agent biết đọc tài liệu trước khi sửa code nếu có. |
 | **Should** | Tạo checkout nhanh, có trạng thái `đang tạo`, lỗi rõ; không rollback dây chuyền sang repo khác. |
 | **Could** | Tạo sẵn checkout theo yêu cầu (nút trong panel/New Session); change set xuyên repo (P3); tool `workspace_repos`. |
 
@@ -216,9 +216,9 @@ archive khi một PR gộp.
   rỗng gần như miễn phí.
 - **Hiệu năng:** tạo context dir < 50 ms; `checkout_repo` chỉ chạm một repo (fetch + worktree add);
   guard chạy trong < 5 ms/lần ghi (cache repo set trong bộ nhớ).
-- **An toàn:** guard chặn ghi vào cây chính của repo thuộc workspace; mọi thao tác xoá chỉ trong
+- **An toàn:** guard chặn ghi vào cây chính của repo thuộc workspace; mọi thao tác xóa chỉ trong
   context dir; phiên đang đứng trong checkout không bị dọn.
-- **Đa nền tảng:** macOS/Linux/Windows; canonical hoá realpath; không dựa symlink.
+- **Đa nền tảng:** macOS/Linux/Windows; canonical hóa realpath; không dựa symlink.
 - **Bảo trì:** tái dùng toàn bộ hàm git/forge/worktree hiện có; thêm seam repo + context + tool +
   guard.
 
@@ -305,8 +305,8 @@ bằng test và fallback).
 **Workspace repo set** — danh sách repo trong workspace, **bình đẳng**, kèm vai trò:
 
 - Mặc định: **mọi repo khám phá được** đều thuộc set; không cần `core`.
-- `core`/`available`/`excluded` là **tuỳ chọn** khi workspace có quá nhiều repo hoặc muốn ẩn bớt.
-- `role`/`description` là **tuỳ chọn**; không có thì panel/context dùng tên thư mục. `be`/`fe`/`docs`
+- `core`/`available`/`excluded` là **tùy chọn** khi workspace có quá nhiều repo hoặc muốn ẩn bớt.
+- `role`/`description` là **tùy chọn**; không có thì panel/context dùng tên thư mục. `be`/`fe`/`docs`
   chỉ là ví dụ.
 
 **Context dir** — thư mục riêng của chat, cwd hiệu lực:
@@ -330,7 +330,7 @@ off".
 
 ### 4.2 Cấu trúc và manifest
 
-Manifest workspace `<workspace>/.dsh-workspace.json` là **tuỳ chọn**. Không có manifest, plugin vẫn
+Manifest workspace `<workspace>/.dsh-workspace.json` là **tùy chọn**. Không có manifest, plugin vẫn
 khám phá và chạy đúng; manifest chỉ để thêm vai trò/base/remote/ẩn bớt hoặc đổi chế độ:
 
 ```json
@@ -380,7 +380,7 @@ Manifest của context dir `<context>/.dsh/checkout.json`:
 
 1. `workspaceRoot = session.header.cwd` cho phiên đã có; phiên nháp dùng `payload.cwd`.
    **Không** dùng cwd hiệu lực (context dir) làm workspace root.
-2. `realpath` để canonical hoá (macOS `/tmp` → `/private/tmp`; home symlink).
+2. `realpath` để canonical hóa (macOS `/tmp` → `/private/tmp`; home symlink).
 3. Nếu workspace root **nằm trong** repo ⇒ `kind: 'single'`, hành vi cũ; chỉ gợi ý mở thư mục cha
    khi thư mục cha có manifest multi-repo.
 4. Ngược lại, duyệt con tới `scanDepth` (mặc định 2), bỏ qua thư mục ẩn và `node_modules`, `dist`,
@@ -389,7 +389,7 @@ Manifest của context dir `<context>/.dsh/checkout.json`:
    nó; loại repo lồng trong repo khác.
 6. Sắp xếp theo manifest, rồi tên; id = đường dẫn tương đối dùng `/` (`be`, `fe`, `services/auth`),
    không chứa `..`, không bắt đầu `/`.
-7. Cache 30 s theo `(workspaceRoot, manifest mtime)`; nút "Quét lại" xoá cache. Repo set là nguồn
+7. Cache 30 s theo `(workspaceRoot, manifest mtime)`; nút "Quét lại" xóa cache. Repo set là nguồn
    bền từ manifest/khám phá; `git.json` chỉ cache.
 
 **Context dir cũng là nguồn nhận diện:** nếu `header.cwd` (subagent) hoặc record trỏ vào một thư
@@ -397,7 +397,7 @@ mục có `.dsh/checkout.json`, đọc `workspaceRoot` từ manifest để tìm 
 
 Trường hợp biên: repo bare (bỏ), detached HEAD (nhận, base lấy remote), `.git` là file (worktree/
 submodule — nhận nếu top-level = chính nó), symlink tới repo ngoài (mặc định không theo), repo bị
-xoá/đổi tên (`missing`), case-insensitive trên Windows.
+xóa/đổi tên (`missing`), case-insensitive trên Windows.
 
 ### 4.4 Mô hình dữ liệu
 
@@ -538,14 +538,14 @@ nếu target nằm trong cây chính của một repo thuộc set:
 - Cache repo set/context trong bộ nhớ; guard không đọc đĩa mỗi lần ghi.
 - Cấu hình `enforceIsolation: true` (mặc định); tắt được cho người muốn sửa main tree có chủ đích.
 
-**E. Xoá:**
+**E. Xóa:**
 
-- Xoá một repo khỏi context: `worktree remove` repo đó (từ chối nếu bẩn, trừ `force`), xoá nhánh nếu
+- Xóa một repo khỏi context: `worktree remove` repo đó (từ chối nếu bẩn, trừ `force`), xóa nhánh nếu
   cấu hình; cập nhật record/manifest; context dir vẫn còn (có thể materialize lại).
-- Xoá cả context: chuyển phiên về `workspaceRoot` trước (nếu đang đứng trong context), xoá từng
-  checkout, rồi xoá dir + record. Chỉ khi chat bị xoá/archive theo cấu hình hoặc người dùng bấm.
-- Dọn dẹp: quyết định **theo từng checkout** (tuổi/bẩn/không commit), không xoá context dir khi
-  chat còn sống; context dir rỗng gần như miễn phí. Khi xoá checkout, panel trở về `chưa checkout`.
+- Xóa cả context: chuyển phiên về `workspaceRoot` trước (nếu đang đứng trong context), xóa từng
+  checkout, rồi xóa dir + record. Chỉ khi chat bị xóa/archive theo cấu hình hoặc người dùng bấm.
+- Dọn dẹp: quyết định **theo từng checkout** (tuổi/bẩn/không commit), không xóa context dir khi
+  chat còn sống; context dir rỗng gần như miễn phí. Khi xóa checkout, panel trở về `chưa checkout`.
 - Active-check: context đang dùng nếu `live` nằm trong `path` hoặc bất kỳ checkout con; sửa
   `isInside(target, live)` hiện tại (`git.ts:545-557`) trước khi bật lazy.
 
@@ -555,7 +555,7 @@ nếu target nằm trong cây chính của một repo thuộc set:
 - Thiếu context dir: DSH `ensure()` đã đưa phiên về workspace root; panel hiện "Context đã mất" +
   "Tạo lại". `checkout_repo` (hoặc nút panel) tạo lại context dir và `workingDirectory.set` lại;
   nếu không, chat chạy ở direct mode và guard tương ứng tắt.
-- Repo (bất kỳ) đổi tên/xoá: đánh dấu `missing`, không tự đoán.
+- Repo (bất kỳ) đổi tên/xóa: đánh dấu `missing`, không tự đoán.
 
 ### 4.6 Panel và UX
 
@@ -582,14 +582,14 @@ publish, diff, commit/PR/issue detail.
 **Worktrees tab:**
 
 - Một thẻ cho mỗi chat/context: đường dẫn, danh sách repo **đã materialize** (nhánh/base/bẩn),
-  repo chưa checkout (nút tạo), "Xoá context".
-- Mỗi dòng repo: "Mở repo", "Xoá checkout", "Đổi base"? (chỉ hiện khi cần).
+  repo chưa checkout (nút tạo), "Xóa context".
+- Mỗi dòng repo: "Mở repo", "Xóa checkout", "Đổi base"? (chỉ hiện khi cần).
 - Bên dưới: worktree ngoài context theo từng repo (như hiện nay).
 
 **New Session:**
 
 - Ô **"Cách ly theo nhu cầu"** (mặc định bật): chỉ tạo context dir; worktree sinh khi sửa.
-- Không cần chọn repo trước. Tuỳ chọn nâng cao: "Tạo sẵn checkout cho…" nếu người dùng biết trước.
+- Không cần chọn repo trước. Tùy chọn nâng cao: "Tạo sẵn checkout cho…" nếu người dùng biết trước.
 - Base: "theo từng repo"; không cần chọn.
 - Nếu tắt: chat ở workspace cha, ghi cây chính, panel như "worktree off".
 
@@ -611,7 +611,7 @@ publish, diff, commit/PR/issue detail.
   set-aware tracking + archive khi tất cả gộp là P3. Một repo vẫn có thể merge/push thủ công bình
   thường.
 - **Dọn dẹp:** theo từng checkout; context dir giữ lại.
-- **Change set xuyên repo:** P3, tuỳ chọn; không ảnh hưởng P0–P2.
+- **Change set xuyên repo:** P3, tùy chọn; không ảnh hưởng P0–P2.
 
 ### 4.8 Trải nghiệm agent
 
@@ -646,7 +646,7 @@ that checkout. Never edit a repository's main checkout. Reading anywhere under t
 rồi thử lại. Chi phí: một tool call lỗi; đổi lại không bao giờ ghi nhầm main tree.
 
 **Mất tự nạp instructions/skills:** giống mọi worktree hiện nay. Bù bằng (a) context ở trên,
-(b) `AGENTS.md` sinh trong context dir trỏ tới `be/AGENTS.md`, `docs/…`, (c) tuỳ chọn marker
+(b) `AGENTS.md` sinh trong context dir trỏ tới `be/AGENTS.md`, `docs/…`, (c) tùy chọn marker
 `.dsh-workspace.json` + `projectRootMarkers` cho row agent-instructions để `AGENTS.md` workspace tự
 nạp; skills vẫn cần `customSkillDirs`.
 
@@ -659,12 +659,12 @@ Ghi rõ trong README.
 1. `repo` là id; server resolve trong repo set; không nhận path tuyệt đối từ browser.
 2. Guard chặn ghi cây chính của repo thuộc workspace (khi isolated mode); cho phép ghi trong
    context dir.
-3. Mọi thao tác xoá kiểm tra `isInside(contextPath, path)` + record khớp session; không xoá cây
+3. Mọi thao tác xóa kiểm tra `isInside(contextPath, path)` + record khớp session; không xóa cây
    chính.
-4. Trước khi xoá context: `workingDirectory.set(agent, workspaceRoot)`; cân nhắc
+4. Trước khi xóa context: `workingDirectory.set(agent, workspaceRoot)`; cân nhắc
    `working-directory/access` để chặn chen giữa (`$AI/dsh-working-directory/src/index.ts:22-35`).
-5. Materialize chỉ tạo nhánh/worktree do chính lần gọi đó sinh ra; lỗi thì xoá phần đã tạo.
-6. Không sửa `.git` cây chính ngoài việc tạo/xoá worktree và nhánh do plugin sở hữu.
+5. Materialize chỉ tạo nhánh/worktree do chính lần gọi đó sinh ra; lỗi thì xóa phần đã tạo.
+6. Không sửa `.git` cây chính ngoài việc tạo/xóa worktree và nhánh do plugin sở hữu.
 7. Phân biệt `no-repos`, `not-a-directory`, `inside-a-repo`, `missing-repo`, `not-checked-out`.
 
 ### 4.10 Canonical và đa nền tảng
@@ -685,7 +685,7 @@ Ghi rõ trong README.
 | Materialize | Một repo/lần; fetch timeout; fallback local; không chặn repo khác. |
 | Guard | Cache repo set/context theo session; chỉ so prefix; < 5 ms. |
 | Panel | Chip đọc nhẹ (branch + status) cho repo đã checkout; repo chưa checkout chỉ hiện vai trò. |
-| Context | TTL/không đổi trong suốt chat; cập nhật khi materialize/xoá. |
+| Context | TTL/không đổi trong suốt chat; cập nhật khi materialize/xóa. |
 
 ---
 
@@ -695,21 +695,21 @@ Ghi rõ trong README.
 
 | Pha | Mục tiêu | Việc chính | File chính | Điều kiện ra |
 |---|---|---|---|---|
-| **P0** | Repo set + panel theo repo | `repo-set.ts`; `GitTarget.repo`; route `repos`; chip repo (vai trò tuỳ chọn); Changes/Commits/Pulls/Issues theo repo; All = tổng quan; empty state; sửa lỗi | `lib/repo-set.ts` (mới), `features/git.ts`, `shared/protocol.ts`, `client/git/*` | Workspace mẫu bất kỳ (0/1/N, flat/nested) hiện đủ repo; chọn repo xem/commit/push/PR; single-repo không đổi |
-| **P1** | Context dir + lazy checkout | `context.ts` (tạo/xoá/manifest); sửa `sessionCheckout`/`repository`; model tool `checkout_repo`; write guard; system context; panel trạng thái + nút tạo; New Session toggle; sửa active-check | `lib/context.ts` (mới), `features/git.ts`, `client/worktree.tsx`, `client/git/*` | Chat bắt đầu với 0 worktree; sửa repo nào tạo đúng repo đó; guard chặn main tree; agent thấy vai trò/đường dẫn |
-| **P2** | Hoàn thiện | Worktrees nhóm theo context; dọn dẹp từng checkout; archive đúng; xoá context; repair; `＋ Kho khác`; dirty-main UX | `features/git.ts`, `lib/merge-watch.ts`, `lib/worktree-cleanup.ts`, `client/git/worktrees.tsx` | Dọn dẹp an toàn; archive không sớm; thêm/xoá repo giữa chat |
-| **P3** | Tuỳ chọn | Change set xuyên repo; eager mode; `workspace_repos` tool; marker instructions; setup hook | nhiều | Chỉ khi có nhu cầu |
+| **P0** | Repo set + panel theo repo | `repo-set.ts`; `GitTarget.repo`; route `repos`; chip repo (vai trò tùy chọn); Changes/Commits/Pulls/Issues theo repo; All = tổng quan; empty state; sửa lỗi | `lib/repo-set.ts` (mới), `features/git.ts`, `shared/protocol.ts`, `client/git/*` | Workspace mẫu bất kỳ (0/1/N, flat/nested) hiện đủ repo; chọn repo xem/commit/push/PR; single-repo không đổi |
+| **P1** | Context dir + lazy checkout | `context.ts` (tạo/xóa/manifest); sửa `sessionCheckout`/`repository`; model tool `checkout_repo`; write guard; system context; panel trạng thái + nút tạo; New Session toggle; sửa active-check | `lib/context.ts` (mới), `features/git.ts`, `client/worktree.tsx`, `client/git/*` | Chat bắt đầu với 0 worktree; sửa repo nào tạo đúng repo đó; guard chặn main tree; agent thấy vai trò/đường dẫn |
+| **P2** | Hoàn thiện | Worktrees nhóm theo context; dọn dẹp từng checkout; archive đúng; xóa context; repair; `＋ Kho khác`; dirty-main UX | `features/git.ts`, `lib/merge-watch.ts`, `lib/worktree-cleanup.ts`, `client/git/worktrees.tsx` | Dọn dẹp an toàn; archive không sớm; thêm/xóa repo giữa chat |
+| **P3** | Tùy chọn | Change set xuyên repo; eager mode; `workspace_repos` tool; marker instructions; setup hook | nhiều | Chỉ khi có nhu cầu |
 
 **Phát hành:** P0 + P1 cùng bản; P2 tiếp theo. P3 sau.
 
-**Ước lượng:** P0 1–2 ngày; P1 3–5; P2 2–3; P3 2–3 (tuỳ chọn). Đường tới hạn **6–10 ngày công**.
+**Ước lượng:** P0 1–2 ngày; P1 3–5; P2 2–3; P3 2–3 (tùy chọn). Đường tới hạn **6–10 ngày công**.
 
 ### 5.2 Bản đồ file
 
 | File | Thay đổi |
 |---|---|
 | `plugin/src/lib/repo-set.ts` (mới) | Khám phá, manifest, role, id, cache, resolve repo từ target. |
-| `plugin/src/lib/context.ts` (mới) | Tạo/xoá context dir + manifest; materialize một repo; record; trạng thái; repair. |
+| `plugin/src/lib/context.ts` (mới) | Tạo/xóa context dir + manifest; materialize một repo; record; trạng thái; repair. |
 | `plugin/src/lib/worktree.ts` | Dùng `poolDirectory(workspaceRoot)`; `createWorktree` cho một repo; giữ nguyên hàm cũ. |
 | `plugin/src/features/git.ts` | `repository()` nhận `repo`; context state; tool `checkout_repo`; fs guard; system context; route `repos`/`checkoutRepo`; worktreeState/Worktrees set-aware; sửa `isSessionActive` (:427, :545), `sessionCheckout` (:2607). |
 | `plugin/src/lib/merge-watch.ts` | PR theo repo trong context; archive khi tất cả gộp (nếu bật). |
@@ -717,9 +717,9 @@ Ghi rõ trong README.
 | `plugin/src/shared/protocol.ts` | Type/route ở §4.4. |
 | `plugin/src/client/git/panel.tsx` | Chip repo + vai trò + trạng thái; All overview; không thao tác gộp. |
 | `plugin/src/client/git/changes.tsx` | Repo chưa checkout → empty state + nút tạo. |
-| `plugin/src/client/git/worktrees.tsx` | Nhóm theo context; từng repo; xoá. |
+| `plugin/src/client/git/worktrees.tsx` | Nhóm theo context; từng repo; xóa. |
 | `plugin/src/client/worktree.tsx` | Toggle "Cách ly theo nhu cầu"; dock trạng thái materialize. |
-| `plugin/src/client/i18n.ts` | Khoá `gitRepo*`, `ctx*`, `wtRepo*` (en + vi). |
+| `plugin/src/client/i18n.ts` | Khóa `gitRepo*`, `ctx*`, `wtRepo*` (en + vi). |
 | `plugin/test/*` | repo-set, context, materialize, guard, rpc, protocol, panel. |
 
 ### 5.3 Cấu hình
@@ -772,7 +772,7 @@ Ghi rõ trong README.
 4. Agent ghi cây chính: bị guard chặn với hướng dẫn; sau khi gọi `checkout_repo`, ghi được trong
    checkout.
 5. Commit/push/PR `be` không đổi nhánh/PR `docs`; archive không xảy ra khi mới gộp một repo.
-6. Resume: context dir + record còn; checkout thiếu được phát hiện; dọn dẹp không xoá checkout đang
+6. Resume: context dir + record còn; checkout thiếu được phát hiện; dọn dẹp không xóa checkout đang
    dùng.
 7. Context dir mất: phiên về workspace cha, panel báo, tạo lại được.
 
@@ -785,12 +785,12 @@ Ghi rõ trong README.
 | Guard/tool phụ thuộc API nội bộ DSH (fs intent, tool registry) | Trung bình | Kiểm tra capability lúc mount; nếu thiếu tool/guard, hạ cấp sang "nhắc trong context + nút panel"; test theo version. |
 | Model quên `checkout_repo`, bị chặn lần ghi đầu | Trung bình | Context nêu rõ quy tắc; guard trả hướng dẫn chính xác; thử với model thật; có thể thêm chế độ auto-materialize trong guard. |
 | Bash ghi thẳng cây chính (guard chỉ phủ file tool) | Trung bình | Context cấm; rà soát command; tương lai có thể thêm guard cho bash nếu cần. |
-| Cây chính bẩn: checkout từ base không mang thay đổi chưa commit | Cao | `dirtyMain: warn` + tool warning + panel badge; tuỳ chọn `abort`; hướng dẫn commit/stash; agent đọc lại từ checkout. |
+| Cây chính bẩn: checkout từ base không mang thay đổi chưa commit | Cao | `dirtyMain: warn` + tool warning + panel badge; tùy chọn `abort`; hướng dẫn commit/stash; agent đọc lại từ checkout. |
 | Agent đọc cây chính rồi sửa checkout (nội dung khác) | Trung bình | Tool result nhắc đọc lại; context nêu rõ; commit/PR chỉ trên checkout. |
 | Mất tự nạp `AGENTS.md`/skills | Cao → trung bình nếu marker | Context + `AGENTS.md` sinh; marker `.dsh-workspace.json` + `projectRootMarkers`; skills cần `customSkillDirs`. |
 | Thẻ "tệp đã đổi" thiếu shell edits | Trung bình | Panel Git là nguồn chính; turn report dùng plugin; không hồi quy so với worktree. |
 | Hai mô hình worktree (plugin + DSH có sẵn) | Trung bình | Khuyến nghị tắt bundle worktree có sẵn khi multi; tool có sẵn lỗi trong context (vô hại). |
-| Cleanup xoá nhầm context/checkout đang dùng | Cao | Active-check đúng; test; chỉ xoá trong context + record khớp; giữ context dir khi chat sống. |
+| Cleanup xóa nhầm context/checkout đang dùng | Cao | Active-check đúng; test; chỉ xóa trong context + record khớp; giữ context dir khi chat sống. |
 | Model bối rối vì cwd rỗng | Trung bình | Context liệt kê đường dẫn tuyệt đối + vai trò; tool trả path; thử UX. |
 | Nâng cấp DSH đổi hành vi cwd/sandbox/fs | Trung bình | Capability check; test tích hợp theo version. |
 | Windows (đường dẫn, junction) | Trung bình | Canonical, lowercase; không symlink; test. |
@@ -836,7 +836,7 @@ Ghi rõ trong README.
 - `git -C .agents/.../api status` ⇒ `## feat/x`;
 - `git -C .agents/.../web rev-parse --show-toplevel` ⇒ đúng thư mục con;
 - `git -C <context> status` ⇒ `fatal: not a git repository` (đúng: gốc context không phải repo);
-- đổi tên nhánh ở cả hai ⇒ cùng tên; xoá worktree + nhánh ⇒ chỉ còn thư mục rỗng.
+- đổi tên nhánh ở cả hai ⇒ cùng tên; xóa worktree + nhánh ⇒ chỉ còn thư mục rỗng.
 
 **Phát hiện quan trọng:** `git -C "$root/$r" worktree add ... ".agents/..."` lần đầu tạo checkout
 **bên trong repo** vì đường dẫn tương đối được hiểu theo repo root. Luôn dùng đường dẫn tuyệt đối.
@@ -863,7 +863,7 @@ khi so sánh/ghi record.
 - `plugin/src/features/git.ts` — `repository` (:2638), `sessionCheckout` (:2607), `worktreeState`
   (:2029), `worktreeIntent` (:673), `createCheckoutForMessage` (:801), `isSessionActive` (:427,
   :545).
-- `plugin/src/lib/worktree.ts` — pool/tạo/xoá (:129-162, :543-668).
+- `plugin/src/lib/worktree.ts` — pool/tạo/xóa (:129-162, :543-668).
 - `plugin/src/lib/worktree-cleanup.ts` — quyết định (:125-155), vòng dọn (:202-254).
 - `plugin/src/lib/merge-watch.ts` — binding (:48-77), reconcile (:316-359), settle (:504-608).
 - `plugin/src/shared/protocol.ts` — `GitTarget` (:626), `WorktreeRecord` (:378), `WorktreeInfo`

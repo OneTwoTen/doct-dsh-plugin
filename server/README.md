@@ -22,7 +22,7 @@ và Windows. Đây là Phase 2 của [lộ trình](../docs/nghien-cuu-remote-web
 | Rate limit | tạo mã 20/giờ/IP, poll 1/5 giây/`device_code`, prompt 1/2 giây + 20/phút/phiên |
 | Vận hành | `/healthz`, audit ghi SQLite, dọn phiên hết hạn mỗi 5 giây |
 
-Chưa có: TLS trong tiến trình (Caddy lo), luồng A (mã mời), xoay khoá chủ động,
+Chưa có: TLS trong tiến trình (Caddy lo), luồng A (mã mời), xoay khóa chủ động,
 Clerk webhook thu hồi tức thì, nhiều người dùng trên một relay (mỗi relay một chủ).
 
 ## Build và chạy
@@ -47,7 +47,7 @@ docker run --rm -v "${PWD}:/work" -w /work doctbase/dev-toolchain:0.17.1 sh -c '
 
 ## Cấu hình
 
-| Khoá | Mặc định | Ý nghĩa |
+| Khóa | Mặc định | Ý nghĩa |
 |---|---|---|
 | `listen_host` / `listen_port` | `127.0.0.1` / `8787` | Địa chỉ relay nghe; sau Caddy nên giữ loopback |
 | `public_url` | suy ra từ listen | Gốc URL trong `verification_uri` |
@@ -82,7 +82,7 @@ docker run --rm -v "${PWD}:/work" -w /work doctbase/dev-toolchain:0.17.1 sh -c '
 | POST | `/v1/device/token` | `device_code` | `authorization_pending` → `200`; duyệt xong trả token |
 | POST | `/v1/token/refresh` | refresh token | Xoay vòng; dùng lại token cũ → thu hồi family |
 | POST | `/v1/auth/clerk` | Clerk JWT | Đổi lấy cookie `dsh_session` |
-| POST | `/v1/auth/logout` | cookie | Xoá phiên web |
+| POST | `/v1/auth/logout` | cookie | Xóa phiên web |
 | GET | `/v1/devices` | web | Danh sách thiết bị + `online` |
 | POST | `/v1/pair/confirm` | web | `{code}` → tên máy, fingerprint |
 | POST | `/v1/pair/approve` / `/v1/pair/deny` | web | Duyệt/từ chối theo mã |

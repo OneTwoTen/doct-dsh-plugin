@@ -2590,9 +2590,9 @@ async function removeWorktree(runner, { repoRoot, path, branch, deleteBranch = f
     if (result.code !== 0) {
       const detail = String(result.stderr ?? "");
       if (/modified or untracked|contains modified/i.test(detail)) {
-        throw new CommandError("worktree/dirty", "Worktree c\xF2n thay \u0111\u1ED5i ch\u01B0a commit n\xEAn ch\u01B0a xo\xE1", { path: target });
+        throw new CommandError("worktree/dirty", "Worktree c\xF2n thay \u0111\u1ED5i ch\u01B0a commit n\xEAn ch\u01B0a x\xF3a", { path: target });
       }
-      throw new CommandError("worktree/failed", `Kh\xF4ng xo\xE1 \u0111\u01B0\u1EE3c worktree: ${firstLine2(detail) || `m\xE3 ${result.code}`}`, {
+      throw new CommandError("worktree/failed", `Kh\xF4ng x\xF3a \u0111\u01B0\u1EE3c worktree: ${firstLine2(detail) || `m\xE3 ${result.code}`}`, {
         path: target,
         detail: detail.slice(0, 2e3)
       });
@@ -14181,7 +14181,7 @@ function mountTelegramRemote(ctx, config, deps) {
         throw new Error("Phi\xEAn \u0111ang ch\u1EA1y. G\u1EEDi /cancel r\u1ED3i th\u1EED l\u1EA1i, ho\u1EB7c \u0111\u1EE3i l\u01B0\u1EE3t hi\u1EC7n t\u1EA1i xong.");
       }
       if (error?.name === "WorkspaceUnknownSessionError") {
-        throw new Error("Kh\xF4ng t\xECm th\u1EA5y phi\xEAn n\xE0y trong DSH (c\xF3 th\u1EC3 phi\xEAn \u0111\xE3 b\u1ECB xo\xE1).");
+        throw new Error("Kh\xF4ng t\xECm th\u1EA5y phi\xEAn n\xE0y trong DSH (c\xF3 th\u1EC3 phi\xEAn \u0111\xE3 b\u1ECB x\xF3a).");
       }
       throw error;
     }
@@ -14867,8 +14867,8 @@ ${entry.providerName} (${entry.provider})`);
       return;
     }
     if (data === "c") {
-      await answer("\u0110\xE3 hu\u1EF7");
-      await editQuietly(api, chatId, message3.message_id, "\u21A9\uFE0F \u0110\xE3 hu\u1EF7 l\u01B0u tr\u1EEF.", {
+      await answer("\u0110\xE3 h\u1EE7y");
+      await editQuietly(api, chatId, message3.message_id, "\u21A9\uFE0F \u0110\xE3 h\u1EE7y l\u01B0u tr\u1EEF.", {
         keyboard: { inline_keyboard: [] }
       });
       return;
@@ -14949,7 +14949,7 @@ ${entry.providerName} (${entry.provider})`);
         keyboard: {
           inline_keyboard: [[
             { text: "\u{1F4E6} L\u01B0u tr\u1EEF", callback_data: `A:${index}` },
-            { text: "\u21A9\uFE0F Hu\u1EF7", callback_data: "c" }
+            { text: "\u21A9\uFE0F H\u1EE7y", callback_data: "c" }
           ]]
         }
       });
