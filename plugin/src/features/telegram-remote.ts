@@ -206,12 +206,19 @@ interface SessionControllerLike {
 interface WorkspaceRow {
   id: string
   title?: string
-  path: string
+  /** DSH 0.3 carried the directory on the workspace itself. */
+  path?: string
+  /** DSH 0.4 moved directories into the workspace's default environment. */
+  defaultEnvironmentId?: string
 }
 
 /** The `workspaceRegistry` service surface this feature calls. */
 interface WorkspaceRegistryLike {
   list(): WorkspaceRow[]
+  /** DSH 0.4 reads a workspace's main directory from its environment. */
+  environments?: {
+    mainDirectory(id: string): string | undefined
+  }
   /** Session ids the registry hides from its grouping surfaces. */
   archivedSessionIds?: unknown
   archiveSession(sessionId: string): Promise<unknown>
@@ -513,13 +520,34 @@ export function mountTelegramRemote(ctx: DshContext, config: TelegramConfig, dep
     try {
       return registry.list().map((workspace) => ({
         id: workspace.id,
-        title: workspace.title ?? workspace.path,
-        path: workspace.path,
+        title: workspace.title ?? workspaceDirectory(registry, workspace),
+        path: workspaceDirectory(registry, workspace),
       }))
     } catch (error) {
       logger.warn('telegram-remote: cannot list workspaces: %s', errorMessage(error))
       return []
     }
+  }
+
+  /**
+   * Main directory of one workspace row.
+   *
+   * DSH 0.4 removed `Workspace.path`: the directory now lives in the workspace's
+   * default environment, read through `registry.environments.mainDirectory`.
+   * Keep the 0.3 field as a fallback so the same bundle also works on older
+   * Hosts while the profile is being upgraded.
+   */
+  function workspaceDirectory(registry: WorkspaceRegistryLike, workspace: WorkspaceRow): string {
+    const environmentId = workspace.defaultEnvironmentId
+    if (typeof environmentId === 'string' && environmentId.length > 0) {
+      try {
+        const directory = registry.environments?.mainDirectory(environmentId)
+        if (typeof directory === 'string' && directory.length > 0) return directory
+      } catch (error) {
+        logger.warn('telegram-remote: cannot read workspace environment %s: %s', environmentId, errorMessage(error))
+      }
+    }
+    return typeof workspace.path === 'string' ? workspace.path : ''
   }
 
   /** The archive surface is optional: older Host builds may not expose it. */

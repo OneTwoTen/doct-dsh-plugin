@@ -231,7 +231,7 @@ function ok(result: any) {
 const logger = { info() {}, warn() {}, error() {}, debug() {} }
 
 /** Mount the feature against a fresh data directory and return a teardown. */
-async function mountFeature({ changes, observe = false, modernCatalog = false }: { changes?: any; observe?: boolean; modernCatalog?: boolean } = {}) {
+async function mountFeature({ changes, observe = false, modernCatalog = false, environmentWorkspaces = false }: { changes?: any; observe?: boolean; modernCatalog?: boolean; environmentWorkspaces?: boolean } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'personal-hub-test-'))
   const sessionListeners = new Set<(session: { id: string }, event: TestEvent) => void>()
   const sessions = createSessionController({
@@ -255,11 +255,25 @@ async function mountFeature({ changes, observe = false, modernCatalog = false }:
         if (key === 'modelController' && modernCatalog) return { catalog: legacyCatalog }
         if (key === 'workspaceChanges') return changes
         if (key === 'workspaceRegistry') {
+          // DSH 0.4 removed `Workspace.path`: directories live in the workspace's
+          // default environment, read through `environments.mainDirectory`.
+          const directories: Record<string, string> = {
+            'env-1': '/work/first',
+            'env-2': '/work/second',
+          }
           return {
-            list: () => [
-              { id: 'ws-1', title: 'First project', path: 'C:\\work\\first' },
-              { id: 'ws-2', title: 'Second project', path: 'C:\\work\\second' },
-            ],
+            list: () => environmentWorkspaces
+              ? [
+                { id: 'ws-1', title: 'First project', defaultEnvironmentId: 'env-1' },
+                { id: 'ws-2', title: 'Second project', defaultEnvironmentId: 'env-2' },
+              ]
+              : [
+                { id: 'ws-1', title: 'First project', path: 'C:\\work\\first' },
+                { id: 'ws-2', title: 'Second project', path: 'C:\\work\\second' },
+              ],
+            environments: environmentWorkspaces
+              ? { mainDirectory: (id: string) => directories[id] }
+              : undefined,
             get archivedSessionIds() {
               return sessions.bag.archived
             },
@@ -567,6 +581,27 @@ test('lists workspaces and opens the next session inside the chosen one', async 
     feature.telegram.push(update(4, '/new'))
     await waitFor(() => feature.telegram.state.sent.some((message) => /Phiên mới/.test(message.text)))
     assert.equal(feature.sessions.bag.created.at(-1)!.workspaceId, 'ws-2')
+  } finally {
+    await feature.dispose()
+  }
+})
+
+test('DSH 0.4 reads workspace directories from the default environment', async () => {
+  const feature = await mountFeature({ environmentWorkspaces: true })
+  try {
+    feature.telegram.push(update(1, '/start'))
+    await waitFor(() => feature.telegram.state.sent.length > 0)
+
+    feature.telegram.push(update(2, '/workspaces'))
+    await waitFor(() => feature.telegram.state.sent.some((message) => /Workspace của DSH/.test(message.text)))
+    const listing = feature.telegram.state.sent.find((message) => /Workspace của DSH/.test(message.text))
+    assert.match(listing.text, /1\. First project — \/work\/first/)
+    assert.match(listing.text, /2\. Second project — \/work\/second/)
+
+    feature.telegram.push(update(3, '/workspace /work/second'))
+    await waitFor(() => feature.telegram.state.sent.some((message) => /Đã chọn workspace/.test(message.text)))
+    const chosen = feature.telegram.state.sent.find((message) => /Đã chọn workspace/.test(message.text))
+    assert.match(chosen.text, /Id: ws-2/)
   } finally {
     await feature.dispose()
   }

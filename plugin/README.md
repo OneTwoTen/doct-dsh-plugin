@@ -22,10 +22,13 @@ Toàn bộ mã là TypeScript trong `src/`; `npm run build` tạo `dist/` mà Ho
 Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói đã kèm `dist/` nên máy cài không
 cần build:
 
-- **Tương thích** — bản `0.20.0` dành cho DSH `>=0.3.0-rc.4 <0.4.0` (đã kiểm chứng trên
-  `0.3.0-rc.4`). Bản `0.18.0` trở về trước chỉ dành cho DSH `0.2.x`.
+- **Tương thích** — bản `0.21.0` dành cho DSH `>=0.3.0-rc.4 <0.5.0`, hỗ trợ cả DSH `0.3.x` lẫn
+  `0.4.0-rc.1` (thư mục workspace trên `0.4` đọc qua `workspaceRegistry.environments.mainDirectory`).
+  Bản `0.19.0`–`0.20.0` chỉ dành cho DSH `0.3.x`; bản `0.18.0` trở về trước chỉ dành cho DSH `0.2.x`.
+  Khi nâng cấp lên DSH `0.4`, DSH ghi lại `workspace.json` và `schedule.json` sang phiên bản `3`;
+  nếu có thể quay lại `0.3`, hãy sao lưu hai tệp này trước lần khởi động đầu tiên trên `0.4`.
 - **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
-  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.20.0`.
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.21.0`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
