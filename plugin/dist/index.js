@@ -13972,13 +13972,25 @@ function mountTelegramRemote(ctx, config, deps) {
     try {
       return registry.list().map((workspace) => ({
         id: workspace.id,
-        title: workspace.title ?? workspace.path,
-        path: workspace.path
+        title: workspace.title ?? workspaceDirectory(registry, workspace),
+        path: workspaceDirectory(registry, workspace)
       }));
     } catch (error) {
       logger.warn("telegram-remote: cannot list workspaces: %s", errorMessage3(error));
       return [];
     }
+  }
+  function workspaceDirectory(registry, workspace) {
+    const environmentId = workspace.defaultEnvironmentId;
+    if (typeof environmentId === "string" && environmentId.length > 0) {
+      try {
+        const directory = registry.environments?.mainDirectory(environmentId);
+        if (typeof directory === "string" && directory.length > 0) return directory;
+      } catch (error) {
+        logger.warn("telegram-remote: cannot read workspace environment %s: %s", environmentId, errorMessage3(error));
+      }
+    }
+    return typeof workspace.path === "string" ? workspace.path : "";
   }
   function archiveRegistry() {
     const registry = ctx.get("workspaceRegistry");
