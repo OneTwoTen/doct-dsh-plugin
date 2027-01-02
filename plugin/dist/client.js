@@ -233,6 +233,25 @@
     gitMergeUnsupported: "This code host does not support that merge method",
     gitMergeDeletedBranch: "The source branch was deleted.",
     gitMergeDeleteFailed: "The merge succeeded, but the source branch could not be deleted.",
+    /* Reviewing a change request */
+    gitReviewActionsTitle: "Review this change request",
+    gitReviewActionsHint: "The code host applies your review permissions and branch protection rules.",
+    gitReviewBodyLabel: "Message",
+    gitReviewBodyPlaceholder: "Write a comment or explain your decision\u2026",
+    gitReviewApprove: "Approve",
+    gitReviewRequestChanges: "Request changes",
+    gitReviewComment: "Comment",
+    gitReviewBodyRequired: "Write a message before sending this review.",
+    gitReviewSubmitting: "Sending\u2026",
+    gitReviewApproveDone: "Approval recorded",
+    gitReviewChangesDone: "Change request sent",
+    gitReviewCommentDone: "Comment posted",
+    gitReviewFailed: "Could not send the review",
+    gitReviewReady: "Mark ready for review",
+    gitReviewReadyBusy: "Marking ready\u2026",
+    gitReviewReadyDone: "This pull request is ready for review",
+    gitReviewReadyAlready: "This pull request was already ready for review",
+    gitReviewReadyFailed: "Could not mark the draft ready",
     /* Staging one file */
     gitStage: "Stage",
     gitUnstage: "Unstage",
@@ -483,6 +502,12 @@
     wtPool: "worktree",
     wtDetached: "detached",
     wtLocked: "locked",
+    wtRestore: "Restore",
+    wtRestoring: "Restoring\u2026",
+    wtRestoreHint: "Recreate this checkout at its recorded path; an existing branch is reused.",
+    wtRestoredNotice: "Restored {branch}",
+    wtRestoredBranch: "Restored {branch}; the branch was recreated from its recorded start point",
+    wtExternalWorktree: "DSH is managing the worktree of this chat with its built-in option.",
     wtPrunable: "missing",
     wtDirty: "{count} changed",
     wtClean: "clean",
@@ -828,6 +853,25 @@
     gitMergeUnsupported: "M\xE1y ch\u1EE7 m\xE3 ngu\u1ED3n kh\xF4ng h\u1ED7 tr\u1EE3 ki\u1EC3u g\u1ED9p n\xE0y",
     gitMergeDeletedBranch: "\u0110\xE3 x\xF3a nh\xE1nh ngu\u1ED3n.",
     gitMergeDeleteFailed: "G\u1ED9p th\xE0nh c\xF4ng nh\u01B0ng ch\u01B0a x\xF3a \u0111\u01B0\u1EE3c nh\xE1nh ngu\u1ED3n.",
+    /* Đánh giá pull request */
+    gitReviewActionsTitle: "\u0110\xE1nh gi\xE1 pull request n\xE0y",
+    gitReviewActionsHint: "M\xE1y ch\u1EE7 m\xE3 ngu\u1ED3n v\u1EABn \xE1p d\u1EE5ng quy\u1EC1n \u0111\xE1nh gi\xE1 v\xE0 quy t\u1EAFc b\u1EA3o v\u1EC7 nh\xE1nh.",
+    gitReviewBodyLabel: "N\u1ED9i dung",
+    gitReviewBodyPlaceholder: "Vi\u1EBFt b\xECnh lu\u1EADn ho\u1EB7c gi\u1EA3i th\xEDch quy\u1EBFt \u0111\u1ECBnh\u2026",
+    gitReviewApprove: "Duy\u1EC7t",
+    gitReviewRequestChanges: "Y\xEAu c\u1EA7u s\u1EEDa",
+    gitReviewComment: "B\xECnh lu\u1EADn",
+    gitReviewBodyRequired: "Nh\u1EADp n\u1ED9i dung tr\u01B0\u1EDBc khi g\u1EEDi \u0111\xE1nh gi\xE1 n\xE0y.",
+    gitReviewSubmitting: "\u0110ang g\u1EEDi\u2026",
+    gitReviewApproveDone: "\u0110\xE3 ghi nh\u1EADn duy\u1EC7t",
+    gitReviewChangesDone: "\u0110\xE3 g\u1EEDi y\xEAu c\u1EA7u s\u1EEDa",
+    gitReviewCommentDone: "\u0110\xE3 g\u1EEDi b\xECnh lu\u1EADn",
+    gitReviewFailed: "Kh\xF4ng g\u1EEDi \u0111\u01B0\u1EE3c \u0111\xE1nh gi\xE1",
+    gitReviewReady: "Chuy\u1EC3n sang s\u1EB5n s\xE0ng review",
+    gitReviewReadyBusy: "\u0110ang chuy\u1EC3n\u2026",
+    gitReviewReadyDone: "Pull request \u0111\xE3 s\u1EB5n s\xE0ng review",
+    gitReviewReadyAlready: "Pull request v\u1ED1n \u0111\xE3 s\u1EB5n s\xE0ng review",
+    gitReviewReadyFailed: "Kh\xF4ng chuy\u1EC3n \u0111\u01B0\u1EE3c b\u1EA3n nh\xE1p sang s\u1EB5n s\xE0ng",
     /* Stage từng tệp */
     gitStage: "Stage",
     gitUnstage: "B\u1ECF stage",
@@ -1071,6 +1115,12 @@
     wtPool: "worktree",
     wtDetached: "HEAD r\u1EDDi",
     wtLocked: "\u0111ang kh\xF3a",
+    wtRestore: "Kh\xF4i ph\u1EE5c",
+    wtRestoring: "\u0110ang kh\xF4i ph\u1EE5c\u2026",
+    wtRestoreHint: "T\u1EA1o l\u1EA1i checkout t\u1EA1i \u0111\xFAng \u0111\u01B0\u1EDDng d\u1EABn \u0111\xE3 ghi; nh\xE1nh c\xF2n t\u1ED3n t\u1EA1i \u0111\u01B0\u1EE3c d\xF9ng l\u1EA1i.",
+    wtRestoredNotice: "\u0110\xE3 kh\xF4i ph\u1EE5c {branch}",
+    wtRestoredBranch: "\u0110\xE3 kh\xF4i ph\u1EE5c {branch}; nh\xE1nh \u0111\u01B0\u1EE3c t\u1EA1o l\u1EA1i t\u1EEB m\u1ED1c b\u1EAFt \u0111\u1EA7u \u0111\xE3 ghi",
+    wtExternalWorktree: "DSH \u0111ang qu\u1EA3n l\xFD worktree c\u1EE7a chat n\xE0y b\u1EB1ng t\xF9y ch\u1ECDn c\xF3 s\u1EB5n.",
     wtPrunable: "m\u1EA5t th\u01B0 m\u1EE5c",
     wtDirty: "{count} thay \u0111\u1ED5i",
     wtClean: "s\u1EA1ch",
@@ -1369,12 +1419,15 @@
       createPull: route("createPull"),
       draftPull: route("draftPull"),
       mergePull: route("mergePull"),
+      reviewPull: route("reviewPull"),
+      markPullReady: route("markPullReady"),
       publish: route("publish"),
       worktreeState: route("worktreeState"),
       worktreeRequest: route("worktreeRequest"),
       worktrees: route("worktrees"),
       worktreeAdd: route("worktreeAdd"),
       worktreeSwitch: route("worktreeSwitch"),
+      worktreeRestore: route("worktreeRestore"),
       worktreeRemovePath: route("worktreeRemovePath"),
       worktreePrune: route("worktreePrune"),
       worktreeCreate: route("worktreeCreate"),
@@ -3765,7 +3818,7 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
   function WorktreeOption(props) {
     const { t, info } = props;
     if (info.enabled !== true || info.supported !== true) {
-      const reason = info.reason === "linked-project" ? t("wtLinkedProject") : info.reason === "not-a-repository" ? t("wtNoRepository") : "";
+      const reason = info.reason === "linked-project" ? t("wtLinkedProject") : info.reason === "not-a-repository" ? t("wtNoRepository") : info.reason === "external-worktree" ? t("wtExternalWorktree") : "";
       return reason === "" ? null : h("span", { className: "ph-hint ph-tiny", "data-personal-hub-worktree": true }, reason);
     }
     const current = info.current ?? null;
@@ -6350,6 +6403,144 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
     return name === "http" || name === "https" || name === "mailto" ? href : null;
   }
 
+  // src/client/git/review-actions.tsx
+  function ReviewActions(props) {
+    const { t, api } = props;
+    const [body2, setBody] = useState("");
+    const [busy, setBusy] = useState(null);
+    const [error, setError] = useState("");
+    const [notice, setNotice] = useState("");
+    const [noticeTone, setNoticeTone] = useState("success");
+    if (props.state !== "open" && props.state !== "draft") return null;
+    const draft = props.isDraft || props.state === "draft";
+    const markReady = async () => {
+      setBusy("ready");
+      setError("");
+      setNotice("");
+      try {
+        const result = await api.markPullReady({
+          sessionId: props.sessionId,
+          cwd: props.cwd,
+          number: props.number
+        });
+        setNoticeTone(result.alreadyReady ? "info" : "success");
+        setNotice(result.alreadyReady ? t("gitReviewReadyAlready") : t("gitReviewReadyDone"));
+        props.onChanged?.();
+      } catch (failure) {
+        setError(`${t("gitReviewReadyFailed")}: ${messageOf(failure)}`);
+      } finally {
+        setBusy(null);
+      }
+    };
+    const submit = async (action) => {
+      const text = body2.trim();
+      if ((action === "comment" || action === "request_changes") && text.length === 0) {
+        setNotice("");
+        setError(t("gitReviewBodyRequired"));
+        return;
+      }
+      setBusy(action);
+      setError("");
+      setNotice("");
+      try {
+        await api.reviewPull({
+          sessionId: props.sessionId,
+          cwd: props.cwd,
+          number: props.number,
+          action,
+          body: text
+        });
+        setBody("");
+        setNoticeTone("success");
+        setNotice(t(
+          action === "approve" ? "gitReviewApproveDone" : action === "request_changes" ? "gitReviewChangesDone" : "gitReviewCommentDone"
+        ));
+        props.onChanged?.();
+      } catch (failure) {
+        setError(`${t("gitReviewFailed")}: ${messageOf(failure)}`);
+      } finally {
+        setBusy(null);
+      }
+    };
+    if (draft) {
+      return h(
+        "div",
+        { className: "ph-card", "data-review-actions": "draft" },
+        h("div", { className: "ph-card-title" }, h(Icon, { name: "check", size: 12 }), t("gitReviewActionsTitle")),
+        h("p", { className: "ph-hint" }, t("gitReviewActionsHint")),
+        error.length > 0 ? h("p", { className: "ph-error-text" }, error) : null,
+        notice.length > 0 ? h(
+          "div",
+          { className: noticeTone === "success" ? "ph-success" : "ph-notice" },
+          h(Icon, { name: noticeTone === "success" ? "check" : "info", size: 13 }),
+          h("span", { className: "ph-success-text" }, notice)
+        ) : null,
+        h(
+          "div",
+          { className: "ph-toolbar", style: { padding: "4px 0 0" } },
+          h("span", { className: "ph-spacer" }),
+          h("button", {
+            type: "button",
+            className: "ph-primary",
+            disabled: busy !== null,
+            onClick: () => void markReady()
+          }, h(Icon, { name: "check", size: 12 }), busy === "ready" ? t("gitReviewReadyBusy") : t("gitReviewReady"))
+        )
+      );
+    }
+    const gitlab = props.provider === "gitlab";
+    return h(
+      "div",
+      { className: "ph-card", "data-review-actions": "open" },
+      h("div", { className: "ph-card-title" }, h(Icon, { name: "comment", size: 12 }), t("gitReviewActionsTitle")),
+      h("p", { className: "ph-hint" }, t("gitReviewActionsHint")),
+      h(
+        "label",
+        { className: "ph-field" },
+        h("span", { className: "ph-field-label" }, t("gitReviewBodyLabel")),
+        h("textarea", {
+          className: "ph-textarea",
+          value: body2,
+          rows: 3,
+          placeholder: t("gitReviewBodyPlaceholder"),
+          disabled: busy !== null,
+          onInput: (event) => setBody(event.target.value),
+          onChange: (event) => setBody(event.target.value)
+        })
+      ),
+      error.length > 0 ? h("p", { className: "ph-error-text" }, error) : null,
+      notice.length > 0 ? h(
+        "div",
+        { className: noticeTone === "success" ? "ph-success" : "ph-notice" },
+        h(Icon, { name: noticeTone === "success" ? "check" : "info", size: 13 }),
+        h("span", { className: "ph-success-text" }, notice)
+      ) : null,
+      h(
+        "div",
+        { className: "ph-toolbar", style: { padding: "4px 0 0" } },
+        h("span", { className: "ph-spacer" }),
+        gitlab ? null : h("button", {
+          type: "button",
+          className: "ph-button",
+          disabled: busy !== null,
+          onClick: () => void submit("request_changes")
+        }, h(Icon, { name: "alert", size: 12 }), busy === "request_changes" ? t("gitReviewSubmitting") : t("gitReviewRequestChanges")),
+        h("button", {
+          type: "button",
+          className: "ph-button",
+          disabled: busy !== null,
+          onClick: () => void submit("comment")
+        }, h(Icon, { name: "comment", size: 12 }), busy === "comment" ? t("gitReviewSubmitting") : t("gitReviewComment")),
+        h("button", {
+          type: "button",
+          className: "ph-primary",
+          disabled: busy !== null,
+          onClick: () => void submit("approve")
+        }, h(Icon, { name: "check", size: 12 }), busy === "approve" ? t("gitReviewSubmitting") : t("gitReviewApprove"))
+      )
+    );
+  }
+
   // src/client/git/pulls.tsx
   function PullsView(props) {
     const { t, api } = props;
@@ -6552,6 +6743,20 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
           )
         ) : null,
         mergeError.length > 0 ? h("p", { className: "ph-error-text" }, `${t("gitMergeFailed")}: ${mergeError}`) : null,
+        h(ReviewActions, {
+          api,
+          t,
+          sessionId: props.sessionId,
+          cwd: props.cwd,
+          number: pull.number,
+          state: pull.state,
+          isDraft: pull.isDraft,
+          provider: value.provider,
+          onChanged: () => {
+            setRefresh((value2) => value2 + 1);
+            props.onChanged?.();
+          }
+        }),
         h(
           "div",
           { className: "ph-detail-meta" },
@@ -6892,6 +7097,7 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
     const [deleteBranch, setDeleteBranch] = useState(false);
     const [force, setForce] = useState(false);
     const [pruning, setPruning] = useState(false);
+    const [restoring, setRestoring] = useState(null);
     const [copied, setCopied] = useState("");
     const [contextBusy, setContextBusy] = useState("");
     const state = useLoader(
@@ -7051,6 +7257,27 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
         setError(`${t("wtError")}: ${messageOf(failure)}`);
       } finally {
         setPruning(false);
+      }
+    };
+    const restore = async (entry) => {
+      setRestoring(entry.path);
+      setError("");
+      try {
+        const answer = await api.worktreeRestore({
+          sessionId: sessionId || void 0,
+          cwd: props.cwd || void 0,
+          path: entry.path
+        });
+        props.onToast(
+          t(answer.branchRecreated ? "wtRestoredBranch" : "wtRestoredNotice", { branch: answer.worktree.branch }),
+          "",
+          "success"
+        );
+        reload();
+      } catch (failure) {
+        setError(`${t("wtError")}: ${messageOf(failure)}`);
+      } finally {
+        setRestoring(null);
       }
     };
     const copy = async (path) => {
@@ -7246,6 +7473,7 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
         busy,
         copied: copied === entry.path,
         removing: removing === entry.path,
+        restoring: restoring === entry.path,
         deleteBranch,
         force,
         onCopy: () => void copy(entry.path),
@@ -7258,6 +7486,7 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
           setError("");
         },
         onCancelRemove: () => setRemoving(null),
+        onRestore: () => void restore(entry),
         onDeleteBranch: (next) => setDeleteBranch(next),
         onForce: (next) => setForce(next),
         onConfirmRemove: () => void remove(entry)
@@ -7341,6 +7570,13 @@ a.ph-button{text-decoration:none;color:var(--dsw-alias-label-secondary)}
           ) : null,
           entry.createdAt === null ? null : h("span", { className: "ph-dim ph-tiny" }, t("wtCreatedAt", { when: relativeTime(entry.createdAt) })),
           h("span", { className: "ph-spacer" }),
+          entry.prunable && entry.sessionId !== null ? h("button", {
+            type: "button",
+            className: "ph-button",
+            disabled: props.busy || props.restoring,
+            title: t("wtRestoreHint"),
+            onClick: props.onRestore
+          }, h(Icon, { name: "refresh", size: 11 }), props.restoring ? t("wtRestoring") : t("wtRestore")) : null,
           entry.current || entry.prunable ? null : h("button", {
             type: "button",
             className: "ph-button",
@@ -14152,6 +14388,7 @@ ${repo.description}`}${error}`,
         CommitComposer,
         WorktreesView,
         WorktreeRow,
+        ReviewActions,
         MergeSettingsForm,
         Markdown,
         stateLabel,

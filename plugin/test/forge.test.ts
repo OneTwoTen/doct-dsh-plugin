@@ -376,6 +376,7 @@ function githubResponse(body: string, status: number, headers: Record<string, st
     status,
     headers: new Headers(headers),
     text: async () => body,
+    json: async () => JSON.parse(body) as unknown,
   }
 }
 
@@ -557,4 +558,237 @@ test('a GitHub CLI rate limit pauses the next background poll without running gh
     (error: { code?: string; message?: string }) => error.code === 'forge/rate-limited' && /thử lại lúc/.test(error.message ?? ''),
   )
   assert.equal(listCalls, 1)
+})
+
+test('GitHub CLI reviews and mark-ready call gh with the expected arguments', async () => {
+  const remote = { name: 'origin', host: 'github.com', slug: 'owner/repo', provider: 'github' }
+  const calls: Call[] = []
+  let draft = true
+  const runner = fakeRunner((_program, args) => {
+    calls.push({ program: 'gh', args })
+    if (args[0] === '--version') return { code: 0, stdout: 'gh version 2.60.0', stderr: '', truncated: false }
+    if (args[0] === 'auth') return { code: 0, stdout: 'Logged in to github.com account ada', stderr: '', truncated: false }
+    if (args[0] === 'pr' && args[1] === 'view') {
+      return {
+        code: 0,
+        stdout: JSON.stringify({ isDraft: draft, title: 'A change', state: 'OPEN' }),
+        stderr: '',
+        truncated: false,
+      }
+    }
+    if (args[0] === 'pr' && args[1] === 'ready') {
+      draft = false
+      return { code: 0, stdout: '', stderr: '', truncated: false }
+    }
+    return { code: 0, stdout: '✓ Review submitted\n', stderr: '', truncated: false }
+  })
+  const forge = createForge({ runner, config: gitConfig({}), logger, env: {} })
+
+  const approve = await forge.reviewPull({ root: '/repo', remote, number: 14, action: 'approve' })
+  assert.deepEqual(approve, {
+    action: 'approve',
+    provider: 'github',
+    backend: 'cli',
+    state: 'approved',
+    message: '✓ Review submitted',
+  })
+  assert.deepEqual(
+    calls.find((call) => call.args[0] === 'pr' && call.args[1] === 'review')?.args,
+    ['pr', 'review', '14', '--repo', 'owner/repo', '--approve'],
+  )
+
+  const changes = await forge.reviewPull({ root: '/repo', remote, number: 14, action: 'request_changes', body: '  Please fix  ' })
+  assert.equal(changes.state, 'changes_requested')
+  assert.deepEqual(
+    calls.find((call) => call.args.includes('--request-changes'))?.args,
+    ['pr', 'review', '14', '--repo', 'owner/repo', '--request-changes', '--body', 'Please fix'],
+  )
+
+  const comment = await forge.reviewPull({ root: '/repo', remote, number: 14, action: 'comment', body: 'Nice work' })
+  assert.equal(comment.state, 'commented')
+  assert.deepEqual(
+    calls.find((call) => call.args[1] === 'comment')?.args,
+    ['pr', 'comment', '14', '--repo', 'owner/repo', '--body', 'Nice work'],
+  )
+
+  await assert.rejects(
+    () => forge.reviewPull({ root: '/repo', remote, number: 14, action: 'comment', body: '   ' }),
+    (error: { code?: string }) => error.code === 'review/body-required',
+  )
+
+  const ready = await forge.markPullReady({ root: '/repo', remote, number: 14 })
+  assert.deepEqual(ready, { provider: 'github', backend: 'cli', alreadyReady: false, state: 'open', title: 'A change' })
+  assert.deepEqual(
+    calls.find((call) => call.args[1] === 'ready')?.args,
+    ['pr', 'ready', '14', '--repo', 'owner/repo'],
+  )
+
+  const again = await forge.markPullReady({ root: '/repo', remote, number: 14 })
+  assert.equal(again.alreadyReady, true)
+  assert.equal(again.state, 'open')
+  assert.equal(calls.filter((call) => call.args[1] === 'ready').length, 1)
+})
+
+test('GitHub REST fallback submits reviews/comments and marks a draft ready through GraphQL', async () => {
+  const remote = { name: 'origin', host: 'github.com', slug: 'owner/repo', provider: 'github' }
+  const calls: Array<{ url: string; init: { method?: string; body?: string; headers: Record<string, string> } }> = []
+  let draft = true
+  let graphqlFailed = false
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = (async (url: string, init: { method?: string; body?: string; headers: Record<string, string> }) => {
+    calls.push({ url, init })
+    if (url.endsWith('/graphql')) {
+      if (graphqlFailed) {
+        return githubResponse(JSON.stringify({ errors: [{ message: 'Resource not accessible by integration' }] }), 200)
+      }
+      draft = false
+      return githubResponse(JSON.stringify({ data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } }), 200)
+    }
+    if (url.endsWith('/pulls/6')) {
+      return githubResponse(JSON.stringify({
+        number: 6,
+        title: 'Draft change',
+        state: 'open',
+        draft,
+        node_id: 'PR_123',
+      }), 200, rateHeaders(59))
+    }
+    return githubResponse(JSON.stringify({ html_url: 'https://github.com/owner/repo/pull/6#discussion_r1', body: 'Done' }), 200)
+  }) as unknown as typeof fetch
+  try {
+    const runner = fakeRunner(() => ({ code: 1, stdout: '', stderr: 'gh not found', truncated: false }))
+    const forge = createForge({ runner, config: gitConfig({}), logger, env: { GITHUB_TOKEN: 'secret' } })
+
+    const changes = await forge.reviewPull({ root: '/repo', remote, number: 6, action: 'request_changes', body: 'Fix this' })
+    assert.equal(changes.backend, 'rest')
+    assert.equal(changes.state, 'changes_requested')
+    assert.equal(changes.message, 'https://github.com/owner/repo/pull/6#discussion_r1')
+    const reviewCall = calls.find((call) => call.url.endsWith('/pulls/6/reviews'))
+    assert.equal(reviewCall?.init.method, 'POST')
+    assert.deepEqual(JSON.parse(reviewCall?.init.body ?? '{}'), { event: 'REQUEST_CHANGES', body: 'Fix this' })
+
+    const approve = await forge.reviewPull({ root: '/repo', remote, number: 6, action: 'approve' })
+    assert.equal(approve.state, 'approved')
+    const reviewBodies = calls.filter((call) => call.url.endsWith('/pulls/6/reviews')).map((call) => JSON.parse(call.init.body ?? '{}'))
+    assert.deepEqual(reviewBodies, [
+      { event: 'REQUEST_CHANGES', body: 'Fix this' },
+      { event: 'APPROVE' },
+    ])
+
+    const commented = await forge.reviewPull({ root: '/repo', remote, number: 6, action: 'comment', body: 'Hello' })
+    assert.equal(commented.state, 'commented')
+    const issueCall = calls.find((call) => call.url.endsWith('/issues/6/comments'))
+    assert.deepEqual(JSON.parse(issueCall?.init.body ?? '{}'), { body: 'Hello' })
+
+    const ready = await forge.markPullReady({ root: '/repo', remote, number: 6 })
+    assert.deepEqual(ready, { provider: 'github', backend: 'rest', alreadyReady: false, state: 'open', title: 'Draft change' })
+    const graphql = calls.find((call) => call.url === 'https://api.github.com/graphql')
+    assert.equal(graphql?.init.headers.authorization, 'Bearer secret')
+    assert.deepEqual(JSON.parse(graphql?.init.body ?? '{}').variables, { id: 'PR_123' })
+
+    const again = await forge.markPullReady({ root: '/repo', remote, number: 6 })
+    assert.equal(again.alreadyReady, true)
+    assert.equal(calls.filter((call) => call.url === 'https://api.github.com/graphql').length, 1)
+
+    draft = true
+    graphqlFailed = true
+    await assert.rejects(
+      () => forge.markPullReady({ root: '/repo', remote, number: 6 }),
+      (error: { code?: string; message?: string }) => error.code === 'review/ready-failed' && /Resource not accessible/.test(error.message ?? ''),
+    )
+  } finally {
+    globalThis.fetch = previousFetch
+  }
+})
+
+test('a GitHub review write refused with HTTP 405 is not reported as a merge failure', async () => {
+  const remote = { name: 'origin', host: 'github.com', slug: 'owner/repo', provider: 'github' }
+  const previousFetch = globalThis.fetch
+  globalThis.fetch = (async (url: string) => {
+    if (url.endsWith('/pulls/6/reviews')) {
+      return githubResponse('Method Not Allowed', 405, rateHeaders(59))
+    }
+    return githubResponse(JSON.stringify({ html_url: 'https://github.com/owner/repo/pull/6', body: 'ok' }), 200, rateHeaders(59))
+  }) as unknown as typeof fetch
+  try {
+    const runner = fakeRunner(() => ({ code: 1, stdout: '', stderr: 'gh not found', truncated: false }))
+    const forge = createForge({ runner, config: gitConfig({}), logger, env: { GITHUB_TOKEN: 'secret' } })
+    await assert.rejects(
+      () => forge.reviewPull({ root: '/repo', remote, number: 6, action: 'approve' }),
+      (error: { code?: string; message?: string }) => error.code === 'review/rejected' && /đánh giá/.test(error.message ?? ''),
+    )
+  } finally {
+    globalThis.fetch = previousFetch
+  }
+})
+
+test('GitLab review actions post notes/approvals and refuse request_changes without a request', async () => {
+  const remote = { name: 'origin', host: 'gitlab.com', slug: 'group/repo', provider: 'gitlab' }
+  const calls: Call[] = []
+  const runner = fakeRunner((_program, args, stdin) => {
+    calls.push({ program: 'glab', args, stdin })
+    if (args[0] === '--version') return { code: 0, stdout: 'glab 1.40.0', stderr: '', truncated: false }
+    if (args[0] === 'auth') return { code: 0, stdout: 'Logged in to gitlab.com as ada', stderr: '', truncated: false }
+    if (args[0] === 'api') return { code: 0, stdout: JSON.stringify({ body: 'ok' }), stderr: '', truncated: false }
+    return { code: 0, stdout: '[]', stderr: '', truncated: false }
+  })
+  const forge = createForge({ runner, config: gitConfig({}), logger, env: {} })
+  const apiCalls = () => calls.filter((call) => call.args[0] === 'api')
+
+  await assert.rejects(
+    () => forge.reviewPull({ root: '/repo', remote, number: 9, action: 'request_changes', body: 'Why' }),
+    (error: { code?: string }) => error.code === 'review/unsupported',
+  )
+  assert.equal(apiCalls().length, 0)
+
+  const comment = await forge.reviewPull({ root: '/repo', remote, number: 9, action: 'comment', body: 'Looks good' })
+  assert.deepEqual(comment, { action: 'comment', provider: 'gitlab', backend: 'cli', state: 'commented', message: 'ok' })
+  assert.equal(apiCalls().length, 1)
+  assert.ok(apiCalls()[0].args.includes('projects/group%2Frepo/merge_requests/9/notes'))
+  assert.deepEqual(JSON.parse(apiCalls()[0].stdin ?? '{}'), { body: 'Looks good' })
+
+  const approve = await forge.reviewPull({ root: '/repo', remote, number: 9, action: 'approve', body: '  Ship it  ' })
+  assert.equal(approve.state, 'approved')
+  assert.equal(apiCalls().length, 3)
+  assert.ok(apiCalls()[1].args.includes('projects/group%2Frepo/merge_requests/9/notes'))
+  assert.deepEqual(JSON.parse(apiCalls()[1].stdin ?? '{}'), { body: 'Ship it' })
+  assert.ok(apiCalls()[2].args.includes('projects/group%2Frepo/merge_requests/9/approve'))
+  assert.deepEqual(JSON.parse(apiCalls()[2].stdin ?? '{}'), {})
+
+  const approveEmpty = await forge.reviewPull({ root: '/repo', remote, number: 9, action: 'approve' })
+  assert.equal(approveEmpty.state, 'approved')
+  assert.equal(apiCalls().length, 4)
+  assert.ok(apiCalls()[3].args.includes('projects/group%2Frepo/merge_requests/9/approve'))
+})
+
+test('GitLab mark-ready strips the Draft prefix and leaves already-ready MRs untouched', async () => {
+  const remote = { name: 'origin', host: 'gitlab.com', slug: 'group/repo', provider: 'gitlab' }
+  const calls: Call[] = []
+  let title = 'Draft: Work in progress'
+  const runner = fakeRunner((_program, args, stdin) => {
+    calls.push({ program: 'glab', args, stdin })
+    if (args[0] === '--version') return { code: 0, stdout: 'glab 1.40.0', stderr: '', truncated: false }
+    if (args[0] === 'auth') return { code: 0, stdout: 'Logged in to gitlab.com as ada', stderr: '', truncated: false }
+    if (args[0] === 'api' && args.includes('PUT')) {
+      title = String(JSON.parse(stdin ?? '{}').title ?? title)
+      return { code: 0, stdout: JSON.stringify({ iid: 11, state: 'opened', title }), stderr: '', truncated: false }
+    }
+    if (args[0] === 'api') return { code: 0, stdout: JSON.stringify({ iid: 11, state: 'opened', title }), stderr: '', truncated: false }
+    return { code: 0, stdout: '[]', stderr: '', truncated: false }
+  })
+  const forge = createForge({ runner, config: gitConfig({}), logger, env: {} })
+
+  const ready = await forge.markPullReady({ root: '/repo', remote, number: 11 })
+  assert.deepEqual(ready, { provider: 'gitlab', backend: 'cli', alreadyReady: false, state: 'open', title: 'Work in progress' })
+  const put = calls.find((call) => call.args[0] === 'api' && call.args.includes('PUT'))
+  assert.ok(put?.args.includes('projects/group%2Frepo/merge_requests/11'))
+  assert.deepEqual(JSON.parse(put?.stdin ?? '{}'), { title: 'Work in progress' })
+
+  const before = calls.length
+  const again = await forge.markPullReady({ root: '/repo', remote, number: 11 })
+  assert.equal(again.alreadyReady, true)
+  assert.equal(again.state, 'open')
+  assert.equal(again.title, 'Work in progress')
+  assert.equal(calls.length - before, 1)
+  assert.equal(calls.slice(before).some((call) => call.args.includes('PUT')), false)
 })

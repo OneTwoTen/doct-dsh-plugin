@@ -9,9 +9,11 @@ Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
 - **Git** — bảng Git ở thanh bên phải theo mô hình T3 Code: một nút thao tác thông minh (commit,
   push, pull, tạo PR, publish), hộp commit chọn tệp với thông điệp do model viết, diff xếp chồng có
   stage/unstage/hủy thay đổi từng tệp, đổi nhánh, lịch sử commit, pull request kèm trạng thái kiểm tra/
-  đánh giá và **gộp PR (merge/squash/rebase)** ngay trong panel, và issue. Dải tab hiện số thật.
+  đánh giá, **duyệt / yêu cầu sửa / bình luận / chuyển draft sang sẵn sàng review**, **gộp PR
+  (merge/squash/rebase)** ngay trong panel, và issue. Dải tab hiện số thật.
 - **Quản lý worktree** — tab Worktree trong bảng Git: liệt kê mọi checkout, tạo worktree mới, chuyển
-  chat sang checkout, mở chat trong checkout, xóa và dọn đăng ký mồ côi.
+  chat sang checkout, mở chat trong checkout, **khôi phục checkout bị mất thư mục**, xóa và dọn đăng
+  ký mồ côi.
 - **Workspace nhiều kho** — mở workspace ở thư mục cha chứa nhiều repo: panel phát hiện từng repo
   (vai trò tùy chọn), chat có context dir rỗng và **chỉ tạo worktree cho repo bị sửa**; commit/push/PR
   vẫn độc lập từng repo.
@@ -22,6 +24,8 @@ Plugin cá nhân cho **DeepSeek Harness**: một bundle, nhiều tính năng.
   nhất rồi tạo checkout riêng cho chat; lượt chỉ chạy sau khi thư mục đã đổi. Ô **Worktree** trên màn
   hình New Session chỉ để tắt cho một chat cụ thể. Chat mở sẵn trong checkout liên kết của công cụ
   khác (T3 Code, Codex, Antigravity…) thì dùng luôn checkout đó, không tạo thêm lớp cách ly thứ hai.
+  Khi DSH đang bật worktree chính thức và phiên đã có worktree/request của DSH, plugin tự nhường để
+  tránh tạo hai lớp checkout.
 - **Dọn dẹp sau khi gộp** — tùy chọn trong cấu hình: PR của phiên được gộp thì xóa worktree, ẩn phiên.
 - **Tự động lưu trữ chat** — bật sẵn: chat không có tin nhắn mới trong 2 ngày tự ẩn khỏi danh sách
   phiên; chat ghim, chat đang mở và chat còn việc chạy được giữ lại, và mọi chat đã lưu trữ đều khôi
@@ -101,7 +105,7 @@ Bundle được phát hành lên npm với tên **`@onetwoten/doct-dsh-plugin`**
 chỉ cần bấm cập nhật trong DSH:
 
 ```text
-plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.20.0
+plugin_manager install_bundle  →  @onetwoten/doct-dsh-plugin@0.22.0
 ```
 
 Hoặc trong giao diện: **Plugins → Thêm plugin → dán `@onetwoten/doct-dsh-plugin` → Cài**.
@@ -188,9 +192,9 @@ diff xếp chồng, và đổi nhánh ngay trong bảng.
 | Thao tác | nút chính nêu việc kế tiếp — Commit / Commit & push / Commit, push & PR / Push / Push & PR / Pull / Publish — kèm menu Commit, Push, Tạo PR, Publish; chạy có tiến trình, đồng hồ, output, dòng thành công 10 giây và toast lỗi |
 | Commit | checkbox từng tệp quyết định phạm vi commit; thông điệp để trống thì model của phiên tự viết; **Commit** hoặc **Commit trên nhánh mới** |
 | Diff | mọi tệp trong một khối cuộn, header dính, mở/thu từng tệp, một cột/hai cột, xuống dòng, ẩn thay đổi khoảng trắng, phạm vi Chưa commit hoặc Nhánh, sao chép đường dẫn |
-| Worktree | tab quản lý mọi checkout: danh sách kèm trạng thái, tạo worktree mới (tên + nhánh nền local/remote), chuyển chat sang checkout, mở chat trong checkout, xóa (kèm nhánh hoặc buộc xóa), dọn đăng ký mồ côi |
+| Worktree | tab quản lý mọi checkout: danh sách kèm trạng thái, tạo worktree mới (tên + nhánh nền local/remote), chuyển chat sang checkout, mở chat trong checkout, khôi phục checkout bị mất thư mục (nhánh còn thì dùng lại, nhánh mất thì tạo lại từ mốc đã ghi), xóa (kèm nhánh hoặc buộc xóa), dọn đăng ký mồ côi |
 | Nhánh | danh sách tìm kiếm local + remote, đánh dấu nhánh hiện tại/mặc định, tạo nhánh mới bằng cách gõ tên |
-| Pull request | lọc Đang mở / Đã gộp / Đã đóng / Tất cả; trạng thái kiểm tra, đánh giá; chi tiết có checks, reviews, tệp, bình luận; **gộp PR** kiểu Merge / Squash / Rebase kèm tùy chọn xóa nhánh nguồn |
+| Pull request | lọc Đang mở / Đã gộp / Đã đóng / Tất cả; trạng thái kiểm tra, đánh giá; chi tiết có checks, reviews, tệp, bình luận; **duyệt**, **yêu cầu sửa** (GitHub), **bình luận**, **chuyển draft sang sẵn sàng review**; **gộp PR** kiểu Merge / Squash / Rebase kèm tùy chọn xóa nhánh nguồn |
 | Issue | lọc Đang mở / Đã đóng / Tất cả; chi tiết có nhãn, mô tả, bình luận |
 | Commit | lịch sử gần nhất; bấm để xem mô tả, tệp và patch |
 
@@ -278,8 +282,9 @@ node tools/schema.mjs C:\tmp\dsh-asar\dsh\node_modules\@deepseek-ai\dsh-api-sess
 - Lưu trữ **thủ công** một chat (sidebar hoặc `/archive` bên Telegram) cũng xóa worktree và nhánh
   local của chat đó, không phụ thuộc cấu hình tự động lưu trữ.
 - Bảng Git giờ **đọc và ghi**: commit (chọn tệp), stage/unstage/hủy thay đổi từng tệp, push, pull,
-  đổi/tạo nhánh, tạo PR, gộp PR (merge/squash/rebase), publish; diff dừng sau 4000 dòng mỗi tệp.
-  Chưa có amend, rebase tương tác hay stage từng hunk.
+  đổi/tạo nhánh, tạo PR, duyệt/yêu cầu sửa/bình luận PR, chuyển draft sang sẵn sàng review, gộp PR
+  (merge/squash/rebase), publish; diff dừng sau 4000 dòng mỗi tệp. Chưa có amend, rebase tương tác,
+  stage từng hunk, bình luận theo dòng/thread, rerun check, auto-merge hay cập nhật nhánh.
   PR/issue cần remote GitHub/GitLab; thiếu CLI thì GitHub vẫn xem được (không có chi tiết checks), còn
   GitLab cần `glab` hoặc token `GITLAB_TOKEN`/`DSH_GITLAB_TOKEN` để dùng REST. GitLab tự host phải khai
   báo host trong `git.gitlabHosts`. GitLab không hỗ trợ rebase-merge nên nút đó không hiện.

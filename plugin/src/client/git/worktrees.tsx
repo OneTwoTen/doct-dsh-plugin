@@ -48,6 +48,7 @@ export function WorktreesView(props: WorktreesViewProps): ReturnType<typeof h> {
   const [deleteBranch, setDeleteBranch] = useState(false)
   const [force, setForce] = useState(false)
   const [pruning, setPruning] = useState(false)
+  const [restoring, setRestoring] = useState<string | null>(null)
   const [copied, setCopied] = useState('')
   const [contextBusy, setContextBusy] = useState('')
 
@@ -228,6 +229,29 @@ export function WorktreesView(props: WorktreesViewProps): ReturnType<typeof h> {
       setError(`${t('wtError')}: ${messageOf(failure)}`)
     } finally {
       setPruning(false)
+    }
+  }
+
+  /** Recreate a recorded checkout whose folder disappeared. */
+  const restore = async (entry: WorktreeInfo): Promise<void> => {
+    setRestoring(entry.path)
+    setError('')
+    try {
+      const answer = await api.worktreeRestore({
+        sessionId: sessionId || undefined,
+        cwd: props.cwd || undefined,
+        path: entry.path,
+      })
+      props.onToast(
+        t(answer.branchRecreated ? 'wtRestoredBranch' : 'wtRestoredNotice', { branch: answer.worktree.branch }),
+        '',
+        'success',
+      )
+      reload()
+    } catch (failure) {
+      setError(`${t('wtError')}: ${messageOf(failure)}`)
+    } finally {
+      setRestoring(null)
     }
   }
 
@@ -414,6 +438,7 @@ export function WorktreesView(props: WorktreesViewProps): ReturnType<typeof h> {
       busy,
       copied: copied === entry.path,
       removing: removing === entry.path,
+      restoring: restoring === entry.path,
       deleteBranch,
       force,
       onCopy: () => void copy(entry.path),
@@ -426,6 +451,7 @@ export function WorktreesView(props: WorktreesViewProps): ReturnType<typeof h> {
         setError('')
       },
       onCancelRemove: () => setRemoving(null),
+      onRestore: () => void restore(entry),
       onDeleteBranch: (next: boolean) => setDeleteBranch(next),
       onForce: (next: boolean) => setForce(next),
       onConfirmRemove: () => void remove(entry),
@@ -464,6 +490,7 @@ interface WorktreeRowProps {
   busy: boolean
   copied: boolean
   removing: boolean
+  restoring: boolean
   deleteBranch: boolean
   force: boolean
   onCopy(): void
@@ -471,6 +498,7 @@ interface WorktreeRowProps {
   onOpenChat?: () => void
   onRemove(): void
   onCancelRemove(): void
+  onRestore(): void
   onDeleteBranch(next: boolean): void
   onForce(next: boolean): void
   onConfirmRemove(): void
@@ -512,6 +540,15 @@ export function WorktreeRow(props: WorktreeRowProps): ReturnType<typeof h> {
           : null,
         entry.createdAt === null ? null : h('span', { className: 'ph-dim ph-tiny' }, t('wtCreatedAt', { when: relativeTime(entry.createdAt) })),
         h('span', { className: 'ph-spacer' }),
+        entry.prunable && entry.sessionId !== null
+          ? h('button', {
+              type: 'button',
+              className: 'ph-button',
+              disabled: props.busy || props.restoring,
+              title: t('wtRestoreHint'),
+              onClick: props.onRestore,
+            }, h(Icon, { name: 'refresh', size: 11 }), props.restoring ? t('wtRestoring') : t('wtRestore'))
+          : null,
         entry.current || entry.prunable
           ? null
           : h('button', {
@@ -560,4 +597,3 @@ export function WorktreeRow(props: WorktreeRowProps): ReturnType<typeof h> {
             h('button', { type: 'button', className: 'ph-primary', disabled: props.busy, onClick: props.onConfirmRemove }, t('wtRemoveAction'))))
       : null)
 }
-

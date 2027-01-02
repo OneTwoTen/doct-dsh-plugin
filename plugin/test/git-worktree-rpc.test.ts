@@ -708,6 +708,89 @@ test('the manager protects the main checkout and prunes stale registrations', as
   }
 })
 
+test('the manager restores a missing checkout and recreates its branch when gone', async () => {
+  const root = await makeRepository()
+  const feature = await mountFeature({ root })
+  try {
+    const created = await feature.call('worktreeAdd', {
+      sessionId: SESSION,
+      name: 'restore-me',
+      base: 'main',
+      switch: false,
+    })
+    assert.equal(created.ok, true, JSON.stringify(created))
+    const record = created.value.worktree
+    const wtGit = (...args: string[]) => execFileSync('git', args, {
+      cwd: record.path,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim()
+    await writeFile(join(record.path, 'note.txt'), 'kept\n', 'utf8')
+    wtGit('add', 'note.txt')
+    wtGit('commit', '-qm', 'keep note')
+
+    await rm(record.path, { recursive: true, force: true })
+    const stale = await feature.call('worktrees', { cwd: root })
+    const row = stale.value.worktrees.find((entry) => entry.path === record.path)
+    assert.ok(row, 'the missing checkout is still listed')
+    assert.equal(row.prunable, true)
+    assert.equal(row.sessionId, SESSION)
+
+    const restored = await feature.call('worktreeRestore', { sessionId: SESSION, cwd: root, path: record.path })
+    assert.equal(restored.ok, true, JSON.stringify(restored))
+    assert.equal(restored.value.restored, true)
+    assert.equal(restored.value.branchRecreated, false)
+    assert.equal((await stat(record.path)).isDirectory(), true)
+    assert.equal((await readFile(join(record.path, 'note.txt'), 'utf8')).trim(), 'kept')
+
+    const occupied = await feature.call('worktreeRestore', { sessionId: SESSION, cwd: root, path: record.path })
+    assert.equal(occupied.ok, false)
+    assert.equal(occupied.error.code, 'worktree/exists')
+
+    // Once the registration was pruned too, the record still keeps the row
+    // restorable. With the branch deleted as well, restore recreates it from
+    // the recorded start ref instead of refusing.
+    await rm(record.path, { recursive: true, force: true })
+    const pruned = await feature.call('worktreePrune', { cwd: root })
+    assert.equal(pruned.ok, true, JSON.stringify(pruned))
+    execFileSync('git', ['branch', '-D', 'restore-me'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const afterPrune = await feature.call('worktrees', { cwd: root })
+    const prunedRow = afterPrune.value.worktrees.find((entry) => entry.path === record.path)
+    assert.ok(prunedRow, 'a recorded missing checkout survives a prune as a restorable row')
+    assert.equal(prunedRow.prunable, true)
+    assert.equal(prunedRow.sessionId, SESSION)
+
+    const recreated = await feature.call('worktreeRestore', { sessionId: SESSION, cwd: root, path: record.path })
+    assert.equal(recreated.ok, true, JSON.stringify(recreated))
+    assert.equal(recreated.value.branchRecreated, true)
+    assert.equal((await stat(record.path)).isDirectory(), true)
+    assert.equal((await readFile(join(record.path, 'a.txt'), 'utf8')).trim(), 'one')
+
+    // A recorded missing row that was already pruned can still be removed by
+    // the manager, which drops the record and the branch together.
+    await rm(record.path, { recursive: true, force: true })
+    await feature.call('worktreePrune', { cwd: root })
+    const removed = await feature.call('worktreeRemovePath', {
+      sessionId: SESSION,
+      cwd: root,
+      path: record.path,
+      deleteBranch: true,
+    })
+    assert.equal(removed.ok, true, JSON.stringify(removed))
+    assert.equal(removed.value.removed, true)
+    assert.equal(removed.value.branchDeleted, true)
+    const final = await feature.call('worktrees', { cwd: root })
+    assert.equal(final.value.worktrees.some((entry) => entry.path === record.path), false)
+  } finally {
+    await feature.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('a dirty checkout is kept unless the manager forces the removal', async () => {
   const root = await makeRepository()
   const feature = await mountFeature({ root })
@@ -804,6 +887,76 @@ test('the first message creates a checkout from the latest base and moves the ch
     await rm(root, { recursive: true, force: true })
     await rm(origin, { recursive: true, force: true })
     await rm(peer, { recursive: true, force: true })
+  }
+})
+
+test('an active official DSH worktree request keeps plugin auto-creation out', async () => {
+  const root = await makeRepository()
+  const moves: string[] = []
+  const seen = { holds: 0 }
+  let officialState: Record<string, unknown> = {
+    request: { from: null, name: null },
+    created: null,
+    creation: null,
+    restoration: null,
+    missing: null,
+  }
+  const feature = await mountFeature({
+    root,
+    services: {
+      workingDirectory: {
+        get: () => root,
+        set: async (_agent, path) => {
+          moves.push(path)
+          return path
+        },
+      },
+      worktrees: {
+        sessionState: () => officialState,
+      },
+    },
+    on: () => {},
+  })
+  const agent = withMaintenance(feature.agent, seen)
+  try {
+    const before = await feature.call('worktreeState', { sessionId: SESSION, probe: true })
+    assert.equal(before.ok, true, JSON.stringify(before))
+    assert.equal(before.value.supported, false)
+    assert.equal(before.value.reason, 'external-worktree')
+
+    const refused = await feature.call('worktreeRequest', {
+      sessionId: SESSION,
+      cwd: root,
+      enabled: true,
+      base: 'main',
+      source: 'local',
+    })
+    assert.equal(refused.ok, false)
+    assert.equal(refused.error.code, 'worktree/external')
+
+    const listener = feature.listeners.find((entry) => entry.name === 'agent/inbox/inserted')
+    assert.ok(listener, 'the feature watches for the first message')
+    listener.listener({ agent, message: { content: [{ type: 'text', text: 'leave this to DSH' }] } })
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    assert.equal(seen.holds, 0, 'the plugin does not claim maintenance while DSH owns the worktree')
+    assert.deepEqual(moves, [])
+    const listed = await feature.call('worktrees', { cwd: root })
+    assert.equal(listed.value.worktrees.length, 1, 'no second worktree was created')
+
+    officialState = {
+      request: null,
+      created: null,
+      creation: null,
+      restoration: null,
+      missing: null,
+    }
+    const free = await feature.call('worktreeState', { sessionId: SESSION, probe: true })
+    assert.equal(free.ok, true, JSON.stringify(free))
+    assert.equal(free.value.supported, true)
+    assert.equal(free.value.reason, null)
+  } finally {
+    await feature.dispose()
+    await rm(root, { recursive: true, force: true })
   }
 })
 
@@ -1202,6 +1355,61 @@ test('the first message of a multi-repo workspace creates only an empty context'
       listener.listener({ agent, message: { content: [{ type: 'text', text: 'again' }] } })
       await new Promise((resolve) => setTimeout(resolve, 150))
       assert.equal(seen.holds, 1)
+    } finally {
+      await feature.dispose()
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
+test('an active official DSH worktree request also hides the plugin option in a multi-repo workspace', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'personal-hub-multi-official-'))
+  const moves: string[] = []
+  const seen = { holds: 0 }
+  try {
+    await makeSiblingRepo(workspace, 'be')
+    await makeSiblingRepo(workspace, 'fe')
+    const feature = await mountFeature({
+      root: workspace,
+      services: {
+        workingDirectory: {
+          get: () => workspace,
+          set: async (_agent: unknown, path: string) => {
+            moves.push(path)
+            return path
+          },
+        },
+        worktrees: {
+          sessionState: () => ({
+            request: { from: null, name: null },
+            created: null,
+            creation: null,
+            restoration: null,
+            missing: null,
+          }),
+        },
+      },
+      on: () => {},
+    })
+    const agent = withMaintenance(feature.agent, seen)
+    try {
+      const listed = await feature.call('repos', { sessionId: SESSION })
+      assert.equal(listed.value.kind, 'multi')
+      const state = await feature.call('worktreeState', { sessionId: SESSION })
+      assert.equal(state.ok, true, JSON.stringify(state))
+      assert.equal(state.value.kind, 'context')
+      assert.equal(state.value.supported, false)
+      assert.equal(state.value.reason, 'external-worktree')
+
+      const listener = feature.listeners.find((entry) => entry.name === 'agent/inbox/inserted')
+      assert.ok(listener)
+      listener.listener({ agent, message: { content: [{ type: 'text', text: 'change the backend' }] } })
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      assert.equal(seen.holds, 0)
+      assert.deepEqual(moves, [])
+      const after = await feature.call('repos', { sessionId: SESSION })
+      assert.equal(after.value.context, null)
     } finally {
       await feature.dispose()
     }

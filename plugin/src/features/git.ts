@@ -69,12 +69,14 @@ import { suggestBranchName } from '../lib/worktree-name.ts'
 import { resolveSessionModelRoute } from '../lib/session-model.ts'
 import {
   createWorktree,
+  ensurePool,
   generatedWorktreeName,
   isInside,
   poolDirectory,
   readBases,
   readWorktrees,
   removeWorktree,
+  restoreWorktree,
   remoteNames,
   renameWorktreeBranch,
   repairInheritedBaseUpstream,
@@ -110,15 +112,18 @@ import type {
   GitTarget,
   MergeMethod,
   MergePullRequest,
+  MarkPullReadyRequest,
   PublishRequest,
   PullDraftResult,
   PullRequest,
   PushRequest,
+  ReviewPullRequest,
   StackedActionRequest,
   SwitchBranchRequest,
   WorktreeRecord,
   WorktreeRequest,
   WorktreeCreation,
+  WorktreeRestoreRequest,
   WorktreeState,
   WorkspaceChangeRepo,
   WorkspaceChangesResult,
@@ -174,6 +179,24 @@ interface MutableProgress extends GitActionProgress {
 type MaintenanceAgent = AgentLike & {
   session?: SessionLike
   runMaintenance?(job: (signal: AbortSignal) => Promise<unknown>): Promise<unknown>
+}
+
+/**
+ * The slice of DSH's official worktree service this feature reads to stay out
+ * of its way. The service is optional: older DSH builds and profiles without
+ * the official worktree bundle simply do not expose it.
+ */
+interface OfficialWorktreeState {
+  request?: unknown | null
+  created?: unknown | null
+  creation?: unknown | null
+  restoration?: unknown | null
+  missing?: unknown | null
+}
+
+/** The official service's Session state reader, as an optional dependency. */
+interface OfficialWorktreeService {
+  sessionState?(session: SessionLike): OfficialWorktreeState | null | undefined
 }
 
 /** The mapped handler type: every route answers its protocol type. */
@@ -308,6 +331,37 @@ function mountRoutes(
     if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
     const agents = ctx.get<{ get(sessionId: string): { session?: SessionLike } | undefined }>('agents')
     return typeof agents?.get === 'function' ? agents.get(sessionId) : undefined
+  }
+
+  /** The live or stored Session a request names, when the Host can resolve it. */
+  function sessionFor(sessionId: string): SessionLike | undefined {
+    return agentFor(sessionId)?.session
+      ?? ctx.get<{ get(sessionId: string): SessionLike | undefined }>('sessions')?.get(sessionId)
+  }
+
+  /**
+   * Whether DSH's own worktree service is handling this Session.
+   *
+   * When the official "Change requests & worktrees" bundle is enabled and the
+   * Session has a pending request, is creating a checkout, or already has one it
+   * created, plugin auto-creation must stay out of the way: two maintenance
+   * holds on the same first message can otherwise leave a nested worktree.
+   * Official state is read dynamically so activating the bundle after this
+   * plugin loads needs no remount.
+   */
+  function officialWorktreeActive(session: SessionLike | undefined): boolean {
+    if (session === undefined) return false
+    const service = ctx.get<OfficialWorktreeService>('worktrees')
+    if (service === undefined || service === null || typeof service.sessionState !== 'function') return false
+    try {
+      const state = service.sessionState(session)
+      if (state === null || state === undefined) return false
+      return [state.request, state.created, state.creation, state.restoration, state.missing]
+        .some((value) => value !== null && value !== undefined)
+    } catch {
+      // An unreadable optional service must not stop this feature from working.
+      return false
+    }
   }
 
   /** The remote a worktree should fetch from: configured, else the panel's, else the first. */
@@ -809,6 +863,9 @@ function mountRoutes(
     if (isSubagentSession(session)) return null
     if (creating.has(sessionId)) return null
     if (checkouts.has(sessionId)) return null
+    // DSH's official worktree service owns this Session; do not race its hold
+    // or add a second, nested checkout at the first step.
+    if (officialWorktreeActive(session)) return null
     const stored = stateReady ? store.state.worktrees?.[sessionId] : undefined
     if (stored !== undefined) {
       // A context record whose Session is not standing in it (an idle panel
@@ -2397,6 +2454,43 @@ function mountRoutes(
       })
     },
 
+    /**
+     * Submit one review decision or conversation comment on a change request.
+     *
+     * The code host still owns review permissions and branch protection; the
+     * refusal comes back verbatim so the pane can show why it did not record.
+     */
+    async reviewPull(payload: ReviewPullRequest, signal) {
+      const action = payload.action === 'approve' || payload.action === 'request_changes' || payload.action === 'comment'
+        ? payload.action
+        : null
+      if (action === null) throw new CommandError('review/invalid-action', 'Unknown review action')
+      const { root } = await repository(payload, signal)
+      const context = await readContext(runner, { root, config, signal })
+      if (context.remote === null) throw new CommandError('pr/no-remote', 'The repository has no remote, so it cannot submit a review.')
+      return await forge.reviewPull({
+        root,
+        remote: context.remote,
+        number: requiredNumber(payload.number, 'number'),
+        action,
+        body: typeof payload.body === 'string' ? payload.body : '',
+        signal,
+      })
+    },
+
+    /** Turn one draft change request into one ready for review. */
+    async markPullReady(payload: MarkPullReadyRequest, signal) {
+      const { root } = await repository(payload, signal)
+      const context = await readContext(runner, { root, config, signal })
+      if (context.remote === null) throw new CommandError('pr/no-remote', 'The repository has no remote, so it cannot mark a draft ready.')
+      return await forge.markPullReady({
+        root,
+        remote: context.remote,
+        number: requiredNumber(payload.number, 'number'),
+        signal,
+      })
+    },
+
     /** Publish the repository to a code host, so it gains its first remote. */
     async publish(payload: PublishRequest, signal) {      const { root } = await repository(payload, signal)
       const provider = payload.provider === 'gitlab' ? 'gitlab' : 'github'
@@ -2455,8 +2549,7 @@ function mountRoutes(
      */
     async worktreeState(payload, signal): Promise<WorktreeState> {
       const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : ''
-      const session = agentFor(sessionId)?.session
-        ?? ctx.get<{ get(sessionId: string): SessionLike | undefined }>('sessions')?.get(sessionId)
+      const session = sessionFor(sessionId)
       const base: WorktreeState = {
         enabled: config.worktree.enabled === true,
         supported: false,
@@ -2470,6 +2563,11 @@ function mountRoutes(
         creating: sessionId.length > 0 ? creating.get(sessionId) ?? null : null,
         started: hasStartedTurn(session),
       }
+      // DSH's official worktree flow owns a Session whose request/creation is
+      // active, including one opened in a multi-repo workspace. Keep that
+      // state out of the plugin toggle even though the context path below is
+      // otherwise plugin-owned.
+      const external = officialWorktreeActive(session)
       // A multi-repo workspace answers with the context state instead of a
       // single repository's base branches. Nothing is created here.
       try {
@@ -2483,13 +2581,14 @@ function mountRoutes(
           const effectiveRequest = requestFor(sessionId)
           const effectiveMode = effectiveRequest?.mode ?? checkoutModeFor(set)
           const enabled = effectiveRequest?.enabled !== false && config.worktree.enabled !== false && effectiveMode !== 'off'
+          const supported = enabled && !external
           if (sessionId.length > 0) sessionRepoSets.set(sessionId, set)
           return {
             ...base,
             enabled,
-            supported: enabled,
+            supported,
             checkoutMode: effectiveMode,
-            reason: enabled ? null : 'disabled',
+            reason: external ? 'external-worktree' : enabled ? null : 'disabled',
             kind: 'context',
             workspaceRoot,
             context: context === undefined
@@ -2498,7 +2597,7 @@ function mountRoutes(
             repos,
             project: { directory: workspaceRoot, linked: false },
             current: record ?? null,
-            auto: enabled,
+            auto: enabled && !external,
             bases: null,
           }
         }
@@ -2526,8 +2625,8 @@ function mountRoutes(
       if (payload.lite === true) {
         return {
           ...base,
-          supported: config.worktree.enabled === true && !foreign,
-          reason: config.worktree.enabled !== true ? 'disabled' : foreign ? 'linked-project' : null,
+          supported: config.worktree.enabled === true && !foreign && !external,
+          reason: external ? 'external-worktree' : config.worktree.enabled !== true ? 'disabled' : foreign ? 'linked-project' : null,
           repositoryRoot: mainRoot,
           project: { directory, linked: foreign },
           current,
@@ -2544,8 +2643,8 @@ function mountRoutes(
       }
       return {
         ...base,
-        supported: config.worktree.enabled === true && !foreign,
-        reason: config.worktree.enabled !== true ? 'disabled' : foreign ? 'linked-project' : null,
+        supported: config.worktree.enabled === true && !foreign && !external,
+        reason: external ? 'external-worktree' : config.worktree.enabled !== true ? 'disabled' : foreign ? 'linked-project' : null,
         repositoryRoot: mainRoot,
         remote,
         sourceDefault: resolveSourceDefault(config.worktree.source, bases),
@@ -2573,6 +2672,12 @@ function mountRoutes(
       const mode = payload.mode === 'lazy' || payload.mode === 'eager'
         ? payload.mode
         : previous?.mode
+      if (officialWorktreeActive(sessionFor(sessionId))) {
+        throw new CommandError(
+          'worktree/external',
+          'DSH is managing the worktree of this Session through its built-in worktree option',
+        )
+      }
       if (creating.has(sessionId)) {
         throw new CommandError('worktree/busy', 'A checkout is already being created for this chat')
       }
@@ -2638,6 +2743,34 @@ function mountRoutes(
           changedFiles,
         }
       }))
+      // A missing checkout whose stale registration was already pruned disappears
+      // from `git worktree list` but stays restorable from the plugin's record.
+      const seen = new Set(entries.map((entry) => pathKey(entry.path)))
+      for (const record of Object.values(value.worktrees ?? {})) {
+        if (record === null || record === undefined || record.kind === 'context') continue
+        if (typeof record.path !== 'string' || record.path.length === 0) continue
+        if (pathKey(record.repositoryRoot ?? '') !== pathKey(mainRoot)) continue
+        const recordPath = resolve(record.path)
+        if (seen.has(pathKey(recordPath))) continue
+        if (pathKey(recordPath) === pathKey(mainRoot)) continue
+        const present = await stat(recordPath).then(() => true, () => false)
+        if (present) continue
+        worktrees.push({
+          path: recordPath,
+          branch: record.branch.length > 0 ? record.branch : null,
+          head: null,
+          bare: false,
+          detached: false,
+          locked: false,
+          prunable: true,
+          current: false,
+          isPool: pathKey(recordPath) !== pathKey(pool) && isInside(pool, recordPath),
+          sessionId: record.sessionId ?? null,
+          createdAt: record.createdAt ?? null,
+          changedFiles: null,
+        })
+        seen.add(pathKey(recordPath))
+      }
       worktrees.sort((left, right) => {
         if (left.current !== right.current) return left.current ? -1 : 1
         if (left.isPool !== right.isPool) return left.isPool ? -1 : 1
@@ -2766,19 +2899,29 @@ function mountRoutes(
       }
       const entries = await readWorktrees(runner, { root, signal })
       const match = entries.find((entry) => pathKey(entry.path) === pathKey(target))
-      if (match === undefined) {
+      // A missing checkout whose registration was already pruned still has a
+      // record: removing its row must drop the record and branch as well.
+      const stored = Object.values((await state()).worktrees ?? {}).find(
+        (record) => record !== null && record !== undefined && record.kind !== 'context'
+          && typeof record.path === 'string'
+          && pathKey(record.path) === pathKey(target)
+          && pathKey(record.repositoryRoot ?? '') === pathKey(mainRoot),
+      )
+      if (match === undefined && stored === undefined) {
         throw new CommandError('worktree/unknown-path', 'That folder is not a worktree of this repository', { path: target })
       }
+      const effectivePath = match !== undefined ? match.path : resolve(stored!.path)
+      const effectiveBranch = match !== undefined ? match.branch : stored!.branch
       const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : ''
       if (sessionId.length > 0) {
         const current = sessionDirectory(ctx, sessionId)
-        if (current !== undefined && isInside(match.path, current)) {
+        if (current !== undefined && isInside(effectivePath, current)) {
           // `repository()` follows the live cwd, so when the Session stands in
           // the checkout it answers with that checkout — not with the project.
           // Return to the Session's original folder (the spelling the caller
           // used), or to the main checkout when no recorded folder exists.
           const project = sessionOf(sessionId)?.header?.cwd
-          const destination = project !== undefined && project.length > 0 && !isInside(match.path, project)
+          const destination = project !== undefined && project.length > 0 && !isInside(effectivePath, project)
             ? project
             : mainRoot
           await setSessionDirectory(sessionId, destination, signal)
@@ -2786,8 +2929,8 @@ function mountRoutes(
       }
       const result = await removeWorktree(runner, {
         repoRoot: mainRoot,
-        path: match.path,
-        branch: match.branch,
+        path: effectivePath,
+        branch: effectiveBranch,
         deleteBranch: payload.deleteBranch === true,
         force: payload.force === true,
         timeoutMs: config.worktreeTimeoutMs,
@@ -2796,10 +2939,51 @@ function mountRoutes(
       await store.update((current) => {
         if (current.worktrees === undefined) return
         for (const [id, record] of Object.entries(current.worktrees)) {
-          if (typeof record?.path === 'string' && pathKey(record.path) === pathKey(match.path)) delete current.worktrees[id]
+          if (typeof record?.path === 'string' && pathKey(record.path) === pathKey(effectivePath)) delete current.worktrees[id]
         }
       })
-      return { removed: result.removed, branchDeleted: result.branchDeleted, directory: resolve(match.path) }
+      return { removed: result.removed, branchDeleted: result.branchDeleted, directory: resolve(effectivePath) }
+    },
+
+    /**
+     * Recreate one recorded checkout whose folder disappeared, leaving the
+     * Session where it is. The user can then switch the chat into it.
+     */
+    async worktreeRestore(payload: WorktreeRestoreRequest, signal) {
+      await rejectContextManagement(typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '', 'Restoring a checkout')
+      if (config.worktree.enabled !== true) {
+        throw new CommandError('worktree/disabled', 'The worktree feature is disabled in the configuration')
+      }
+      const target = requiredString(payload.path, 'path')
+      const { root } = await repository(payload, signal)
+      const mainRoot = await mainWorktreeRoot(root, signal)
+      const value = await state()
+      const record = Object.values(value.worktrees ?? {}).find(
+        (candidate) => candidate !== null && candidate !== undefined && candidate.kind !== 'context'
+          && typeof candidate.path === 'string'
+          && pathKey(candidate.path) === pathKey(target)
+          && pathKey(candidate.repositoryRoot ?? '') === pathKey(mainRoot),
+      )
+      if (record === undefined) {
+        throw new CommandError('worktree/not-restorable', 'Only a worktree recorded for this repository can be restored', { path: target })
+      }
+      const pool = poolDirectory(mainRoot, config.worktree)
+      if (isInside(pool, record.path)) await ensurePool(mainRoot, config.worktree)
+      const recordedStart = typeof record.start === 'string' && record.start.length > 0
+        ? record.start
+        : typeof record.base === 'string' && record.base.length > 0
+          ? `refs/heads/${record.base}`
+          : ''
+      const restored = await restoreWorktree(runner, {
+        repoRoot: mainRoot,
+        path: record.path,
+        branch: record.branch,
+        start: recordedStart,
+        timeoutMs: config.worktreeTimeoutMs,
+        signal,
+      })
+      logger.info('git: restored worktree %s for %s', restored.branch, record.sessionId || 'no Session')
+      return { restored: true, branchRecreated: restored.branchRecreated, worktree: record }
     },
 
     /** Forget registrations whose checkout directory disappeared. */

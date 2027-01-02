@@ -2607,6 +2607,78 @@ async function removeWorktree(runner, { repoRoot, path, branch, deleteBranch = f
   }
   return { removed: true, branchDeleted };
 }
+async function restoreWorktree(runner, { repoRoot, path, branch, start, timeoutMs, signal }) {
+  const target = resolve3(String(path ?? ""));
+  if (target.length === 0) throw new CommandError("input/invalid", "Thi\u1EBFu \u0111\u01B0\u1EDDng d\u1EABn worktree");
+  const name2 = String(branch ?? "").trim();
+  if (!BRANCH_NAME.test(name2)) {
+    throw new CommandError("worktree/invalid-name", `T\xEAn nh\xE1nh worktree kh\xF4ng h\u1EE3p l\u1EC7: ${name2}`, { name: name2 });
+  }
+  const present = await stat2(target).catch(() => void 0);
+  if (present !== void 0) {
+    throw new CommandError("worktree/exists", `Th\u01B0 m\u1EE5c ${target} \u0111\xE3 t\u1ED3n t\u1EA1i`, { path: target });
+  }
+  const entries = await readWorktrees(runner, { root: repoRoot, signal });
+  const entry = entries.find((candidate) => pathKey(candidate.path) === pathKey(target));
+  if (entry?.locked === true) {
+    throw new CommandError("worktree/locked", "Worktree \u0111ang b\u1ECB kh\xF3a n\xEAn ch\u01B0a th\u1EC3 kh\xF4i ph\u1EE5c", { path: target });
+  }
+  const existing = await runner.run("git", ["show-ref", "--verify", "--quiet", `refs/heads/${name2}`], {
+    cwd: repoRoot,
+    signal
+  });
+  let branchRecreated = false;
+  let args;
+  if (existing.code === 0) {
+    args = ["worktree", "add", target, name2];
+  } else {
+    const base = String(start ?? "").trim();
+    if (base.length === 0) {
+      throw new CommandError("worktree/missing-branch", `Nh\xE1nh ${name2} \u0111\xE3 m\u1EA5t v\xE0 b\u1EA3n ghi kh\xF4ng c\xF2n ref b\u1EAFt \u0111\u1EA7u \u0111\u1EC3 t\u1EA1o l\u1EA1i`, { branch: name2 });
+    }
+    const verified = await runner.run("git", ["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`], {
+      cwd: repoRoot,
+      signal
+    });
+    if (verified.code !== 0) {
+      throw new CommandError("worktree/unknown-base", `Kh\xF4ng th\u1EA5y ref b\u1EAFt \u0111\u1EA7u ${base} \u0111\u1EC3 t\u1EA1o l\u1EA1i nh\xE1nh ${name2}`, { base, branch: name2 });
+    }
+    args = ["worktree", "add", "--no-track", "-b", name2, target, base];
+    branchRecreated = true;
+  }
+  if (entry !== void 0) {
+    const cleaned = await runner.run("git", ["worktree", "remove", entry.path], {
+      cwd: repoRoot,
+      signal,
+      timeoutMs
+    });
+    if (cleaned.code !== 0) {
+      throw new CommandError("worktree/failed", `Kh\xF4ng d\u1ECDn \u0111\u01B0\u1EE3c \u0111\u0103ng k\xFD c\u0169: ${firstLine2(cleaned.stderr) || `m\xE3 ${cleaned.code}`}`, {
+        path: target,
+        detail: String(cleaned.stderr ?? "").slice(0, 2e3)
+      });
+    }
+  }
+  await mkdir2(dirname2(target), { recursive: true });
+  const result = await runner.run("git", args, {
+    cwd: repoRoot,
+    signal,
+    timeoutMs,
+    maxBytes: 1024 * 1024
+  });
+  if (result.code !== 0) {
+    const detail = String(result.stderr ?? "");
+    if (/already checked out|already used by worktree|is already checked out/i.test(detail)) {
+      throw new CommandError("worktree/branch-in-use", `Nh\xE1nh ${name2} \u0111ang \u0111\u01B0\u1EE3c checkout \u1EDF m\u1ED9t worktree kh\xE1c`, { branch: name2, path: target });
+    }
+    throw new CommandError("worktree/failed", `Kh\xF4ng kh\xF4i ph\u1EE5c \u0111\u01B0\u1EE3c worktree: ${firstLine2(detail) || `m\xE3 ${result.code}`}`, {
+      path: target,
+      branch: name2,
+      detail: detail.slice(0, 4e3)
+    });
+  }
+  return { path: target, branch: name2, branchRecreated, repositoryRoot: resolve3(repoRoot) };
+}
 async function readCheckoutKind(runner, { path, signal }) {
   const [gitDir, commonDir] = await Promise.all([
     runner.run("git", ["rev-parse", "--path-format=absolute", "--git-dir"], { cwd: path, signal }),
@@ -2625,6 +2697,10 @@ function firstLine2(text3) {
 }
 function poolParent(path) {
   return dirname2(path);
+}
+function pathKey(value) {
+  const target = resolve3(String(value ?? ""));
+  return process.platform === "win32" ? target.toLowerCase() : target;
 }
 
 // src/lib/context.ts
@@ -5039,13 +5115,22 @@ ${status.stderr}`;
     }
     if (response.status === 401) throw new CommandError("forge/not-signed-in", "Token GitHub kh\xF4ng h\u1EE3p l\u1EC7");
     if (response.status === 405) {
-      throw new CommandError("merge/blocked", "GitHub kh\xF4ng cho merge pull request n\xE0y (\u0111i\u1EC1u ki\u1EC7n merge, review ho\u1EB7c CI ch\u01B0a \u0111\u1EA1t)");
+      if (options.purpose === "merge") {
+        throw new CommandError("merge/blocked", "GitHub kh\xF4ng cho merge pull request n\xE0y (\u0111i\u1EC1u ki\u1EC7n merge, review ho\u1EB7c CI ch\u01B0a \u0111\u1EA1t)");
+      }
+      if (options.purpose === "review") {
+        throw new CommandError("review/rejected", "GitHub t\u1EEB ch\u1ED1i thao t\xE1c \u0111\xE1nh gi\xE1 n\xE0y (HTTP 405)");
+      }
+      throw new CommandError("pr/rejected", "GitHub t\u1EEB ch\u1ED1i y\xEAu c\u1EA7u ghi n\xE0y (HTTP 405)");
     }
     if (response.status === 409) {
       throw new CommandError("merge/conflict", "Nh\xE1nh \u0111\xE3 \u0111\u1ED5i ho\u1EB7c \u0111ang xung \u0111\u1ED9t, h\xE3y c\u1EADp nh\u1EADt r\u1ED3i th\u1EED l\u1EA1i");
     }
     if (response.status === 422) {
       const detail = await response.text().catch(() => "");
+      if (options.purpose === "review") {
+        throw new CommandError("review/rejected", "GitHub t\u1EEB ch\u1ED1i thao t\xE1c \u0111\xE1nh gi\xE1 n\xE0y", { detail: detail.slice(0, 2e3) });
+      }
       throw new CommandError("pr/rejected", "GitHub t\u1EEB ch\u1ED1i y\xEAu c\u1EA7u", { detail: detail.slice(0, 2e3) });
     }
     if (!response.ok) throw new CommandError("forge/failed", `GitHub tr\u1EA3 v\u1EC1 HTTP ${response.status}`);
@@ -5225,7 +5310,11 @@ ${status.stderr}`;
       const ref = asRecord3(pull.head).ref;
       if (typeof ref === "string") head = ref;
     }
-    const node = await restWrite(`/repos/${remote.slug}/pulls/${number}/merge`, { merge_method: method }, { signal, method: "PUT" });
+    const node = await restWrite(`/repos/${remote.slug}/pulls/${number}/merge`, { merge_method: method }, {
+      signal,
+      method: "PUT",
+      purpose: "merge"
+    });
     const merged = node.merged === true;
     let branchDeleted = deleteBranch === true ? false : null;
     if (merged && head.length > 0) branchDeleted = await deleteSourceBranch(info, remote, head, signal);
@@ -5277,6 +5366,248 @@ ${status.stderr}`;
     }
     return ghFailure(stderr, program);
   }
+  async function reviewPull({ root, remote, number, action, body, signal }) {
+    const text3 = String(body ?? "").trim();
+    if ((action === "request_changes" || action === "comment") && text3.length === 0) {
+      throw new CommandError("review/body-required", "Nh\u1EADp n\u1ED9i dung tr\u01B0\u1EDBc khi g\u1EEDi \u0111\xE1nh gi\xE1");
+    }
+    const info = await describe({ root, remote, signal });
+    if (info.available !== true) {
+      throw new CommandError("pr/forge-unavailable", info.reason ?? "M\xE1y ch\u1EE7 m\xE3 ngu\u1ED3n ch\u01B0a d\xF9ng \u0111\u01B0\u1EE3c");
+    }
+    const state = action === "approve" ? "approved" : action === "request_changes" ? "changes_requested" : "commented";
+    if (info.provider === "gitlab") {
+      if (action === "request_changes") {
+        throw new CommandError("review/unsupported", "GitLab kh\xF4ng h\u1ED7 tr\u1EE3 y\xEAu c\u1EA7u thay \u0111\u1ED5i qua API; h\xE3y d\xF9ng b\xECnh lu\u1EADn ho\u1EB7c ph\xEA duy\u1EC7t");
+      }
+      const project = gitlabProject(remote);
+      const endpoint = `projects/${project}/merge_requests/${number}`;
+      if (action === "comment") {
+        const node3 = asRecord3(await gitlabRequest(info, remote, `${endpoint}/notes`, {
+          method: "POST",
+          body: { body: text3 },
+          signal
+        }));
+        return {
+          action,
+          provider: "gitlab",
+          backend: info.backend,
+          state,
+          message: String(node3.body ?? "")
+        };
+      }
+      if (text3.length > 0) {
+        await gitlabRequest(info, remote, `${endpoint}/notes`, {
+          method: "POST",
+          body: { body: text3 },
+          signal
+        });
+      }
+      const node2 = asRecord3(await gitlabRequest(info, remote, `${endpoint}/approve`, {
+        method: "POST",
+        body: {},
+        signal
+      }));
+      return {
+        action,
+        provider: "gitlab",
+        backend: info.backend,
+        state,
+        message: firstString(node2.message, node2.approved_by && "\u0110\xE3 ph\xEA duy\u1EC7t") ?? ""
+      };
+    }
+    if (info.backend === "cli") {
+      const program = info.cli;
+      const key = githubCliKey(info);
+      const lease = beginLimit(key, true);
+      const args = action === "comment" ? ["pr", "comment", String(number), "--repo", String(remote.slug), "--body", text3] : [
+        "pr",
+        "review",
+        String(number),
+        "--repo",
+        String(remote.slug),
+        action === "approve" ? "--approve" : "--request-changes",
+        ...text3.length > 0 ? ["--body", text3] : []
+      ];
+      const result = await exec(program, args, { cwd: root, signal });
+      if (result.code !== 0) {
+        const error = ghFailure(result.stderr, program);
+        if (error.code === "forge/rate-limited") {
+          throw rateLimitedError("GitHub", rateLimits.recordRateLimit(key, lease));
+        }
+        throw error;
+      }
+      rateLimits.recordSuccess(key, lease);
+      return {
+        action,
+        provider: info.provider,
+        backend: "cli",
+        state,
+        message: firstString(result.stdout, result.stderr) ?? ""
+      };
+    }
+    const node = action === "comment" ? await restWrite(`/repos/${remote.slug}/issues/${number}/comments`, { body: text3 }, { signal, purpose: "review" }) : await restWrite(`/repos/${remote.slug}/pulls/${number}/reviews`, {
+      event: action === "approve" ? "APPROVE" : "REQUEST_CHANGES",
+      ...text3.length > 0 ? { body: text3 } : {}
+    }, { signal, purpose: "review" });
+    return {
+      action,
+      provider: info.provider,
+      backend: "rest",
+      state,
+      message: firstString(node.html_url, node.body) ?? ""
+    };
+  }
+  async function markPullReady({ root, remote, number, signal }) {
+    const info = await describe({ root, remote, signal });
+    if (info.available !== true) {
+      throw new CommandError("pr/forge-unavailable", info.reason ?? "M\xE1y ch\u1EE7 m\xE3 ngu\u1ED3n ch\u01B0a d\xF9ng \u0111\u01B0\u1EE3c");
+    }
+    if (info.provider === "gitlab") {
+      const project = gitlabProject(remote);
+      const endpoint = `projects/${project}/merge_requests/${number}`;
+      const initial = asRecord3(await gitlabRequest(info, remote, endpoint, { signal }));
+      const isDraft2 = (node2) => {
+        const title3 = String(node2.title ?? "");
+        return node2.work_in_progress === true || node2.draft === true || /^\s*(?:Draft|WIP):\s*/i.test(title3);
+      };
+      const title2 = String(initial.title ?? "");
+      if (!isDraft2(initial)) {
+        return {
+          provider: "gitlab",
+          backend: info.backend,
+          alreadyReady: true,
+          state: gitlabState(initial.state),
+          title: title2
+        };
+      }
+      const stripped = title2.replace(/^\s*(?:Draft|WIP):\s*/i, "").trim();
+      if (stripped === title2 && initial.work_in_progress === true) {
+        throw new CommandError("review/ready-failed", "Kh\xF4ng th\u1EC3 b\u1ECF tr\u1EA1ng th\xE1i nh\xE1p c\u1EE7a merge request n\xE0y qua API");
+      }
+      await gitlabRequest(info, remote, endpoint, {
+        method: "PUT",
+        body: { title: stripped },
+        signal
+      });
+      const updated = asRecord3(await gitlabRequest(info, remote, endpoint, { signal }));
+      if (isDraft2(updated)) {
+        throw new CommandError("review/ready-failed", "Merge request v\u1EABn \u1EDF tr\u1EA1ng th\xE1i nh\xE1p sau khi c\u1EADp nh\u1EADt");
+      }
+      return {
+        provider: "gitlab",
+        backend: info.backend,
+        alreadyReady: false,
+        state: gitlabState(updated.state),
+        title: String(updated.title ?? stripped)
+      };
+    }
+    if (info.backend === "cli") {
+      const program = info.cli;
+      const key = githubCliKey(info);
+      const view = asRecord3(await ghJson(info, [
+        "pr",
+        "view",
+        String(number),
+        "--repo",
+        String(remote.slug),
+        "--json",
+        "isDraft,title,state"
+      ], { cwd: root, signal, interactive: true }));
+      const title2 = typeof view.title === "string" ? view.title : void 0;
+      const state2 = String(view.state ?? "OPEN").toLowerCase();
+      if (view.isDraft !== true) {
+        return {
+          provider: info.provider,
+          backend: "cli",
+          alreadyReady: true,
+          state: state2,
+          title: title2
+        };
+      }
+      const lease = beginLimit(key, true);
+      const result = await exec(program, ["pr", "ready", String(number), "--repo", String(remote.slug)], { cwd: root, signal });
+      if (result.code !== 0) {
+        const error = ghFailure(result.stderr, program);
+        if (error.code === "forge/rate-limited") {
+          throw rateLimitedError("GitHub", rateLimits.recordRateLimit(key, lease));
+        }
+        throw error;
+      }
+      rateLimits.recordSuccess(key, lease);
+      return {
+        provider: info.provider,
+        backend: "cli",
+        alreadyReady: false,
+        state: "open",
+        title: title2
+      };
+    }
+    const node = asRecord3(await rest(`/repos/${remote.slug}/pulls/${number}`, { signal, interactive: true }));
+    const title = typeof node.title === "string" ? node.title : void 0;
+    const state = String(node.state ?? "open").toLowerCase();
+    if (node.draft !== true) {
+      return {
+        provider: info.provider,
+        backend: "rest",
+        alreadyReady: true,
+        state,
+        title
+      };
+    }
+    const value = await token();
+    if (value.length === 0) {
+      throw new CommandError("forge/not-signed-in", "C\u1EA7n \u0111\u0103ng nh\u1EADp GitHub \u0111\u1EC3 \u0111\u01B0a pull request ra kh\u1ECFi tr\u1EA1ng th\xE1i nh\xE1p");
+    }
+    const id = typeof node.node_id === "string" ? node.node_id : "";
+    let response;
+    try {
+      response = await fetch("https://api.github.com/graphql", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${value}`,
+          "content-type": "application/json",
+          "user-agent": "dsh-personal-hub"
+        },
+        body: JSON.stringify({
+          query: "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}",
+          variables: { id }
+        }),
+        ...signal === void 0 ? {} : { signal }
+      });
+    } catch (error) {
+      throw new CommandError("forge/offline", `Kh\xF4ng g\u1ECDi \u0111\u01B0\u1EE3c GitHub: ${messageOf4(error)}`);
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw new CommandError("forge/not-signed-in", "Token GitHub kh\xF4ng h\u1EE3p l\u1EC7 ho\u1EB7c kh\xF4ng c\xF3 quy\u1EC1n ch\u1EC9nh s\u1EEDa pull request");
+    }
+    if (!response.ok) {
+      throw new CommandError("review/ready-failed", `GitHub t\u1EEB ch\u1ED1i \u0111\u01B0a pull request ra kh\u1ECFi tr\u1EA1ng th\xE1i nh\xE1p (HTTP ${response.status})`);
+    }
+    let payload;
+    try {
+      const parsed = await response.json();
+      payload = asRecord3(parsed);
+    } catch {
+      throw new CommandError("review/ready-failed", "GitHub tr\u1EA3 v\u1EC1 d\u1EEF li\u1EC7u kh\xF4ng \u0111\u1ECDc \u0111\u01B0\u1EE3c");
+    }
+    const errors = asArray(payload.errors);
+    if (errors.length > 0) {
+      const first = asRecord3(errors[0]);
+      throw new CommandError("review/ready-failed", String(first.message ?? "GitHub t\u1EEB ch\u1ED1i y\xEAu c\u1EA7u"));
+    }
+    const isDraft = asRecord3(asRecord3(payload.data).markPullRequestReadyForReview).pullRequest;
+    if (asRecord3(isDraft).isDraft !== false) {
+      throw new CommandError("review/ready-failed", "Pull request v\u1EABn \u1EDF tr\u1EA1ng th\xE1i nh\xE1p sau khi c\u1EADp nh\u1EADt");
+    }
+    return {
+      provider: info.provider,
+      backend: "rest",
+      alreadyReady: false,
+      state: "open",
+      title
+    };
+  }
   async function pullState2({ root, remote, number, signal }) {
     const info = await describe({ root, remote, signal });
     if (info.available !== true) return null;
@@ -5318,7 +5649,20 @@ ${status.stderr}`;
       mergedAt: typeof node.merged_at === "string" ? node.merged_at : null
     };
   }
-  return { describe, listPulls, pullDetail, pullForBranch, listIssues, issueDetail, defaultBase, createPull, mergePull, pullState: pullState2 };
+  return {
+    describe,
+    listPulls,
+    pullDetail,
+    pullForBranch,
+    listIssues,
+    issueDetail,
+    defaultBase,
+    createPull,
+    mergePull,
+    pullState: pullState2,
+    reviewPull,
+    markPullReady
+  };
 }
 var STATE_FIELDS = ["number", "url", "state", "isDraft", "mergedAt", "headRefName", "baseRefName", "mergeable"].join(",");
 function firstUrl(text3) {
@@ -7093,6 +7437,21 @@ function mountRoutes(ctx, connection, config, deps) {
     const agents = ctx.get("agents");
     return typeof agents?.get === "function" ? agents.get(sessionId) : void 0;
   }
+  function sessionFor(sessionId) {
+    return agentFor(sessionId)?.session ?? ctx.get("sessions")?.get(sessionId);
+  }
+  function officialWorktreeActive(session) {
+    if (session === void 0) return false;
+    const service = ctx.get("worktrees");
+    if (service === void 0 || service === null || typeof service.sessionState !== "function") return false;
+    try {
+      const state2 = service.sessionState(session);
+      if (state2 === null || state2 === void 0) return false;
+      return [state2.request, state2.created, state2.creation, state2.restoration, state2.missing].some((value) => value !== null && value !== void 0);
+    } catch {
+      return false;
+    }
+  }
   async function preferredRemote2(root, signal) {
     const names = await remoteNames(runner, { root, signal });
     for (const candidate of [config.worktree.remote, config.remote, "origin"]) {
@@ -7101,7 +7460,7 @@ function mountRoutes(ctx, connection, config, deps) {
     }
     return names[0] ?? "";
   }
-  function pathKey(value) {
+  function pathKey2(value) {
     let normalized = resolve8(String(value ?? ""));
     try {
       normalized = realpathSync(normalized);
@@ -7114,7 +7473,7 @@ function mountRoutes(ctx, connection, config, deps) {
     return resolve8(entries[0]?.path ?? root);
   }
   function isForeignCheckout(mainRoot, directory, root) {
-    if (pathKey(root) === pathKey(mainRoot)) return false;
+    if (pathKey2(root) === pathKey2(mainRoot)) return false;
     return !isInside(poolDirectory(mainRoot, config.worktree), directory);
   }
   async function countChangedFiles(path, signal) {
@@ -7226,7 +7585,7 @@ function mountRoutes(ctx, connection, config, deps) {
     }).catch(() => void 0);
     if (top === void 0 || top.code !== 0) return null;
     const root = String(top.stdout ?? "").trim();
-    if (root.length === 0 || pathKey(root) !== pathKey(path)) return null;
+    if (root.length === 0 || pathKey2(root) !== pathKey2(path)) return null;
     const result = await runner.run("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
       cwd: path,
       maxBytes: 64 * 1024
@@ -7413,6 +7772,7 @@ function mountRoutes(ctx, connection, config, deps) {
     if (isSubagentSession(session)) return null;
     if (creating.has(sessionId)) return null;
     if (checkouts.has(sessionId)) return null;
+    if (officialWorktreeActive(session)) return null;
     const stored = stateReady ? store.state.worktrees?.[sessionId] : void 0;
     if (stored !== void 0) {
       if (stored.kind === "context") {
@@ -8182,7 +8542,7 @@ function mountRoutes(ctx, connection, config, deps) {
       const legacy = stored?.kind === "context" ? null : stored;
       const repoCheckout = stored?.kind === "context" && selectedRepo !== void 0 ? stored.repos?.[selectedRepo.id] : void 0;
       const adoptionCheckout = legacy ?? (repoCheckout !== void 0 ? { path: repoCheckout.path, repositoryRoot: repoCheckout.repositoryRoot, branch: repoCheckout.branch } : null);
-      if (legacy !== null && typeof legacy.path === "string" && pathKey(legacy.path) === pathKey(root)) {
+      if (legacy !== null && typeof legacy.path === "string" && pathKey2(legacy.path) === pathKey2(root)) {
         await repairInheritedBaseUpstream(runner, {
           path: root,
           branch: String(legacy.branch ?? ""),
@@ -8192,7 +8552,7 @@ function mountRoutes(ctx, connection, config, deps) {
         }).catch(() => null);
       }
       const read = await readOverview(runner, { root, config, signal });
-      if (legacy !== null && typeof legacy.path === "string" && pathKey(legacy.path) === pathKey(root) && read.repo.branch !== null && String(legacy.branch ?? "") !== read.repo.branch) {
+      if (legacy !== null && typeof legacy.path === "string" && pathKey2(legacy.path) === pathKey2(root) && read.repo.branch !== null && String(legacy.branch ?? "") !== read.repo.branch) {
         const branch = read.repo.branch;
         await store.update((current) => {
           const entry = current.worktrees?.[sessionId];
@@ -8714,6 +9074,39 @@ function mountRoutes(ctx, connection, config, deps) {
         signal
       });
     },
+    /**
+     * Submit one review decision or conversation comment on a change request.
+     *
+     * The code host still owns review permissions and branch protection; the
+     * refusal comes back verbatim so the pane can show why it did not record.
+     */
+    async reviewPull(payload, signal) {
+      const action = payload.action === "approve" || payload.action === "request_changes" || payload.action === "comment" ? payload.action : null;
+      if (action === null) throw new CommandError("review/invalid-action", "Unknown review action");
+      const { root } = await repository(payload, signal);
+      const context = await readContext(runner, { root, config, signal });
+      if (context.remote === null) throw new CommandError("pr/no-remote", "The repository has no remote, so it cannot submit a review.");
+      return await forge.reviewPull({
+        root,
+        remote: context.remote,
+        number: requiredNumber(payload.number, "number"),
+        action,
+        body: typeof payload.body === "string" ? payload.body : "",
+        signal
+      });
+    },
+    /** Turn one draft change request into one ready for review. */
+    async markPullReady(payload, signal) {
+      const { root } = await repository(payload, signal);
+      const context = await readContext(runner, { root, config, signal });
+      if (context.remote === null) throw new CommandError("pr/no-remote", "The repository has no remote, so it cannot mark a draft ready.");
+      return await forge.markPullReady({
+        root,
+        remote: context.remote,
+        number: requiredNumber(payload.number, "number"),
+        signal
+      });
+    },
     /** Publish the repository to a code host, so it gains its first remote. */
     async publish(payload, signal) {
       const { root } = await repository(payload, signal);
@@ -8772,7 +9165,7 @@ function mountRoutes(ctx, connection, config, deps) {
      */
     async worktreeState(payload, signal) {
       const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
-      const session = agentFor(sessionId)?.session ?? ctx.get("sessions")?.get(sessionId);
+      const session = sessionFor(sessionId);
       const base = {
         enabled: config.worktree.enabled === true,
         supported: false,
@@ -8786,6 +9179,7 @@ function mountRoutes(ctx, connection, config, deps) {
         creating: sessionId.length > 0 ? creating.get(sessionId) ?? null : null,
         started: hasStartedTurn(session)
       };
+      const external = officialWorktreeActive(session);
       try {
         const workspaceRoot = await workspaceRootFor(sessionId, payload.cwd, signal);
         const set = await repoSetFor(workspaceRoot, signal);
@@ -8797,20 +9191,21 @@ function mountRoutes(ctx, connection, config, deps) {
           const effectiveRequest = requestFor(sessionId);
           const effectiveMode = effectiveRequest?.mode ?? checkoutModeFor(set);
           const enabled = effectiveRequest?.enabled !== false && config.worktree.enabled !== false && effectiveMode !== "off";
+          const supported = enabled && !external;
           if (sessionId.length > 0) sessionRepoSets.set(sessionId, set);
           return {
             ...base,
             enabled,
-            supported: enabled,
+            supported,
             checkoutMode: effectiveMode,
-            reason: enabled ? null : "disabled",
+            reason: external ? "external-worktree" : enabled ? null : "disabled",
             kind: "context",
             workspaceRoot,
             context: context === void 0 ? null : { path: context.path, name: context.name, createdAt: context.createdAt },
             repos,
             project: { directory: workspaceRoot, linked: false },
             current: record4 ?? null,
-            auto: enabled,
+            auto: enabled && !external,
             bases: null
           };
         }
@@ -8831,8 +9226,8 @@ function mountRoutes(ctx, connection, config, deps) {
       if (payload.lite === true) {
         return {
           ...base,
-          supported: config.worktree.enabled === true && !foreign,
-          reason: config.worktree.enabled !== true ? "disabled" : foreign ? "linked-project" : null,
+          supported: config.worktree.enabled === true && !foreign && !external,
+          reason: external ? "external-worktree" : config.worktree.enabled !== true ? "disabled" : foreign ? "linked-project" : null,
           repositoryRoot: mainRoot,
           project: { directory, linked: foreign },
           current
@@ -8848,8 +9243,8 @@ function mountRoutes(ctx, connection, config, deps) {
       }
       return {
         ...base,
-        supported: config.worktree.enabled === true && !foreign,
-        reason: config.worktree.enabled !== true ? "disabled" : foreign ? "linked-project" : null,
+        supported: config.worktree.enabled === true && !foreign && !external,
+        reason: external ? "external-worktree" : config.worktree.enabled !== true ? "disabled" : foreign ? "linked-project" : null,
         repositoryRoot: mainRoot,
         remote,
         sourceDefault: resolveSourceDefault(config.worktree.source, bases),
@@ -8872,6 +9267,12 @@ function mountRoutes(ctx, connection, config, deps) {
       const base = typeof payload.base === "string" ? payload.base.trim() : previous?.base ?? "";
       const source = payload.source === "local" || payload.source === "remote" ? payload.source : previous?.source ?? config.worktree.source;
       const mode = payload.mode === "lazy" || payload.mode === "eager" ? payload.mode : previous?.mode;
+      if (officialWorktreeActive(sessionFor(sessionId))) {
+        throw new CommandError(
+          "worktree/external",
+          "DSH is managing the worktree of this Session through its built-in worktree option"
+        );
+      }
       if (creating.has(sessionId)) {
         throw new CommandError("worktree/busy", "A checkout is already being created for this chat");
       }
@@ -8903,15 +9304,15 @@ function mountRoutes(ctx, connection, config, deps) {
       ]);
       const mainRoot = resolve8(entries[0]?.path ?? root);
       const headerRoot = sessionOf(sessionId)?.header?.cwd;
-      const projectRoot = typeof headerRoot === "string" && headerRoot.length > 0 && pathKey(headerRoot) === pathKey(mainRoot) ? headerRoot : mainRoot;
+      const projectRoot = typeof headerRoot === "string" && headerRoot.length > 0 && pathKey2(headerRoot) === pathKey2(mainRoot) ? headerRoot : mainRoot;
       const records = /* @__PURE__ */ new Map();
       for (const record4 of Object.values(value.worktrees ?? {})) {
-        if (typeof record4?.path === "string") records.set(pathKey(record4.path), record4);
+        if (typeof record4?.path === "string") records.set(pathKey2(record4.path), record4);
       }
       const pool = poolDirectory(mainRoot, config.worktree);
       const worktrees = await Promise.all(entries.map(async (entry) => {
-        const record4 = records.get(pathKey(entry.path)) ?? [...records.values()].find((candidate) => candidate.branch === entry.branch);
-        const entryPath = pathKey(entry.path) === pathKey(mainRoot) ? projectRoot : resolve8(entry.path);
+        const record4 = records.get(pathKey2(entry.path)) ?? [...records.values()].find((candidate) => candidate.branch === entry.branch);
+        const entryPath = pathKey2(entry.path) === pathKey2(mainRoot) ? projectRoot : resolve8(entry.path);
         const changedFiles = entry.bare || entry.prunable ? null : await countChangedFiles(entryPath, signal);
         return {
           path: entryPath,
@@ -8921,13 +9322,39 @@ function mountRoutes(ctx, connection, config, deps) {
           detached: entry.detached,
           locked: entry.locked,
           prunable: entry.prunable,
-          current: pathKey(entryPath) === pathKey(currentPath),
-          isPool: pathKey(entryPath) !== pathKey(pool) && isInside(pool, entryPath),
+          current: pathKey2(entryPath) === pathKey2(currentPath),
+          isPool: pathKey2(entryPath) !== pathKey2(pool) && isInside(pool, entryPath),
           sessionId: record4?.sessionId ?? null,
           createdAt: record4?.createdAt ?? null,
           changedFiles
         };
       }));
+      const seen = new Set(entries.map((entry) => pathKey2(entry.path)));
+      for (const record4 of Object.values(value.worktrees ?? {})) {
+        if (record4 === null || record4 === void 0 || record4.kind === "context") continue;
+        if (typeof record4.path !== "string" || record4.path.length === 0) continue;
+        if (pathKey2(record4.repositoryRoot ?? "") !== pathKey2(mainRoot)) continue;
+        const recordPath = resolve8(record4.path);
+        if (seen.has(pathKey2(recordPath))) continue;
+        if (pathKey2(recordPath) === pathKey2(mainRoot)) continue;
+        const present = await stat7(recordPath).then(() => true, () => false);
+        if (present) continue;
+        worktrees.push({
+          path: recordPath,
+          branch: record4.branch.length > 0 ? record4.branch : null,
+          head: null,
+          bare: false,
+          detached: false,
+          locked: false,
+          prunable: true,
+          current: false,
+          isPool: pathKey2(recordPath) !== pathKey2(pool) && isInside(pool, recordPath),
+          sessionId: record4.sessionId ?? null,
+          createdAt: record4.createdAt ?? null,
+          changedFiles: null
+        });
+        seen.add(pathKey2(recordPath));
+      }
       worktrees.sort((left, right) => {
         if (left.current !== right.current) return left.current ? -1 : 1;
         if (left.isPool !== right.isPool) return left.isPool ? -1 : 1;
@@ -9016,19 +9443,19 @@ function mountRoutes(ctx, connection, config, deps) {
       const { root } = await repository(payload, signal);
       const mainRoot = await mainWorktreeRoot(root, signal);
       const entries = await readWorktrees(runner, { root, signal });
-      const match = entries.find((entry) => pathKey(entry.path) === pathKey(target));
+      const match = entries.find((entry) => pathKey2(entry.path) === pathKey2(target));
       if (match === void 0) {
         throw new CommandError("worktree/unknown-path", "That folder is not a worktree of this repository", { path: target });
       }
       if (match.bare) throw new CommandError("worktree/bare", "A bare repository cannot hold a Session");
-      const matchPath = pathKey(match.path) === pathKey(mainRoot) ? target : resolve8(match.path);
+      const matchPath = pathKey2(match.path) === pathKey2(mainRoot) ? target : resolve8(match.path);
       await setSessionDirectory(sessionId, matchPath, signal);
       await store.update((current) => {
         current.worktrees ??= {};
         const existing = Object.values(current.worktrees).find(
-          (record4) => typeof record4?.path === "string" && pathKey(record4.path) === pathKey(matchPath)
+          (record4) => typeof record4?.path === "string" && pathKey2(record4.path) === pathKey2(matchPath)
         );
-        if (existing !== void 0 && pathKey(matchPath) !== pathKey(mainRoot)) {
+        if (existing !== void 0 && pathKey2(matchPath) !== pathKey2(mainRoot)) {
           current.worktrees[sessionId] = { ...existing, sessionId };
         } else {
           delete current.worktrees[sessionId];
@@ -9042,27 +9469,32 @@ function mountRoutes(ctx, connection, config, deps) {
       const target = requiredString(payload.path, "path");
       const { root } = await repository(payload, signal);
       const mainRoot = await mainWorktreeRoot(root, signal);
-      if (pathKey(target) === pathKey(mainRoot)) {
+      if (pathKey2(target) === pathKey2(mainRoot)) {
         throw new CommandError("worktree/main", "The main checkout cannot be removed");
       }
       const entries = await readWorktrees(runner, { root, signal });
-      const match = entries.find((entry) => pathKey(entry.path) === pathKey(target));
-      if (match === void 0) {
+      const match = entries.find((entry) => pathKey2(entry.path) === pathKey2(target));
+      const stored = Object.values((await state()).worktrees ?? {}).find(
+        (record4) => record4 !== null && record4 !== void 0 && record4.kind !== "context" && typeof record4.path === "string" && pathKey2(record4.path) === pathKey2(target) && pathKey2(record4.repositoryRoot ?? "") === pathKey2(mainRoot)
+      );
+      if (match === void 0 && stored === void 0) {
         throw new CommandError("worktree/unknown-path", "That folder is not a worktree of this repository", { path: target });
       }
+      const effectivePath = match !== void 0 ? match.path : resolve8(stored.path);
+      const effectiveBranch = match !== void 0 ? match.branch : stored.branch;
       const sessionId = typeof payload.sessionId === "string" ? payload.sessionId.trim() : "";
       if (sessionId.length > 0) {
         const current = sessionDirectory(ctx, sessionId);
-        if (current !== void 0 && isInside(match.path, current)) {
+        if (current !== void 0 && isInside(effectivePath, current)) {
           const project = sessionOf(sessionId)?.header?.cwd;
-          const destination = project !== void 0 && project.length > 0 && !isInside(match.path, project) ? project : mainRoot;
+          const destination = project !== void 0 && project.length > 0 && !isInside(effectivePath, project) ? project : mainRoot;
           await setSessionDirectory(sessionId, destination, signal);
         }
       }
       const result = await removeWorktree(runner, {
         repoRoot: mainRoot,
-        path: match.path,
-        branch: match.branch,
+        path: effectivePath,
+        branch: effectiveBranch,
         deleteBranch: payload.deleteBranch === true,
         force: payload.force === true,
         timeoutMs: config.worktreeTimeoutMs,
@@ -9071,10 +9503,43 @@ function mountRoutes(ctx, connection, config, deps) {
       await store.update((current) => {
         if (current.worktrees === void 0) return;
         for (const [id, record4] of Object.entries(current.worktrees)) {
-          if (typeof record4?.path === "string" && pathKey(record4.path) === pathKey(match.path)) delete current.worktrees[id];
+          if (typeof record4?.path === "string" && pathKey2(record4.path) === pathKey2(effectivePath)) delete current.worktrees[id];
         }
       });
-      return { removed: result.removed, branchDeleted: result.branchDeleted, directory: resolve8(match.path) };
+      return { removed: result.removed, branchDeleted: result.branchDeleted, directory: resolve8(effectivePath) };
+    },
+    /**
+     * Recreate one recorded checkout whose folder disappeared, leaving the
+     * Session where it is. The user can then switch the chat into it.
+     */
+    async worktreeRestore(payload, signal) {
+      await rejectContextManagement(typeof payload.sessionId === "string" ? payload.sessionId.trim() : "", "Restoring a checkout");
+      if (config.worktree.enabled !== true) {
+        throw new CommandError("worktree/disabled", "The worktree feature is disabled in the configuration");
+      }
+      const target = requiredString(payload.path, "path");
+      const { root } = await repository(payload, signal);
+      const mainRoot = await mainWorktreeRoot(root, signal);
+      const value = await state();
+      const record4 = Object.values(value.worktrees ?? {}).find(
+        (candidate) => candidate !== null && candidate !== void 0 && candidate.kind !== "context" && typeof candidate.path === "string" && pathKey2(candidate.path) === pathKey2(target) && pathKey2(candidate.repositoryRoot ?? "") === pathKey2(mainRoot)
+      );
+      if (record4 === void 0) {
+        throw new CommandError("worktree/not-restorable", "Only a worktree recorded for this repository can be restored", { path: target });
+      }
+      const pool = poolDirectory(mainRoot, config.worktree);
+      if (isInside(pool, record4.path)) await ensurePool(mainRoot, config.worktree);
+      const recordedStart = typeof record4.start === "string" && record4.start.length > 0 ? record4.start : typeof record4.base === "string" && record4.base.length > 0 ? `refs/heads/${record4.base}` : "";
+      const restored = await restoreWorktree(runner, {
+        repoRoot: mainRoot,
+        path: record4.path,
+        branch: record4.branch,
+        start: recordedStart,
+        timeoutMs: config.worktreeTimeoutMs,
+        signal
+      });
+      logger.info("git: restored worktree %s for %s", restored.branch, record4.sessionId || "no Session");
+      return { restored: true, branchRecreated: restored.branchRecreated, worktree: record4 };
     },
     /** Forget registrations whose checkout directory disappeared. */
     async worktreePrune(payload, signal) {
@@ -9719,7 +10184,7 @@ ${result.stderr ?? ""}`;
     const cwd = session?.header?.cwd;
     if (typeof cwd !== "string" || cwd.length === 0) return void 0;
     return Object.values(store.state.worktrees ?? {}).find(
-      (record4) => record4?.kind === "context" && pathKey(record4.path) === pathKey(cwd)
+      (record4) => record4?.kind === "context" && pathKey2(record4.path) === pathKey2(cwd)
     );
   }
   function workspacePrompt(session) {

@@ -282,6 +282,45 @@ export interface PullStateOptions {
   signal?: AbortSignal
 }
 
+/** The review decision one `reviewPull` call submits. */
+export type ReviewPullAction = 'approve' | 'request_changes' | 'comment'
+
+/** What one review action needs. */
+export interface ReviewPullOptions {
+  root: string
+  remote: ForgeRemote
+  number: number
+  action: ReviewPullAction
+  body?: string
+  signal?: AbortSignal
+}
+
+/** What one review action did. */
+export interface ReviewedPull {
+  action: ReviewPullAction
+  provider: string
+  backend: 'cli' | 'rest' | null
+  state: string
+  message: string
+}
+
+/** What one mark-ready call needs. */
+export interface MarkPullReadyOptions {
+  root: string
+  remote: ForgeRemote
+  number: number
+  signal?: AbortSignal
+}
+
+/** What one mark-ready call did. */
+export interface MarkedPullReady {
+  provider: string
+  backend: 'cli' | 'rest' | null
+  alreadyReady: boolean
+  state: string
+  title?: string
+}
+
 /** The code-host access this module exposes. */
 export interface Forge {
   describe(options: ForgeDescribeOptions): Promise<ForgeDescription>
@@ -294,6 +333,8 @@ export interface Forge {
   createPull(options: CreatePullOptions): Promise<CreatedPull>
   mergePull(options: MergePullOptions): Promise<MergedPull>
   pullState(options: PullStateOptions): Promise<PulledState | null>
+  reviewPull(options: ReviewPullOptions): Promise<ReviewedPull>
+  markPullReady(options: MarkPullReadyOptions): Promise<MarkedPullReady>
 }
 
 /** Fields requested from `gh pr list` and `gh pr view`. */
@@ -1289,7 +1330,7 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
   async function restWrite(
     path: string,
     body: Record<string, unknown> | undefined,
-    options: { signal?: AbortSignal; method?: 'POST' | 'PUT' | 'DELETE' } = {},
+    options: { signal?: AbortSignal; method?: 'POST' | 'PUT' | 'DELETE'; purpose?: 'merge' | 'review' } = {},
   ): Promise<Record<string, unknown>> {
     const value = await token()
     const scope = credentialFingerprint(value)
@@ -1330,13 +1371,22 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
     }
     if (response.status === 401) throw new CommandError('forge/not-signed-in', 'Token GitHub không hợp lệ')
     if (response.status === 405) {
-      throw new CommandError('merge/blocked', 'GitHub không cho merge pull request này (điều kiện merge, review hoặc CI chưa đạt)')
+      if (options.purpose === 'merge') {
+        throw new CommandError('merge/blocked', 'GitHub không cho merge pull request này (điều kiện merge, review hoặc CI chưa đạt)')
+      }
+      if (options.purpose === 'review') {
+        throw new CommandError('review/rejected', 'GitHub từ chối thao tác đánh giá này (HTTP 405)')
+      }
+      throw new CommandError('pr/rejected', 'GitHub từ chối yêu cầu ghi này (HTTP 405)')
     }
     if (response.status === 409) {
       throw new CommandError('merge/conflict', 'Nhánh đã đổi hoặc đang xung đột, hãy cập nhật rồi thử lại')
     }
     if (response.status === 422) {
       const detail = await response.text().catch(() => '')
+      if (options.purpose === 'review') {
+        throw new CommandError('review/rejected', 'GitHub từ chối thao tác đánh giá này', { detail: detail.slice(0, 2000) })
+      }
       throw new CommandError('pr/rejected', 'GitHub từ chối yêu cầu', { detail: detail.slice(0, 2000) })
     }
     if (!response.ok) throw new CommandError('forge/failed', `GitHub trả về HTTP ${response.status}`)
@@ -1530,7 +1580,11 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
       const ref = asRecord(pull.head).ref
       if (typeof ref === 'string') head = ref
     }
-    const node = await restWrite(`/repos/${remote.slug}/pulls/${number}/merge`, { merge_method: method }, { signal, method: 'PUT' })
+    const node = await restWrite(`/repos/${remote.slug}/pulls/${number}/merge`, { merge_method: method }, {
+      signal,
+      method: 'PUT',
+      purpose: 'merge',
+    })
     const merged = node.merged === true
     let branchDeleted: boolean | null = deleteBranch === true ? false : null
     if (merged && head.length > 0) branchDeleted = await deleteSourceBranch(info, remote, head, signal)
@@ -1602,6 +1656,268 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
   }
 
   /**
+   * Submit one review decision or comment on a change request.
+   *
+   * Writes are never cached or retried: the code host owns review rules and a
+   * refusal is surfaced to the user with its original diagnostic.
+   */
+  async function reviewPull({ root, remote, number, action, body, signal }: ReviewPullOptions): Promise<ReviewedPull> {
+    const text = String(body ?? '').trim()
+    if ((action === 'request_changes' || action === 'comment') && text.length === 0) {
+      throw new CommandError('review/body-required', 'Nhập nội dung trước khi gửi đánh giá')
+    }
+    const info = await describe({ root, remote, signal })
+    if (info.available !== true) {
+      throw new CommandError('pr/forge-unavailable', info.reason ?? 'Máy chủ mã nguồn chưa dùng được')
+    }
+    const state = action === 'approve' ? 'approved' : action === 'request_changes' ? 'changes_requested' : 'commented'
+
+    if (info.provider === 'gitlab') {
+      if (action === 'request_changes') {
+        throw new CommandError('review/unsupported', 'GitLab không hỗ trợ yêu cầu thay đổi qua API; hãy dùng bình luận hoặc phê duyệt')
+      }
+      const project = gitlabProject(remote)
+      const endpoint = `projects/${project}/merge_requests/${number}`
+      if (action === 'comment') {
+        const node = asRecord(await gitlabRequest(info, remote, `${endpoint}/notes`, {
+          method: 'POST',
+          body: { body: text },
+          signal,
+        }))
+        return {
+          action,
+          provider: 'gitlab',
+          backend: info.backend,
+          state,
+          message: String(node.body ?? ''),
+        }
+      }
+      if (text.length > 0) {
+        await gitlabRequest(info, remote, `${endpoint}/notes`, {
+          method: 'POST',
+          body: { body: text },
+          signal,
+        })
+      }
+      const node = asRecord(await gitlabRequest(info, remote, `${endpoint}/approve`, {
+        method: 'POST',
+        body: {},
+        signal,
+      }))
+      return {
+        action,
+        provider: 'gitlab',
+        backend: info.backend,
+        state,
+        message: firstString(node.message, node.approved_by && 'Đã phê duyệt') ?? '',
+      }
+    }
+
+    if (info.backend === 'cli') {
+      const program = info.cli
+      const key = githubCliKey(info)
+      const lease = beginLimit(key, true)
+      const args = action === 'comment'
+        ? ['pr', 'comment', String(number), '--repo', String(remote.slug), '--body', text]
+        : [
+          'pr', 'review', String(number),
+          '--repo', String(remote.slug),
+          action === 'approve' ? '--approve' : '--request-changes',
+          ...(text.length > 0 ? ['--body', text] : []),
+        ]
+      const result = await exec(program, args, { cwd: root, signal })
+      if (result.code !== 0) {
+        const error = ghFailure(result.stderr, program)
+        if (error.code === 'forge/rate-limited') {
+          throw rateLimitedError('GitHub', rateLimits.recordRateLimit(key, lease))
+        }
+        throw error
+      }
+      rateLimits.recordSuccess(key, lease)
+      return {
+        action,
+        provider: info.provider,
+        backend: 'cli',
+        state,
+        message: firstString(result.stdout, result.stderr) ?? '',
+      }
+    }
+
+    const node = action === 'comment'
+      ? await restWrite(`/repos/${remote.slug}/issues/${number}/comments`, { body: text }, { signal, purpose: 'review' })
+      : await restWrite(`/repos/${remote.slug}/pulls/${number}/reviews`, {
+        event: action === 'approve' ? 'APPROVE' : 'REQUEST_CHANGES',
+        ...(text.length > 0 ? { body: text } : {}),
+      }, { signal, purpose: 'review' })
+    return {
+      action,
+      provider: info.provider,
+      backend: 'rest',
+      state,
+      message: firstString(node.html_url, node.body) ?? '',
+    }
+  }
+
+  /**
+   * Mark one draft change request ready for review.
+   *
+   * A non-draft request is a no-op. GitHub's REST API has no endpoint for this
+   * transition, so its fallback uses the GraphQL mutation when needed; GitLab
+   * removes the Draft/WIP title prefix and verifies the result.
+   */
+  async function markPullReady({ root, remote, number, signal }: MarkPullReadyOptions): Promise<MarkedPullReady> {
+    const info = await describe({ root, remote, signal })
+    if (info.available !== true) {
+      throw new CommandError('pr/forge-unavailable', info.reason ?? 'Máy chủ mã nguồn chưa dùng được')
+    }
+
+    if (info.provider === 'gitlab') {
+      const project = gitlabProject(remote)
+      const endpoint = `projects/${project}/merge_requests/${number}`
+      const initial = asRecord(await gitlabRequest(info, remote, endpoint, { signal }))
+      const isDraft = (node: Record<string, unknown>): boolean => {
+        const title = String(node.title ?? '')
+        return node.work_in_progress === true
+          || node.draft === true
+          || /^\s*(?:Draft|WIP):\s*/i.test(title)
+      }
+      const title = String(initial.title ?? '')
+      if (!isDraft(initial)) {
+        return {
+          provider: 'gitlab',
+          backend: info.backend,
+          alreadyReady: true,
+          state: gitlabState(initial.state),
+          title,
+        }
+      }
+      const stripped = title.replace(/^\s*(?:Draft|WIP):\s*/i, '').trim()
+      if (stripped === title && initial.work_in_progress === true) {
+        throw new CommandError('review/ready-failed', 'Không thể bỏ trạng thái nháp của merge request này qua API')
+      }
+      await gitlabRequest(info, remote, endpoint, {
+        method: 'PUT',
+        body: { title: stripped },
+        signal,
+      })
+      const updated = asRecord(await gitlabRequest(info, remote, endpoint, { signal }))
+      if (isDraft(updated)) {
+        throw new CommandError('review/ready-failed', 'Merge request vẫn ở trạng thái nháp sau khi cập nhật')
+      }
+      return {
+        provider: 'gitlab',
+        backend: info.backend,
+        alreadyReady: false,
+        state: gitlabState(updated.state),
+        title: String(updated.title ?? stripped),
+      }
+    }
+
+    if (info.backend === 'cli') {
+      const program = info.cli
+      const key = githubCliKey(info)
+      const view = asRecord(await ghJson(info, [
+        'pr', 'view', String(number),
+        '--repo', String(remote.slug),
+        '--json', 'isDraft,title,state',
+      ], { cwd: root, signal, interactive: true }))
+      const title = typeof view.title === 'string' ? view.title : undefined
+      const state = String(view.state ?? 'OPEN').toLowerCase()
+      if (view.isDraft !== true) {
+        return {
+          provider: info.provider,
+          backend: 'cli',
+          alreadyReady: true,
+          state,
+          title,
+        }
+      }
+      const lease = beginLimit(key, true)
+      const result = await exec(program, ['pr', 'ready', String(number), '--repo', String(remote.slug)], { cwd: root, signal })
+      if (result.code !== 0) {
+        const error = ghFailure(result.stderr, program)
+        if (error.code === 'forge/rate-limited') {
+          throw rateLimitedError('GitHub', rateLimits.recordRateLimit(key, lease))
+        }
+        throw error
+      }
+      rateLimits.recordSuccess(key, lease)
+      return {
+        provider: info.provider,
+        backend: 'cli',
+        alreadyReady: false,
+        state: 'open',
+        title,
+      }
+    }
+
+    const node = asRecord(await rest(`/repos/${remote.slug}/pulls/${number}`, { signal, interactive: true }))
+    const title = typeof node.title === 'string' ? node.title : undefined
+    const state = String(node.state ?? 'open').toLowerCase()
+    if (node.draft !== true) {
+      return {
+        provider: info.provider,
+        backend: 'rest',
+        alreadyReady: true,
+        state,
+        title,
+      }
+    }
+    const value = await token()
+    if (value.length === 0) {
+      throw new CommandError('forge/not-signed-in', 'Cần đăng nhập GitHub để đưa pull request ra khỏi trạng thái nháp')
+    }
+    const id = typeof node.node_id === 'string' ? node.node_id : ''
+    let response: Response
+    try {
+      response = await fetch('https://api.github.com/graphql', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${value}`,
+          'content-type': 'application/json',
+          'user-agent': 'dsh-personal-hub',
+        },
+        body: JSON.stringify({
+          query: 'mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}',
+          variables: { id },
+        }),
+        ...(signal === undefined ? {} : { signal }),
+      })
+    } catch (error) {
+      throw new CommandError('forge/offline', `Không gọi được GitHub: ${messageOf(error)}`)
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw new CommandError('forge/not-signed-in', 'Token GitHub không hợp lệ hoặc không có quyền chỉnh sửa pull request')
+    }
+    if (!response.ok) {
+      throw new CommandError('review/ready-failed', `GitHub từ chối đưa pull request ra khỏi trạng thái nháp (HTTP ${response.status})`)
+    }
+    let payload: Record<string, unknown>
+    try {
+      const parsed: unknown = await response.json()
+      payload = asRecord(parsed)
+    } catch {
+      throw new CommandError('review/ready-failed', 'GitHub trả về dữ liệu không đọc được')
+    }
+    const errors = asArray(payload.errors)
+    if (errors.length > 0) {
+      const first = asRecord(errors[0])
+      throw new CommandError('review/ready-failed', String(first.message ?? 'GitHub từ chối yêu cầu'))
+    }
+    const isDraft = asRecord(asRecord(payload.data).markPullRequestReadyForReview).pullRequest
+    if (asRecord(isDraft).isDraft !== false) {
+      throw new CommandError('review/ready-failed', 'Pull request vẫn ở trạng thái nháp sau khi cập nhật')
+    }
+    return {
+      provider: info.provider,
+      backend: 'rest',
+      alreadyReady: false,
+      state: 'open',
+      title,
+    }
+  }
+
+  /**
    * Read one change request's current state, which merge tracking polls.
    */
   async function pullState({ root, remote, number, signal }: PullStateOptions): Promise<PulledState | null> {
@@ -1646,7 +1962,20 @@ export function createForge({ runner, config, logger, resolveToken, resolveGitLa
     }
   }
 
-  return { describe, listPulls, pullDetail, pullForBranch, listIssues, issueDetail, defaultBase, createPull, mergePull, pullState }
+  return {
+    describe,
+    listPulls,
+    pullDetail,
+    pullForBranch,
+    listIssues,
+    issueDetail,
+    defaultBase,
+    createPull,
+    mergePull,
+    pullState,
+    reviewPull,
+    markPullReady,
+  }
 }
 
 /** Fields `pullState` asks `gh` for. */

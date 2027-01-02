@@ -26,6 +26,7 @@ import { GitActions } from './git/actions.tsx'
 import { DiffFileSection } from './git/diff-view.tsx'
 import { CommitComposer } from './git/commit-composer.tsx'
 import { WorktreesView, WorktreeRow } from './git/worktrees.tsx'
+import { ReviewActions } from './git/review-actions.tsx'
 import { Markdown } from './git/markdown.tsx'
 import { mountVietnamese } from './vi-language-pack.ts'
 
@@ -76,6 +77,7 @@ export function createClient(): ClientModule {
       CommitComposer,
       WorktreesView,
       WorktreeRow,
+      ReviewActions,
       MergeSettingsForm,
       Markdown,
       stateLabel,
