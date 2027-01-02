@@ -10,6 +10,7 @@ import { messageOf } from '../api.ts'
 import { Empty, Failure, Loading, DetailBar, Filters, ForgeNotice, PullMeta, CheckRow, reviewLabel, stateLabel } from './common.tsx'
 import { Counts } from './diff-view.tsx'
 import { Markdown } from './markdown.tsx'
+import { ReviewActions } from './review-actions.tsx'
 import type { PrAction } from './action-logic.ts'
 import type { ForgeState, MergeMethod, MergePullResult } from '../../shared/protocol.ts'
 
@@ -211,6 +212,21 @@ export function PullPane(props: PullPaneProps): ReturnType<typeof h> {
                   }, h(Icon, { name: 'branch', size: 12 }), t('gitMergeRebase'))))
         : null,
       mergeError.length > 0 ? h('p', { className: 'ph-error-text' }, `${t('gitMergeFailed')}: ${mergeError}`) : null,
+
+      h(ReviewActions, {
+        api,
+        t,
+        sessionId: props.sessionId,
+        cwd: props.cwd,
+        number: pull.number,
+        state: pull.state,
+        isDraft: pull.isDraft,
+        provider: value.provider,
+        onChanged: () => {
+          setRefresh((value) => value + 1)
+          props.onChanged?.()
+        },
+      }),
 
       h('div', { className: 'ph-detail-meta' },
         h('div', { className: 'ph-detail-row' },

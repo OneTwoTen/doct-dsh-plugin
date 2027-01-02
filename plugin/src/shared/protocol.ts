@@ -339,6 +339,42 @@ export interface PullDetailResult extends ForgeState {
   body?: string
 }
 
+/** The review action a person asks the code host to record. */
+export type PullReviewAction = 'approve' | 'request_changes' | 'comment'
+
+/** One review action on a change request. */
+export interface ReviewPullRequest extends GitTarget {
+  number: number
+  action: PullReviewAction
+  /** The review or conversation text; optional for an approval. */
+  body?: string
+}
+
+/** What one review action did. */
+export interface ReviewPullResult {
+  action: PullReviewAction
+  provider: string
+  backend: 'cli' | 'rest' | null
+  /** `approved`, `changes_requested`, or `commented`, as this panel names it. */
+  state: string
+  message: string
+}
+
+/** Ask the code host to turn a draft change request into a ready one. */
+export interface MarkPullReadyRequest extends GitTarget {
+  number: number
+}
+
+/** What marking a draft ready did. */
+export interface MarkPullReadyResult {
+  provider: string
+  backend: 'cli' | 'rest' | null
+  /** The change request was already ready; no write was sent. */
+  alreadyReady: boolean
+  state: string
+  title?: string
+}
+
 /** A detail answer for an issue. */
 export interface IssueDetailResult extends ForgeState {
   issue?: IssueSummary
@@ -973,6 +1009,19 @@ export interface WorktreeRemovePathRequest extends GitTarget {
   sessionId?: string
 }
 
+/** Ask the Host to recreate one recorded checkout whose folder disappeared. */
+export interface WorktreeRestoreRequest extends GitTarget {
+  path: string
+}
+
+/** What restoring one checkout did. */
+export interface WorktreeRestoreResult {
+  restored: boolean
+  /** The recorded branch was gone and was recreated from the recorded start ref. */
+  branchRecreated: boolean
+  worktree: WorktreeRecord
+}
+
 /** Ask the Host to create one repository's checkout for this chat. */
 export interface CheckoutRepoRequest extends GitTarget {
   repo: string
@@ -1073,6 +1122,10 @@ export interface GitApi {
   draftPull(payload: DraftPullRequest): Promise<PullDraftResult>
   /** Merge one change request with the chosen strategy. */
   mergePull(payload: MergePullRequest): Promise<MergePullResult>
+  /** Record an approval, a request for changes, or a conversation comment. */
+  reviewPull(payload: ReviewPullRequest): Promise<ReviewPullResult>
+  /** Turn a draft change request into one ready for review. */
+  markPullReady(payload: MarkPullReadyRequest): Promise<MarkPullReadyResult>
   publish(payload: PublishRequest): Promise<{ remote: string; url: string | null; pushed: boolean }>
   worktreeState(payload: GitTarget & { probe?: boolean; lite?: boolean }): Promise<WorktreeState>
   /** Record what the next message of a Session should do about its own checkout. */
@@ -1083,6 +1136,8 @@ export interface GitApi {
   worktrees(payload: GitTarget): Promise<WorktreeListResult>
   worktreeAdd(payload: WorktreeAddRequest): Promise<{ worktree: WorktreeRecord; switched: boolean }>
   worktreeSwitch(payload: WorktreeSwitchRequest): Promise<{ directory: string; branch: string | null }>
+  /** Recreate a recorded checkout whose directory disappeared. */
+  worktreeRestore(payload: WorktreeRestoreRequest): Promise<WorktreeRestoreResult>
   worktreeRemovePath(payload: WorktreeRemovePathRequest): Promise<{
     removed: boolean
     branchDeleted: boolean

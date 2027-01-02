@@ -89,6 +89,14 @@ export interface RemovedWorktree {
   branchDeleted: boolean
 }
 
+/** What restoring one recorded checkout did. */
+export interface RestoredWorktree {
+  path: string
+  branch: string
+  branchRecreated: boolean
+  repositoryRoot: string
+}
+
 /** Name of the ignore file that keeps created checkouts out of the repository. */
 const POOL_IGNORE = '.gitignore'
 /** Branch names this plugin may create: no leading dash, no ref syntax Git refuses. */
@@ -684,6 +692,108 @@ export async function removeWorktree(
 }
 
 /**
+ * Recreate one recorded checkout whose folder disappeared.
+ *
+ * A stale registration is removed first, then the existing branch is checked
+ * out again. When the branch is gone too, it is recreated from `start`, the
+ * ref the original checkout recorded. An existing directory is refused instead
+ * of being overwritten, and a branch checked out elsewhere is refused by Git.
+ *
+ * @param runner command runner.
+ * @param options the repository, the recorded checkout, and cancellation.
+ */
+export async function restoreWorktree(
+  runner: GitRunner,
+  { repoRoot, path, branch, start, timeoutMs, signal }: {
+    repoRoot: string
+    path: string
+    branch: string
+    /** The ref the branch started from, used only when the branch is gone. */
+    start?: string
+    timeoutMs?: number
+    signal?: AbortSignal
+  },
+): Promise<RestoredWorktree> {
+  const target = resolve(String(path ?? ''))
+  if (target.length === 0) throw new CommandError('input/invalid', 'Thiếu đường dẫn worktree')
+  const name = String(branch ?? '').trim()
+  if (!BRANCH_NAME.test(name)) {
+    throw new CommandError('worktree/invalid-name', `Tên nhánh worktree không hợp lệ: ${name}`, { name })
+  }
+  const present = await stat(target).catch(() => undefined)
+  if (present !== undefined) {
+    throw new CommandError('worktree/exists', `Thư mục ${target} đã tồn tại`, { path: target })
+  }
+
+  const entries = await readWorktrees(runner, { root: repoRoot, signal })
+  const entry = entries.find((candidate) => pathKey(candidate.path) === pathKey(target))
+  if (entry?.locked === true) {
+    throw new CommandError('worktree/locked', 'Worktree đang bị khóa nên chưa thể khôi phục', { path: target })
+  }
+
+  const existing = await runner.run('git', ['show-ref', '--verify', '--quiet', `refs/heads/${name}`], {
+    cwd: repoRoot,
+    signal,
+  })
+  let branchRecreated = false
+  let args: string[]
+  if (existing.code === 0) {
+    args = ['worktree', 'add', target, name]
+  } else {
+    const base = String(start ?? '').trim()
+    if (base.length === 0) {
+      throw new CommandError('worktree/missing-branch', `Nhánh ${name} đã mất và bản ghi không còn ref bắt đầu để tạo lại`, { branch: name })
+    }
+    const verified = await runner.run('git', ['rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`], {
+      cwd: repoRoot,
+      signal,
+    })
+    if (verified.code !== 0) {
+      throw new CommandError('worktree/unknown-base', `Không thấy ref bắt đầu ${base} để tạo lại nhánh ${name}`, { base, branch: name })
+    }
+    args = ['worktree', 'add', '--no-track', '-b', name, target, base]
+    branchRecreated = true
+  }
+
+  // Validate the recovery inputs before touching the stale registration, so a
+  // missing start ref leaves Git's record untouched for a later retry.
+  if (entry !== undefined) {
+    // Git can forget only this missing registration; other worktrees stay put.
+    const cleaned = await runner.run('git', ['worktree', 'remove', entry.path], {
+      cwd: repoRoot,
+      signal,
+      timeoutMs,
+    })
+    if (cleaned.code !== 0) {
+      throw new CommandError('worktree/failed', `Không dọn được đăng ký cũ: ${firstLine(cleaned.stderr) || `mã ${cleaned.code}`}`, {
+        path: target,
+        detail: String(cleaned.stderr ?? '').slice(0, 2000),
+      })
+    }
+  }
+
+  await mkdir(dirname(target), { recursive: true })
+  const result = await runner.run('git', args, {
+    cwd: repoRoot,
+    signal,
+    timeoutMs,
+    maxBytes: 1024 * 1024,
+  })
+  if (result.code !== 0) {
+    const detail = String(result.stderr ?? '')
+    if (/already checked out|already used by worktree|is already checked out/i.test(detail)) {
+      throw new CommandError('worktree/branch-in-use', `Nhánh ${name} đang được checkout ở một worktree khác`, { branch: name, path: target })
+    }
+    throw new CommandError('worktree/failed', `Không khôi phục được worktree: ${firstLine(detail) || `mã ${result.code}`}`, {
+      path: target,
+      branch: name,
+      detail: detail.slice(0, 4000),
+    })
+  }
+  return { path: target, branch: name, branchRecreated, repositoryRoot: resolve(repoRoot) }
+}
+
+/**
  * Make sure a directory is a checkout directory the plugin created, and return
  * its repository root.
  *
@@ -734,4 +844,10 @@ function firstLine(text: unknown): string {
 /** Directory a worktree path lives in, exposed for callers that must create it. */
 export function poolParent(path: string): string {
   return dirname(path)
+}
+
+/** Compare two paths the way the host filesystem does. */
+function pathKey(value: string): string {
+  const target = resolve(String(value ?? ''))
+  return process.platform === 'win32' ? target.toLowerCase() : target
 }

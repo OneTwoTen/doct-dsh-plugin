@@ -22,13 +22,13 @@ Toàn bộ mã là TypeScript trong `src/`; `npm run build` tạo `dist/` mà Ho
 Bundle phát hành trên npm với tên **`@onetwoten/doct-dsh-plugin`**, gói đã kèm `dist/` nên máy cài không
 cần build:
 
-- **Tương thích** — bản `0.21.0` dành cho DSH `>=0.3.0-rc.4 <0.5.0`, hỗ trợ cả DSH `0.3.x` lẫn
+- **Tương thích** — bản `0.22.0` dành cho DSH `>=0.3.0-rc.4 <0.5.0`, hỗ trợ cả DSH `0.3.x` lẫn
   `0.4.0-rc.1` (thư mục workspace trên `0.4` đọc qua `workspaceRegistry.environments.mainDirectory`).
   Bản `0.19.0`–`0.20.0` chỉ dành cho DSH `0.3.x`; bản `0.18.0` trở về trước chỉ dành cho DSH `0.2.x`.
   Khi nâng cấp lên DSH `0.4`, DSH ghi lại `workspace.json` và `schedule.json` sang phiên bản `3`;
   nếu có thể quay lại `0.3`, hãy sao lưu hai tệp này trước lần khởi động đầu tiên trên `0.4`.
 - **Cài** — **Plugins → Thêm plugin** → dán `@onetwoten/doct-dsh-plugin`, hoặc
-  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.21.0`.
+  `plugin_manager` với target `@onetwoten/doct-dsh-plugin@0.22.0`.
 - **Cập nhật** — khi npm có bản mới, hàng `personal-hub` trong **Plugins** hiện **Có bản cập nhật**;
   bấm **Cập nhật** là DSH tải, cài và nạp lại, không cần `git pull`/`npm run build`.
 - **Phát hành** — gộp PR vào `main`, tăng `package.json` version, đẩy tag `vX.Y.Z`;
@@ -248,6 +248,24 @@ kết quả hiện **đã gửi yêu cầu gộp** chứ không giả báo đã 
 thành công, dòng kết quả ghi rõ merge đã xong nhưng nhánh còn lại. Gộp xong, bảng tự làm mới và cơ chế
 dọn worktree sau khi PR được gộp vẫn chạy như cũ.
 
+### Đánh giá pull request
+
+PR/MR đang mở có thêm thẻ **Đánh giá pull request này**:
+
+- **Duyệt** — GitHub dùng `gh pr review --approve` hoặc REST review event `APPROVE`; GitLab gọi API
+  approve của merge request. Nội dung bình luận là tùy chọn; với GitLab, nội dung đi kèm được gửi
+  thành note trước rồi mới approve.
+- **Yêu cầu sửa** — chỉ hiện với GitHub (`gh pr review --request-changes` hoặc REST event
+  `REQUEST_CHANGES`); GitLab không có API tương đương nên nút này ẩn.
+- **Bình luận** — gửi bình luận hội thoại qua `gh pr comment`/GitHub issue comments hoặc GitLab notes.
+- **Chuyển sang sẵn sàng review** — với PR nháp: GitHub dùng `gh pr ready` hoặc GraphQL
+  `markPullRequestReadyForReview`; GitLab bỏ tiền tố `Draft:`/`WIP:` khỏi tiêu đề rồi đọc lại để xác
+  nhận. PR đã sẵn sàng thì không gửi yêu cầu ghi nào.
+
+Máy chủ mã nguồn vẫn quyết định quyền đánh giá và quy tắc bảo vệ nhánh; lỗi từ máy chủ hiện nguyên
+văn. Các thao tác này không tự thử lại, không thay đổi nhánh local, và làm mới lại chi tiết PR/MR sau
+khi ghi thành công. Chưa có bình luận theo dòng/thread, rerun check, auto-merge hay cập nhật nhánh.
+
 ### GitHub, GitLab và GitLab tự host
 
 Plugin nhận diện máy chủ từ remote:
@@ -312,6 +330,10 @@ phiên tạo:
 - **Worktree mới**: đặt tên nhánh (để trống thì tự sinh `dsh-…`), chọn nhánh nền từ local hoặc
   remote đã fetch, và tùy chọn **Chuyển chat này sang đây**. Checkout có nhánh riêng nên không đụng
   checkout chính.
+- **Khôi phục**: checkout do plugin tạo mà thư mục đã mất vẫn hiện thành hàng **mất thư mục** kèm
+  nút **Khôi phục**, kể cả sau khi đăng ký Git đã bị dọn. Plugin tạo lại checkout đúng đường dẫn đã
+  ghi, dùng lại nhánh nếu nhánh còn; nếu nhánh cũng mất thì tạo lại từ mốc bắt đầu đã ghi. Thư mục
+  đang tồn tại không bị ghi đè, và thao tác không tự chuyển chat sang checkout đó.
 - **Làm việc ở đây**: chuyển thư mục làm việc của chat hiện tại sang checkout đó (kể cả quay về
   checkout chính).
 - **Mở chat**: tạo một chat mới ngay trong checkout đó, để hai chat cùng làm một nhánh.
@@ -353,6 +375,12 @@ nhánh mặc định của kho, hoặc `git.worktree.base`), và hai nút **Nhá
   Code, Codex, Antigravity…), hàng này ẩn đi và **không tạo thêm checkout**: checkout có sẵn chính là
   cách ly mà tin nhắn đầu tiên cần, nên plugin dùng luôn nó — không tạo thư mục, nhánh hay fetch.
   Yêu cầu tạo rõ ràng trong tình huống đó bị từ chối với mã `worktree/linked-project`.
+- Khi DSH đang bật dịch vụ worktree chính thức (`Change requests & worktrees` / `Git worktrees`)
+  và phiên đang có yêu cầu, đang tạo, hoặc đã có worktree do dịch vụ đó quản lý, plugin **tự nhường**:
+  hàng **Worktree** trên màn hình New Session ẩn đi, plugin không giữ lượt và không tạo worktree ở
+  tin nhắn đầu tiên; DSH tiếp tục tạo/restore worktree của nó. Tab **Worktree** vẫn mở để xem, khôi
+  phục hoặc xóa thủ công. Dịch vụ chính thức có mặt nhưng phiên chưa có worktree thì plugin vẫn hoạt
+  động bình thường. Không nên tick cả hai tùy chọn worktree cho cùng một chat.
 - Thư mục `.agents/worktrees/` tự sinh `.gitignore` chứa `*` nên checkout không hiện trong
   `git status` của dự án.
 
@@ -510,13 +538,14 @@ thử lại.
 ### Cầu nối với Host (lưu ý khi nâng cấp DSH)
 
 Giao diện gọi Host qua **route Fetch chính xác** dưới kênh dùng chung của Connection:
-`POST /api/personal-hub-git/<thao-tác>` cho 38 thao tác — đọc (`overview`, `diff`, `diffAll`,
+`POST /api/personal-hub-git/<thao-tác>` cho các thao tác — đọc (`overview`, `diff`, `diffAll`,
 `commits`, `commit`, `branches`, `forge`, `pulls`, `pullRequest`, `branchPull`, `issues`, `issue`,
 `draftMessage`, `actionState`, `mergeSettings`, `cleanupState`), ghi (`stage`, `unstage`, `discard`,
 `commitChanges`, `push`, `pull`, `switchBranch`, `createBranch`, `createPull`, `publish`,
-`mergeSettingsSet`, `cleanupRun`, `startAction`) và worktree (`worktrees`, `worktreeState`,
-`worktreeRequest`, `worktreeAdd`, `worktreeSwitch`, `worktreeCreate`, `worktreeRemovePath`,
-`worktreeRemove`, `worktreePrune`) — đăng ký bằng `connection.fetch.register()`. Mọi route đi qua
+`mergePull`, `reviewPull`, `markPullReady`, `mergeSettingsSet`, `cleanupRun`, `startAction`) và
+worktree (`worktrees`, `worktreeState`, `worktreeRequest`, `worktreeAdd`, `worktreeSwitch`,
+`worktreeCreate`, `worktreeRemovePath`, `worktreeRestore`, `worktreeRemove`, `worktreePrune`) — đăng ký
+bằng `connection.fetch.register()`. Mọi route đi qua
 hàng rào Host/Origin và bước xác thực Peer của Connection, nên chỉ trang loopback đã đăng nhập mới
 đọc được kho mã trên máy này.
 
@@ -1161,7 +1190,9 @@ Hướng dẫn đầy đủ — cấu hình, nạp quy tắc, kiểm tra và l�
 - Phiên đang chạy phải dừng (`/cancel`) trước khi lưu trữ.
 - Bảng Git giờ **đọc và ghi**: commit (chọn tệp), push, pull, đổi/tạo nhánh, tạo PR, publish. Chưa
   có amend, rebase tương tác, hay stage từng hunk; discard chỉ hoàn tác tệp đã theo dõi (và xóa tệp
-  chưa theo dõi khi bật `includeUntracked`).
+  chưa theo dõi khi bật `includeUntracked`). Đánh giá PR/MR có duyệt, yêu cầu sửa (GitHub), bình luận
+  hội thoại và chuyển draft sang sẵn sàng review; chưa có bình luận theo dòng/thread, rerun check,
+  auto-merge hay cập nhật nhánh.
 - Worktree được tạo **ngay khi bấm Tạo**, trước tin nhắn đầu tiên, nên phiên chưa mở hoặc kho mã là
   worktree liên kết sẽ bị từ chối thay vì chờ. Worktree đã tạo không tự xóa khi bạn đổi ý: dùng nút ✕.
 - Tạo pull request cần đẩy được nhánh lên remote và `gh`/`glab` đã đăng nhập (GitHub/GitLab không có

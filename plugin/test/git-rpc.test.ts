@@ -18,10 +18,10 @@ process.once('exit', () => rmSync(testHome, { recursive: true, force: true }))
 const EXPECTED_ROUTES = [
   'actionState', 'branchPull', 'branches', 'cleanupRun', 'cleanupState', 'commit', 'commitChanges', 'commits',
   'checkoutRemove', 'checkoutRepo', 'checkoutState', 'contextRemove', 'contextRepair', 'counts', 'createBranch', 'createPull', 'diff', 'diffAll', 'discard', 'draftMessage', 'draftPull', 'forge',
-  'issue', 'issues', 'mergePull', 'mergeSettings', 'mergeSettingsSet', 'overview', 'publish', 'pull',
-  'pullRequest', 'pulls', 'push', 'repos', 'stage', 'startAction', 'switchBranch', 'unstage', 'worktreeAdd',
-  'worktreeCreate', 'worktreePrune', 'worktreeRemove', 'worktreeRemovePath', 'worktreeRequest', 'worktreeState',
-  'worktreeSwitch', 'worktrees', 'workspaceChanges',
+  'issue', 'issues', 'markPullReady', 'mergePull', 'mergeSettings', 'mergeSettingsSet', 'overview', 'publish', 'pull',
+  'pullRequest', 'pulls', 'push', 'repos', 'reviewPull', 'stage', 'startAction', 'switchBranch', 'unstage', 'worktreeAdd',
+  'worktreeCreate', 'worktreePrune', 'worktreeRemove', 'worktreeRemovePath', 'worktreeRequest', 'worktreeRestore',
+  'worktreeState', 'worktreeSwitch', 'worktrees', 'workspaceChanges',
 ].sort()
 
 /** Initialize a repository with a committed file, a modified file, a staged file, and an untracked file. */

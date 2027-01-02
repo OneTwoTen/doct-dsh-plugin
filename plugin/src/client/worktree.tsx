@@ -48,6 +48,7 @@ export function WorktreeOption(props: WorktreeOptionProps): ReturnType<typeof h>
     // The row explains why it cannot offer a control instead of staying silent.
     const reason = info.reason === 'linked-project' ? t('wtLinkedProject')
       : info.reason === 'not-a-repository' ? t('wtNoRepository')
+      : info.reason === 'external-worktree' ? t('wtExternalWorktree')
       : ''
     return reason === ''
       ? null

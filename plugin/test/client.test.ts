@@ -730,6 +730,29 @@ test('the worktree option stays out of a project that cannot host one', async ()
     onSource: () => {},
   })
   assert.match(textOf(outside), /wtNoRepository/)
+
+  const external = WorktreeOption({
+    t: (key: string) => key,
+    info: {
+      enabled: true,
+      supported: false,
+      reason: 'external-worktree',
+      sessionId: 's1',
+      current: null,
+      bases: null,
+      project: null,
+    },
+    source: 'local',
+    base: '',
+    wanted: true,
+    busy: false,
+    error: '',
+    notice: '',
+    onToggle: () => {},
+    onBase: () => {},
+    onSource: () => {},
+  })
+  assert.match(textOf(external), /wtExternalWorktree/)
 })
 
 test('the settings form draws every switch it can save', async () => {
@@ -786,6 +809,8 @@ test('the worktree manager row shows the checkout, its state, and its actions', 
     onOpenChat: () => {},
     onRemove: () => {},
     onCancelRemove: () => {},
+    restoring: false,
+    onRestore: () => {},
     onDeleteBranch: () => {},
     onForce: () => {},
     onConfirmRemove: () => {},
@@ -821,6 +846,54 @@ test('the worktree manager row shows the checkout, its state, and its actions', 
   assert.match(textOf(main), /wtCurrent/)
   assert.match(textOf(main), /wtClean/)
   assert.doesNotMatch(textOf(main), /wtRemoveAction/)
+
+  const missing = WorktreeRow({
+    ...base,
+    entry: { ...entry, prunable: true, current: false, changedFiles: null },
+    main: false,
+  })
+  assert.match(textOf(missing), /wtPrunable/)
+  assert.match(textOf(missing), /wtRestore/)
+
+  const foreign = WorktreeRow({
+    ...base,
+    entry: { ...entry, prunable: true, current: false, changedFiles: null, sessionId: null },
+    main: false,
+  })
+  assert.match(textOf(foreign), /wtPrunable/)
+  assert.doesNotMatch(textOf(foreign), /wtRestore/)
+})
+
+test('review controls offer approval and comments everywhere and change requests on GitHub only', async () => {
+  const module = await loadClient()
+  const view = module.__internal as Record<string, unknown>
+  const ReviewActions = view.ReviewActions as (props: Record<string, unknown>) => unknown
+  const t = (key: string, values?: Record<string, string | number>) => values === undefined ? key : `${key}:${Object.values(values).join(',')}`
+  const base = {
+    api: {},
+    t,
+    number: 7,
+    body: '',
+  }
+
+  const github = ReviewActions({ ...base, state: 'open', isDraft: false, provider: 'github' })
+  assert.match(textOf(github), /gitReviewActionsTitle/)
+  assert.match(textOf(github), /gitReviewApprove/)
+  assert.match(textOf(github), /gitReviewRequestChanges/)
+  assert.match(textOf(github), /gitReviewComment/)
+  const areas = findAll(github, (element) => element.type === 'textarea')
+  assert.equal(areas.length, 1)
+  assert.equal(areas[0].props?.placeholder, 'gitReviewBodyPlaceholder')
+
+  const gitlab = ReviewActions({ ...base, state: 'open', isDraft: false, provider: 'gitlab' })
+  assert.match(textOf(gitlab), /gitReviewApprove/)
+  assert.match(textOf(gitlab), /gitReviewComment/)
+  assert.doesNotMatch(textOf(gitlab), /gitReviewRequestChanges/)
+
+  const draft = ReviewActions({ ...base, state: 'draft', isDraft: true, provider: 'github' })
+  assert.match(textOf(draft), /gitReviewReady/)
+  assert.doesNotMatch(textOf(draft), /gitReviewApprove/)
+  assert.doesNotMatch(textOf(draft), /gitReviewRequestChanges/)
 })
 
 test('the Web Remote caller posts to its own route prefix', async () => {
